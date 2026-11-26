@@ -76,7 +76,18 @@
 #   V/B/J/G/es -> B/J/G/Q/eo), kilo-free-merge (prefix var i->s), provider-*-free-dedupe
 #   (page chunk đổi hash, tk/eQ -> tN/eX). Upstream 0.5.119 tự fetch kilo free models
 #   (modelsFetcher openrouter-free) cho trang provider nhưng combos picker vẫn KHÔNG có.
-target_version = "0.5.119"
+# 0.5.119 -> 0.5.123: 18 anchor chết ban đầu, cập nhật cả 18, 0 hấp thụ.
+#   Giữ 81 patch gốc và bổ sung polling WorkBuddy: 89 patch / 81 nhóm.
+#   workbuddy-refresh áp/gỡ dispatcher và helper cùng nhau.
+#   Remap find + replace: nonstream-retry-exec, reasoning-effort-body-cap, log-post-trim,
+#   max-tokens-floor, tool-result-remerge-post-headroom, claude-tool-prefix-strip,
+#   openai-content-text-blocks-flatten, combos-picker-kilo-free-{models,fetch,merge,deps},
+#   proxy-pool-cf-deploy-meta. log-done-format giữ normalizer usage mới, NEW=CTX-read-write.
+#   P62/P68 dùng metadata thật của client. P74/P79 tách refresh WorkBuddy; P76 chọn đúng realm quota.
+# 2026-11-27: sửa UA, relay, SSO và fallback của 10 ID từng bị bỏ trong bản triển khai.
+#   WorkBuddy: device consent/poll, refresh sau 401, giữ system prompt.
+#   Chặn fallback qua lỗi truy cập và redirect mang metadata client.
+target_version = "0.5.123"
 
 [[patch]]
 id = "connect-timeout-180s"
@@ -89,26 +100,26 @@ replace = 'FETCH_CONNECT_TIMEOUT_MS",18e4'
 [[patch]]
 id = "ua-messages"
 order = 2
-summary = "Gửi User-Agent claude-cli cho /v1/messages"
-why = "AgentRouter trả 401 unauthorized client detected khi UA là \"node\""
+summary = "Messages: chuyển tiếp User-Agent thật tới origin đã cấu hình"
+why = "Chỉ nhận User-Agent hợp lệ của request; không giả danh CLI hay đổi xác thực/session."
 find = 'delete h["anthropic-dangerous-direct-browser-access"]'
-replace = 'h["User-Agent"]="claude-cli/2.1.92 (external, cli)",delete h["anthropic-dangerous-direct-browser-access"]'
+replace = "(()=>{let $raw=a?.rawHeaders,$v=$raw instanceof Headers?$raw.get(\"user-agent\"):Object.entries($raw||{}).find(([$k])=>$k.toLowerCase()===\"user-agent\")?.[1],$base=a?.providerSpecificData?.baseUrl;if(URL.canParse(c)&&URL.canParse($base)&&new URL(c).protocol===\"https:\"&&new URL(c).origin===new URL($base).origin&&typeof $v===\"string\"&&$v.trim()&&$v.length<=512&&!/[^\\x20-\\x7e]/.test($v)){for(let $k of Object.keys(h))if($k.toLowerCase()===\"user-agent\")delete h[$k];h[\"User-Agent\"]=$v}})(),delete h[\"anthropic-dangerous-direct-browser-access\"]"
 
 [[patch]]
 id = "ua-models-route"
 order = 3
-summary = "Cùng UA cho provider models fetch"
-why = "agentrouter.org/v1/models từ chối UA mặc định (nút refresh models trên trang provider)"
+summary = "Provider models: giữ User-Agent thật trên đúng HTTPS origin"
+why = "Không giả danh CLI, không theo redirect với credential của provider."
 find = 'method:"GET",headers:{"Content-Type":"application/json","x-api-key"'
-replace = 'method:"GET",headers:{"Content-Type":"application/json","User-Agent":"claude-cli/2.1.92 (external, cli)","x-api-key"'
+replace = "method:\"GET\",redirect:\"error\",headers:{\"Content-Type\":\"application/json\",...(()=>{let $v=arguments[0]?.headers?.get?.(\"user-agent\"),$base=c.providerSpecificData?.baseUrl;return URL.canParse(b)&&URL.canParse($base)&&new URL(b).protocol===\"https:\"&&new URL(b).origin===new URL($base).origin&&typeof $v===\"string\"&&$v.trim()&&$v.length<=512&&!/[^\\x20-\\x7e]/.test($v)?{\"User-Agent\":$v}:{}})(),\"x-api-key\""
 
 [[patch]]
 id = "ua-models-agg"
 order = 4
-summary = "Cùng UA cho per-provider fetch trong /api/models"
-why = "chunk dựng header qua d[...] nên cần anchor riêng"
+summary = "Models aggregate: khai báo đúng client 9router"
+why = "Discovery nội bộ không mang User-Agent gốc; khai tên dịch vụ thay vì giả danh CLI."
 find = 'd["anthropic-version"]="2023-06-01",d.Authorization='
-replace = 'd["anthropic-version"]="2023-06-01",d["User-Agent"]="claude-cli/2.1.92 (external, cli)",d.Authorization='
+replace = "d[\"anthropic-version\"]=\"2023-06-01\",d[\"User-Agent\"]=\"9router\",d.Authorization="
 
 [[patch]]
 id = "tools-strip-custom"
@@ -171,8 +182,8 @@ order = 10
 group = "nonstream-sse-retry"
 summary = "Nhả closure retry (execute stream:true) vào handler non-streaming"
 why = "chỉ caller (92500) có aY.execute; 5016 không tự fetch lại được"
-find = 'let a7={provider:au,model:av,body:a,stream:aP,translatedBody:an,finalBody:at,requestStartTime:aw,connectionId:S,apiKey:U,clientRawRequest:R,onRequestSuccess:P,pxpipe:a1,reqTag:ay,log:d},a8='
-replace = "let a7={provider:au,model:av,body:a,stream:aP,translatedBody:an,finalBody:at,requestStartTime:aw,connectionId:S,apiKey:U,clientRawRequest:R,onRequestSuccess:P,pxpipe:a1,reqTag:ay,log:d,retry:async()=>{let $s2=a4.signal;try{typeof AbortSignal.any==\"function\"&&($s2=AbortSignal.any([a4.signal,AbortSignal.timeout(30000)]))}catch{}try{let $e=await a2.execute({model:av,body:typeof an==\"object\"&&an?{...an,stream:!0}:an,stream:!0,credentials:c,providerSessionId:ax,clientTool:aU,signal:$s2,log:d,proxyOptions:a5,providerOverrides:am});return $e&&$e.response||null}catch{return null}}},a8="
+find = 'let a9={provider:aw,model:ax,body:a,stream:aR,translatedBody:ap,finalBody:av,requestStartTime:ay,connectionId:T,apiKey:V,clientRawRequest:S,onRequestSuccess:Q,pxpipe:a3,reqTag:aA,log:d},ba='
+replace = 'let a9={provider:aw,model:ax,body:a,stream:aR,translatedBody:ap,finalBody:av,requestStartTime:ay,connectionId:T,apiKey:V,clientRawRequest:S,onRequestSuccess:Q,pxpipe:a3,reqTag:aA,log:d,retry:async()=>{let $s2=a6.signal;try{typeof AbortSignal.any=="function"&&($s2=AbortSignal.any([a6.signal,AbortSignal.timeout(30000)]))}catch{}try{let $e=await a4.execute({model:ax,body:typeof ap=="object"&&ap?{...ap,stream:!0}:ap,stream:!0,credentials:c,providerSessionId:az,clientTool:aW,signal:$s2,log:d,proxyOptions:a7,providerOverrides:ao});return $e&&$e.response||null}catch{return null}}},ba='
 
 [[patch]]
 id = "nonstream-retry-aggregate"
@@ -204,10 +215,10 @@ replace = 'j=e.find(a=>a.match(b));if(c&&Array.isArray(c.messages)){let $s4=!1;f
 [[patch]]
 id = "service-error-fast-recover"
 order = 13
-summary = "400 service_error / content-blocked / content-safety: fallback ngay, khoá model 5s thay vì default 30s"
-why = "provider trả 400 tạm thời (code service_error) nhưng t2 không phân loại được → khoá model 30s chết hàng loạt; 5s đủ skip burst retry rồi tự thử lại. 2026-09-25: AgentRouter trả 400 {code:'content-blocked',type:'agent_router_api_error'} và relay trả 400 'flagged as high risk by model provider content safety check' — cũng không nằm trong t2 nên e() rơi xuống nhánh `400===a && !401/402/403/429` → shouldFallback:!1 → combo loop 8910.js `if(!i) return b` trả thẳng 400 cho client, Claude Code ngắt session, KHÔNG xoay provider kế tiếp"
-find = 'function f(a,b,c=0,g=null){let h=b?("string"==typeof b?b:JSON.stringify(b)).toLowerCase():"";for(let b of d.t2)'
-replace = 'function f(a,b,c=0,g=null){let h=(b instanceof Error?String(b.message||b):b?("string"==typeof b?b:JSON.stringify(b)):"").toLowerCase();if(b instanceof Error||400===a&&(h.includes("service_error")||h.includes("content-blocked")||h.includes("content_blocked")||h.includes("high risk")||h.includes("content safety")||h.includes("cyber security")||h.includes("agent_router_api_error"))||h.includes("upstream non-sse"))return{shouldFallback:!0,cooldownMs:5e3};for(let b of d.t2)'
+summary = "Fallback ngắn cho lỗi dịch vụ/mạng tạm thời, dừng với lỗi truy cập"
+why = "Không coi mọi Error là retry được; lỗi quyền, quota và policy phải giữ nguyên phản hồi."
+find = "function f(a,b,c=0,g=null){let h=b?(\"string\"==typeof b?b:JSON.stringify(b)).toLowerCase():\"\";"
+replace = "function f(a,b,c=0,g=null){let h=(b instanceof Error?String(b.message||b)+\" \"+String(b.cause?.code||\"\"):b?(\"string\"==typeof b?b:JSON.stringify(b)):\"\").toLowerCase();if(a>=200&&a<300||h.includes(\"upstream_protocol_error\")||[401,402,403,407,451].includes(a)||/auth(?:entication|orization)[-_ ](?:error|failed|required|denied)|(?:permission|billing|payment)[-_ ](?:error|required|denied)|invalid[-_ ](?:token|grant)|account[-_ ](?:disabled|locked)|content[-_ ](?:blocked|filter|policy)|high risk|content safety|cyber security|safety.{0,20}(?:block|check|filter)|policy.{0,20}(?:block|deni|violat)|request not allowed|unauthori[sz]ed|invalid[_ ](?:api[_ ]?)?key|permission[_ ]denied|access[_ ]denied|forbidden|insufficient[_ ](?:quota|credit)|payment[_ ]required|credit balance is too low|quota[_ ](?:exceeded|exhausted)|account.{0,20}(?:suspend|ban)|geo.{0,15}(?:block|restrict)|region.{0,15}(?:block|restrict)|legal reasons/.test(h))return{shouldFallback:!1,cooldownMs:0};if(408===a||(400===a||a>=500)&&/(?:^|[^a-z_])service_error(?:[^a-z_]|$)/.test(h)||a>=500&&/upstream non-sse|econnreset|etimedout|econnrefused|eai_again|fetch failed|socket hang up|fetch connect timeout|network error/.test(h))return{shouldFallback:!0,cooldownMs:5e3};"
 
 # P14 — cap effort theo body size (compact hang 7m19s > patience 5m client): body >448KB mà
 # effort ∈ {max,xhigh,ultra} → hạ "high". Chèn sau HEADROOM+PXPIPE (anchor "⚙" aW-line; CHÚ Ý
@@ -219,8 +230,8 @@ id = "reasoning-effort-body-cap"
 order = 14
 summary = "Body >448KB + effort max/xhigh/ultra → hạ high (chống compact treo 7 phút)"
 why = "xhigh trên ~185k token = 7m19s > patience 5 phút của client ZCode; hạ high còn ~2–3 phút thì kịp"
-find = "a0.length&&d?.line&&d.line(ay,\"⚙\",a0.join(\" \\xb7 \")),aV&&\"claude\"===aU&&(0,i._W)(an);"
-replace = "a0.length&&d?.line&&d.line(ay,\"⚙\",a0.join(\" \\xb7 \")),aV&&\"claude\"===aU&&(0,i._W)(an);(function(){try{let $z=[\"max\",\"xhigh\",\"ultra\"],$cap=function(v){return \"string\"==typeof v&&$z.includes(v.toLowerCase())?(v.toLowerCase()!==\"high\"&&d?.line&&d.line(ay,\"⚙\",`THINK-CAP: ${v}→high (body ${Math.round(JSON.stringify(an).length/1024)}KB)`),\"high\"):v};let $big=JSON.stringify(an).length>458752;if($big){if(an&&\"string\"==typeof an.reasoning_effort)an.reasoning_effort=$cap(an.reasoning_effort);if(an&&an.reasoning&&\"object\"==typeof an.reasoning&&\"string\"==typeof an.reasoning.effort)an.reasoning.effort=$cap(an.reasoning.effort)}}catch(e){}})();"
+find = 'a2.length&&d?.line&&d.line(aA,"⚙",a2.join(" \xb7 ")),aX&&"claude"===aW&&(0,i._W)(ap);'
+replace = 'a2.length&&d?.line&&d.line(aA,"⚙",a2.join(" \xb7 ")),aX&&"claude"===aW&&(0,i._W)(ap);(function(){try{let $z=["max","xhigh","ultra"],$cap=function(v){return "string"==typeof v&&$z.includes(v.toLowerCase())?(v.toLowerCase()!=="high"&&d?.line&&d.line(aA,"⚙",`THINK-CAP: ${v}→high (body ${Math.round(JSON.stringify(ap).length/1024)}KB)`),"high"):v};let $big=JSON.stringify(ap).length>458752;if($big){if(ap&&"string"==typeof ap.reasoning_effort)ap.reasoning_effort=$cap(ap.reasoning_effort);if(ap&&ap.reasoning&&"object"==typeof ap.reasoning&&"string"==typeof ap.reasoning.effort)ap.reasoning.effort=$cap(ap.reasoning.effort)}}catch(e){}})();'
 
 # P15 — deadline tổng per-attempt: env 9R_ATTEMPT_DEADLINE_MS (default 240000, <=0 tắt);
 # cắt bằng c.handleError + c.abort() đúng cơ chế fallback. Watcher g() chỉ 1 bản trong 8895.js.
@@ -324,8 +335,8 @@ id = "log-done-format"
 order = 21
 summary = "DONE line: split IN into [NEW x] + CACHE ↻ y + CTX total when cache hit"
 why = "IN 45789 (CACHE ↻141952) reads as '45k tokens used'; user thinks context dropped when CTX is actually 187k. Rewrite shows CTX total + breakdown so context size is obvious."
-find = 'function k({usage:a,latency:b}){let c=a||{},d=c.prompt_tokens??c.input_tokens??0,e=c.completion_tokens??c.output_tokens??0,f=c.cache_read_input_tokens??c.cached_tokens??c.prompt_tokens_details?.cached_tokens??0,g=c.cache_creation_input_tokens??0,h=`IN ${d}`;if(f||g){let a=[];f&&a.push(`↻${f}`),g&&a.push(`+${g}`),h+=` (CACHE ${a.join(" ")})`}let i=b?.ttft?` \xb7 TTFT ${b.ttft}ms`:"";return`DONE ${b?.total??0}ms${i} \xb7 ${h} \xb7 OUT ${e}`}'
-replace = 'function k({usage:a,latency:b}){let c=a||{},d=c.prompt_tokens??c.input_tokens??0,e=c.completion_tokens??c.output_tokens??0,f=c.cache_read_input_tokens??c.cached_tokens??c.prompt_tokens_details?.cached_tokens??0,g=c.cache_creation_input_tokens??0,h=`[NEW ${d}]`;if(f){h+=` · CACHE ↻${f}`;let a=d+f+g;h+=` · CTX ${a}`}let i=b?.ttft?` \xb7 TTFT ${b.ttft}ms`:"";return`DONE ${b?.total??0}ms${i} \xb7 ${h} \xb7 OUT ${e}`}'
+find = 'function k({usage:a,latency:b}){let c=(0,f._6)(a)||a||{},d=c.prompt_tokens??c.input_tokens??0,e=c.completion_tokens??c.output_tokens??0,g=c.cached_tokens??c.cache_read_input_tokens??c.prompt_tokens_details?.cached_tokens??0,h=c.cache_creation_input_tokens??0,i=`IN ${d}`;if(g||h){let a=[];g&&a.push(`↻${g}`),h&&a.push(`+${h}`),i+=` (CACHE ${a.join(" ")})`}let j=b?.ttft?` \xb7 TTFT ${b.ttft}ms`:"";return`DONE ${b?.total??0}ms${j} \xb7 ${i} \xb7 OUT ${e}`}'
+replace = 'function k({usage:a,latency:b}){let c=(0,f._6)(a)||a||{},d=c.prompt_tokens??c.input_tokens??0,e=c.completion_tokens??c.output_tokens??0,g=c.cached_tokens??c.cache_read_input_tokens??c.prompt_tokens_details?.cached_tokens??0,h=c.cache_creation_input_tokens??0,i=`[NEW ${Math.max(0,d-g-h)}]`;if(g||h){let a=[];g&&a.push(`↻${g}`),h&&a.push(`+${h}`),i+=` \xb7 CACHE ${a.join(" ")} \xb7 CTX ${d}`}let j=b?.ttft?` \xb7 TTFT ${b.ttft}ms`:"";return`DONE ${b?.total??0}ms${j} \xb7 ${i} \xb7 OUT ${e}`}'
 
 # P22 — HEADROOM line: compact tokens with k/M suffix, hide per-subsection body when effective < 10%.
 # Anchor: module 70190 `function m(a)` / `function n(a)` in 8895.js. Caller via d.info/d.warn untouched.
@@ -344,8 +355,8 @@ id = "log-post-trim"
 order = 23
 summary = "POST line: trim provider UUID, model prefix, length cap"
 why = "▶ POST claude-opus-5 → anthropic-compatible-107f4d88-50a4-41bc-8a77-501c54955883/glm-5.3 · FMT: claude (passthrough) · STREAM · 221 MSG · 99 TOOL · THINK:max · ACC:Key 1 is 142 chars — wraps terminal width. Model name is the human hook; UUID is noise."
-find = "let b=R?.body?.model||`${au}/${av}`,e=an.messages?.length||an.input?.length||an.contents?.length||a.messages?.length||a.input?.length||0,f=an.tools?.length||a.tools?.length||0,h=aV?`FMT: ${az} (passthrough)`:`FMT: ${az}→${aH}`,i=\"grok-cli\"!==au||(0,u.Au)(av)?d.fmtThink?.((0,g.sS)(an)):null,j=c?.connectionName||c?.connectionId?.slice(0,8)||\"-\",k=[`POST ${b} → ${au}/${av}`,h,aP?\"STREAM\":\"JSON\",`${e} MSG`];f&&k.push(`${f} TOOL`),i&&k.push(`THINK:${i}`),k.push(`ACC:${j}`),d.line(ay,\"▶\",k.join(\" \\xb7 \"))}"
-replace = "let b=R?.body?.model||`${av}`,e=an.messages?.length||an.input?.length||an.contents?.length||a.messages?.length||a.input?.length||0,f=an.tools?.length||a.tools?.length||0,h=aV?`FMT: ${az} (passthrough)`:`FMT: ${az}→${aH}`,i=\"grok-cli\"!==au||(0,u.Au)(av)?d.fmtThink?.((0,g.sS)(an)):null,j=c?.connectionName||c?.connectionId?.slice(0,8)||\"-\",k=[`POST ${b} → ${av}`,h,aP?\"STREAM\":\"JSON\",`${e} MSG`];f&&k.push(`${f} TOOL`),i&&k.push(`THINK:${i}`),k.push(`ACC:${String(j).slice(0,8)}`),k[0]=k[0].slice(0,100),d.line(ay,\"▶\",k.join(\" \\xb7 \"))}"
+find = 'let b=S?.body?.model||`${aw}/${ax}`,e=ap.messages?.length||ap.input?.length||ap.contents?.length||a.messages?.length||a.input?.length||0,f=ap.tools?.length||a.tools?.length||0,h=aX?`FMT: ${aB} (passthrough)`:`FMT: ${aB}→${aJ}`,i="grok-cli"!==aw||(0,u.Au)(ax)?d.fmtThink?.((0,g.sS)(ap)):null,j=c?.connectionName||c?.connectionId?.slice(0,8)||"-",k=[`POST ${b} → ${aw}/${ax}`,h,aR?"STREAM":"JSON",`${e} MSG`];f&&k.push(`${f} TOOL`),i&&k.push(`THINK:${i}`),k.push(`ACC:${j}`),d.line(aA,"▶",k.join(" \xb7 "))}'
+replace = 'let b=S?.body?.model||`${ax}`,e=ap.messages?.length||ap.input?.length||ap.contents?.length||a.messages?.length||a.input?.length||0,f=ap.tools?.length||a.tools?.length||0,h=aX?`FMT: ${aB} (passthrough)`:`FMT: ${aB}→${aJ}`,i="grok-cli"!==aw||(0,u.Au)(ax)?d.fmtThink?.((0,g.sS)(ap)):null,j=c?.connectionName||c?.connectionId?.slice(0,8)||"-",k=[`POST ${b} → ${ax}`,h,aR?"STREAM":"JSON",`${e} MSG`];f&&k.push(`${f} TOOL`),i&&k.push(`THINK:${i}`),k.push(`ACC:${String(j).slice(0,8)}`),k[0]=k[0].slice(0,100),d.line(aA,"▶",k.join(" \xb7 "))}'
 
 # P24 — Drop COMBO "Model X succeeded" + "Model Y succeeded" duplicate lines.
 # Anchor: 8910.js `}}catch{}return g.info("COMBO",`Model ${e} succeeded`),f}` (0.5.99 là `if(b.ok)...`),
@@ -399,8 +410,8 @@ id = "max-tokens-floor"
 order = 27
 summary = "Floor max_tokens<16 + strip reasoning_effort trên openai-compatible apiType=chat trước khi gửi upstream"
 why = "floor: gateway 400 max_tokens<16 (AgentRouter responses); strip: mapper thinking inject reasoning_effort cho mọi model gpt-6 trên openai-compatible-chat nhưng gateway chat chuẩn (codex.fosta.app) từ chối tham số → 400 + khoá account 5s"
-find = 'let a2=(0,t.getExecutor)(au);'
-replace = "if(an)for(const $k of [\"max_tokens\",\"max_output_tokens\",\"max_completion_tokens\"])if(\"number\"==typeof an[$k]&&an[$k]<16)an[$k]=16;if(an&&au&&String(au).startsWith(\"openai-compatible-\")&&\"responses\"!==(0,e.jD)(au,c))delete an.reasoning_effort;let a2=(0,t.getExecutor)(au);"
+find = 'let a4=(0,t.getExecutor)(aw);'
+replace = 'if(ap)for(const $k of ["max_tokens","max_output_tokens","max_completion_tokens"])if("number"==typeof ap[$k]&&ap[$k]<16)ap[$k]=16;if(ap&&aw&&String(aw).startsWith("openai-compatible-")&&"responses"!==(0,e.jD)(aw,c))delete ap.reasoning_effort;let a4=(0,t.getExecutor)(aw);'
 
 # P28 — re-merge tool_result messages AFTER headroom round-trip: headroom translates
 # Claude→OpenAI→compress→OpenAI→Claude; back-translate emits one user message per tool_result
@@ -414,8 +425,8 @@ id = "tool-result-remerge-post-headroom"
 order = 28
 summary = "Re-merge split tool_result user messages after headroom round-trip"
 why = "headroom Claude→OpenAI→Claude back-translate splits one user(2 tool_result) into N user msgs → agentrouter 400 tool_use-without-tool_result (log 18:50 2026-09-09); merge again post-headroom"
-find = 'let a3=an.messages?.length'
-replace = "if(an&&Array.isArray(an.messages)){let $ms2=an.messages;for(let $i2=0;$i2<$ms2.length;$i2++){let $m2=$ms2[$i2];if(!$m2||\"assistant\"!==$m2.role||!Array.isArray($m2.content))continue;let $tu2=$m2.content.filter($b2=>$b2&&\"tool_use\"===$b2.type).length;if(!$tu2)continue;let $j2=$i2+1,$mg2=[];while($j2<$ms2.length&&$ms2[$j2]&&\"user\"===$ms2[$j2].role&&Array.isArray($ms2[$j2].content)){if(!$ms2[$j2].content.some($b2=>$b2&&(\"tool_result\"===$b2.type||\"web_search_tool_result\"===$b2.type)))break;$mg2.push($ms2[$j2]);$j2++}if($mg2.length>1){let $kp2={role:\"user\",content:[]};for(let $u2 of $mg2)for(let $b2 of $u2.content)$kp2.content.push($b2);$ms2.splice($i2+1,$mg2.length,$kp2)}}}let a3=an.messages?.length"
+find = 'let a5=ap.messages?.length'
+replace = 'if(ap&&Array.isArray(ap.messages)){let $ms2=ap.messages;for(let $i2=0;$i2<$ms2.length;$i2++){let $m2=$ms2[$i2];if(!$m2||"assistant"!==$m2.role||!Array.isArray($m2.content))continue;let $tu2=$m2.content.filter($b2=>$b2&&"tool_use"===$b2.type).length;if(!$tu2)continue;let $j2=$i2+1,$mg2=[];while($j2<$ms2.length&&$ms2[$j2]&&"user"===$ms2[$j2].role&&Array.isArray($ms2[$j2].content)){if(!$ms2[$j2].content.some($b2=>$b2&&("tool_result"===$b2.type||"web_search_tool_result"===$b2.type)))break;$mg2.push($ms2[$j2]);$j2++}if($mg2.length>1){let $kp2={role:"user",content:[]};for(let $u2 of $mg2)for(let $b2 of $u2.content)$kp2.content.push($b2);$ms2.splice($i2+1,$mg2.length,$kp2)}}}let a5=ap.messages?.length'
 
 # P29 — accept text/plain as SSE: some providers (agentrouter.org/glm-5.3) return valid SSE
 # body under content-type text/plain. The MIME guard blocks ANY non-SSE non-JSON response,
@@ -509,31 +520,13 @@ why = "api.tntapi.io.vn /v1/chat/completions trả event: message_start/content_
 find = "function as(a,b,c,d){if(b===a)return d&&c&&\"object\"==typeof c&&(d.streamToolCallIds||(d.streamToolCallIds=new Map),(0,o.RW)(c,d.streamToolCallIds)),[(0,j.HR)((0,i.F5)(c,d?.toolNameMap),d?.toolNameMap)];"
 replace = "function as(a,b,c,d){if(b===a)return d&&c&&\"object\"==typeof c&&(d.streamToolCallIds||(d.streamToolCallIds=new Map),(0,o.RW)(c,d.streamToolCallIds)),[(0,j.HR)((0,i.F5)(c,d?.toolNameMap),d?.toolNameMap)];if(\"claude\"===b&&c&&\"string\"==typeof c.type&&(c.type.startsWith(\"message_\")||c.type.startsWith(\"content_block_\")||\"ping\"===c.type))return[c];"
 
-# P38 — nhánh cuối của classifier `hk/e()` coi MỌI 4xx (trừ 401/402/403/429) là lỗi
-# phía client → `shouldFallback:!1`. Combo loop 8910.js `if(!i)return b` trả thẳng
-# response 400 cho client → Claude Code báo "Invalid request ... Status: 400" và HỦY
-# session giữa chừng, không xoay model nào. Nhưng 400 của MỘT model provider là lỗi
-# riêng của model đó, đúng loại mà combo sinh ra để xoay — bằng chứng: 403 "Model is
-# disabled" (54 lần trong requestDetails) xoay bình thường vì 403 nằm ngoài nhánh đó.
-# Ca thật 2026-09-25 14:39 (requestDetails, provider anthropic-compatible-0dbcb62c,
-# model deepseek-v4-flash:free, có 1 image block): TokenHarbor trả 400
-# `Model 'deepseek-v4-flash' does not accept image input. Use 'deepseek-v4.1-flash'
-# instead` — không khớp cờ nào của P13 (service_error/content-blocked/high risk/…)
-# nên rơi xuống nhánh cuối → shouldFallback:!1 → combo "harbor" con chết, combo cha
-# "claude-opus-5" chết theo, Claude Code hủy tiến trình.
-# Sửa: 4xx nào cũng fallback, cooldown 5s (đủ skip burst retry, không khoá model 30s).
-# KHÔNG đụng nhánh 5xx/`d.wf` — lỗi hạ tầng vẫn khoá dài như cũ.
-# Anchor: câu `return` cuối hàm e(), đúng 1 bản trong mỗi file, 8 file (3 chunks +
-# 5 route bundle) — cùng tập file với P13, hai anchor không chồng nhau (P13 ở đầu hàm).
-# Payload KHÔNG bị sửa: không strip image, không rewrite body — chỉ đổi quyết định xoay.
-
 [[patch]]
 id = "4xx-rotate-instead-of-abort"
 order = 38
-summary = "Classifier: 4xx (400/404/406…) → fallback 5s thay vì trả thẳng lỗi cho client"
-why = "nhánh cuối e() coi 4xx là lỗi client nên shouldFallback:!1; combo loop trả raw 400 → Claude Code cancel session. 400 của 1 model là lỗi model-specific, phải xoay model kế tiếp trong combo (403 'Model is disabled' vốn đã xoay được vì nằm ngoài nhánh này). Ca thật: TokenHarbor 400 'does not accept image input' (deepseek-v4-flash:free) giết cả combo harbor lẫn claude-opus-5"
-find = 'return a>=400&&a<500&&401!==a&&402!==a&&403!==a&&429!==a?{shouldFallback:!1,cooldownMs:0,requestScoped:!0}:{shouldFallback:!0,cooldownMs:d.wf}}'
-replace = 'return a>=400&&a<500?{shouldFallback:!0,cooldownMs:5e3,requestScoped:!0}:{shouldFallback:!0,cooldownMs:d.wf}}'
+summary = "4xx: chỉ đổi model khi upstream báo model không tồn tại/không hỗ trợ"
+why = "Phân loại trước bảng backoff; lỗi model không khóa tài khoản, lỗi yêu cầu/quyền truy cập không xoay tiếp."
+find = "for(let b of d.t2)if(!b.provider||b.provider===g){"
+replace = "if(a>=400&&a<500&&429!==a)return{shouldFallback:!1,cooldownMs:0,requestScoped:[400,404,406,422].includes(a)&&/\\b(?:model(?:[ _-](?:is|was))?[ _-]not[ _-](?:found|supported)|unsupported[ _-]model)\\b|\\bmodel.{0,120}(?:does not|doesn.t).{0,20}(?:support|accept) (?:images?\\b|image input\\b)/.test(h)&&!/auth(?:entication|orization)[-_ ](?:error|failed|required|denied)|(?:permission|billing|payment)[-_ ](?:error|required|denied)|invalid[-_ ](?:token|grant)|account[-_ ](?:disabled|locked)|content[-_ ](?:blocked|filter|policy)|high risk|content safety|cyber security|safety.{0,20}(?:block|check|filter)|policy.{0,20}(?:block|deni|violat)|request not allowed|unauthori[sz]ed|invalid[_ ](?:api[_ ]?)?key|permission[_ ]denied|access[_ ]denied|forbidden|insufficient[_ ](?:quota|credit)|payment[_ ]required|credit balance is too low|quota[_ ](?:exceeded|exhausted)|account.{0,20}(?:suspend|ban)|geo.{0,15}(?:block|restrict)|region.{0,15}(?:block|restrict)|legal reasons/.test(h)};for(let b of d.t2)if(!b.provider||b.provider===g){"
 
 # P37 — topology đọc số request thật. P13 sửa combos; patch này sửa dashboard.
 # Đo 2026-09-25: 3 session Claude song song cùng provider `anthropic-compatible` → topology vẽ
@@ -572,61 +565,24 @@ id = "claude-tool-prefix-strip"
 order = 39
 summary = "Strip namespace prefix (vd default.Grep -> Grep) khỏi tool_use name nếu khớp tools[] thật"
 why = "Harness client vô tình ghi tool_use name có namespace (default.Grep/default.Bash/default.Read) vào history; Bedrock validate tool_use.name ∈ tools[] rất gắt và trả 400 Invalid tool use format trên mọi retry. Strip về tên chuẩn nếu tên sau dấu chấm có trong tools[]. Anchor tại điểm dispatch chung 8895.js vì nhánh passthrough KHÔNG đi qua normalizer 8499.js"
-find = 'let a4=(0,j.jd)({onDisconnect:a=>'
-replace = ";(function(){try{if(!an||!Array.isArray(an.tools)||!Array.isArray(an.messages))return;let $T=new Set(an.tools.map($t=>$t&&($t.name||$t.function&&$t.function.name)).filter(Boolean));for(let $m of an.messages){if(!Array.isArray($m?.content))continue;for(let $b of $m.content){if($b&&\"tool_use\"===$b.type&&\"string\"==typeof $b.name&&!$T.has($b.name)){let $d=$b.name.indexOf(\".\");if($d>0){let $s=$b.name.slice($d+1);if($T.has($s))$b.name=$s}}}}}catch{}})();let a4=(0,j.jd)({onDisconnect:a=>"
-
-# P40 - Deno Deploy relay: strip header danh tinh client.
-# Template deno-deploy: new Headers(request.headers) roi chi xoa 3 header.
-# Deno Deploy khong tu tiem IP that vao header nhu CF/Vercel, nhung client tu gui
-# x-forwarded-for/x-real-ip/forwarded la du de upstream thay IP that - va x-relay
-# chay tren deno deploy van copy nguyen.
-# Anchor 1 DONG, unique 1 ban / 1 file tren build hien tai (da do bang engine._js_files).
-#
-# 2026-10-11: da DO LAI tren production (khong con suy doan tu note cu 2026-10-01).
-#   - Vercel: VAN KHONG che duoc IP. Edge tu tiem "Forwarded: for=<IP that>;...;sig=..."
-#     luc egress. Handler set x-real-ip=0.0.0.0 thi upstream giu 0.0.0.0, nhung header
-#     Forwarded bi Vercel GHI DE HOAN TOAN (co chu ky sig=, khong the override tu code).
-#     => P41/P42 (vercel) van GO BO. Dung.
-#   - Cloudflare: TRUOC DAY KET LUAN SAI ("geo-block ca dai -> 403"). Do lai 2026-10-11:
-#     stock worker ro Cf-Connecting-Ip; sau khi strip 14 header danh tinh thi upstream
-#     chi con egress anycast 2a06:98c0:3600::103. Goi THAT key TokenHarbor qua relay CF
-#     tra ve 200 + JSON Claude hop le (msg_..., model claude-haiku-5.5), trong khi goi
-#     truc tiep tu IP VN tra 403 request_forbidden. => CF CHE DUOC IP, patch da duoc
-#     khoi phuc o P42 (relay-strip-client-headers-cf).
-#   - CF KHONG dinh bug gzip nhu Netlify: response khong co header Content-Encoding,
-#     body plaintext dung => khong can patch drop-content-encoding cho CF.
-# Chi tiet bug content-encoding: xem P41b (relay-drop-content-encoding-netlify).
+find = 'let a6=(0,j.jd)({onDisconnect:a=>'
+replace = ';(function(){try{if(!ap||!Array.isArray(ap.tools)||!Array.isArray(ap.messages))return;let $T=new Set(ap.tools.map($t=>$t&&($t.name||$t.function&&$t.function.name)).filter(Boolean));for(let $m of ap.messages){if(!Array.isArray($m?.content))continue;for(let $b of $m.content){if($b&&"tool_use"===$b.type&&"string"==typeof $b.name&&!$T.has($b.name)){let $d=$b.name.indexOf(".");if($d>0){let $s=$b.name.slice($d+1);if($T.has($s))$b.name=$s}}}}}catch{}})();let a6=(0,j.jd)({onDisconnect:a=>'
 
 [[patch]]
 id = "relay-strip-client-headers-deno"
 order = 40
-summary = "Deno Deploy relay khong forward header danh tinh client ra upstream"
-why = "Template deno-deploy copy new Headers(request.headers), chi xoa x-relay-target/x-relay-path/host. Cac header x-forwarded-for / x-real-ip / forwarded do client tu gui duoc forward nguyen sang upstream nen upstream thay IP that - proxy mat tac dung che IP. Strip cac header do thi upstream chi con thay egress IP cua Deno Deploy. 2026-10-01: strip them accept-encoding de upstream tra identity (plaintext); tranh loi Deno tu decompress nhung van forward content-encoding: br/gzip khien Node undici/9router decompress lan 2 va crash 'terminated' (502)."
+summary = "Deno relay: lọc header kết nối, giữ thông tin nguồn"
+why = "Không chuyển proxy credential/hop-by-hop header sang upstream. Giữ nguyên metadata nguồn và xác thực của request."
 find = '''  newHeaders.delete("host");'''
-replace = '''  newHeaders.delete("host");
-  newHeaders.delete("x-forwarded-for");
-  newHeaders.delete("x-forwarded-host");
-  newHeaders.delete("x-forwarded-proto");
-  newHeaders.delete("x-real-ip");
-  newHeaders.delete("forwarded");
-  newHeaders.set("accept-encoding", "identity");'''
-
-# P41 - Netlify relay: strip header danh tinh client + set accept-encoding identity.
-# Template netlify copy { ...event.headers } roi chi xoa x-relay-target/path va host.
-# Netlify Functions tiêm x-nf-client-connection-ip (chứa IP thật của client) và forward
-# cả client-ip / x-forwarded-* / forwarded do client tự gửi sang upstream, khiến TokenHarbor
-# hoặc provider chặn theo IP (401/403). Strip toàn bộ các header này tại code handler của
-# Lambda để upstream chỉ thấy egress IP của AWS/Netlify (us-east-2).
-# Đồng thời ép accept-encoding: identity để tránh lỗi upstream trả gzip/br nhưng template
-# ép sang string utf8 gây rác byte.
+replace = "  newHeaders.delete(\"host\");\n  for (const $h of [\"connection\", \"keep-alive\", \"proxy-authenticate\", \"proxy-authorization\", \"te\", \"trailer\", \"transfer-encoding\", \"upgrade\"]) newHeaders.delete($h);\n  newHeaders.set(\"accept-encoding\", \"identity\");"
 
 [[patch]]
 id = "relay-strip-client-headers-netlify"
 order = 41
-summary = "Netlify relay khong forward header danh tinh client ra upstream"
-why = "Template netlify forward ca x-nf-client-connection-ip (Netlify inject, chua IP that), client-ip, x-forwarded-* va forwarded sang upstream khien TokenHarbor/AI provider thay IP VN va block (401/403). Strip cac header do de upstream chi thay egress IP Netlify/AWS (us-east-2). Single-line anchor tranh lech byte tren Windows/tarball."
+summary = "Netlify relay: lọc header kết nối, giữ thông tin nguồn"
+why = "Không chuyển proxy credential/hop-by-hop header sang upstream. Giữ nguyên metadata nguồn và xác thực của request."
 find = 'if (lower === "x-relay-target" || lower === "x-relay-path" || lower === "host") {'
-replace = 'if (lower === "x-relay-target" || lower === "x-relay-path" || lower === "host" || lower === "x-forwarded-for" || lower === "x-forwarded-host" || lower === "x-forwarded-proto" || lower === "x-real-ip" || lower === "forwarded" || lower === "client-ip" || lower === "x-nf-client-connection-ip") {'
+replace = "if (lower === \"x-relay-target\" || lower === \"x-relay-path\" || lower === \"host\" || lower === \"connection\" || lower === \"keep-alive\" || lower === \"proxy-authenticate\" || lower === \"proxy-authorization\" || lower === \"te\" || lower === \"trailer\" || lower === \"transfer-encoding\" || lower === \"upgrade\") {"
 
 [[patch]]
 id = "relay-drop-content-encoding-netlify"
@@ -636,23 +592,13 @@ why = "Node fetch (undici) trong Netlify Lambda tu dong giai nen body gzip/br nh
 find = 'const contentType = upstream.headers.get("content-type") || "";'
 replace = 'delete responseHeaders["content-encoding"];delete responseHeaders["Content-Encoding"];const contentType = upstream.headers.get("content-type") || "";'
 
-# P42b - Cloudflare Worker relay: strip header danh tinh client (khoi phuc 2026-10-11).
-# NOTE: order 53 thay vi 43 vi cac patch 43-52 da co (proxy-pool lifecycle). Order chi
-# quyet dinh thu tu apply va day deu la cac patch doc lap tren file khac nhau nen khong can don.
-# Template CF (worker index.js): new Headers(request.headers) roi chi xoa 3 header
-# x-relay-target/x-relay-path/host. Do 2026-10-11: stock ro Cf-Connecting-Ip = IP that.
-# Danh sach 14 header nay la cai do duoc do: strip no thi upstream chi con thay egress
-# anycast 2a06:98c0:3600::103 (khong con IP VN). Khong can patch content-encoding cho CF
-# vi response khong co header do (da do, body plaintext dung). $h de tranh va cham minifier.
-
 [[patch]]
 id = "relay-strip-client-headers-cf"
 order = 53
-summary = "Cloudflare Worker relay khong forward header danh tinh client ra upstream"
-why = "Template CF copy new Headers(request.headers) chi xoa 3 header, nen Cf-Connecting-Ip (CF tu tiem, chua IP that cua client) va cac x-forwarded-*/forwarded/client-ip duoc forward ra upstream. Do 2026-10-11: goi THAT tokenharbor qua relay CF sau strip tra ve 200 JSON Claude hop le, truc tiep tu IP VN tra 403 request_forbidden -> CF che duoc IP bang cach strip header nay."
+summary = "Cloudflare relay: lọc header kết nối, giữ thông tin nguồn"
+why = "Không chuyển proxy credential/hop-by-hop header sang upstream. Giữ nguyên metadata nguồn và xác thực của request."
 find = '''newRequestInit.headers.delete("host");'''
-replace = '''newRequestInit.headers.delete("host");
-    for (const $h of ["cf-connecting-ip","cf-connecting-ipv6","cf-pseudo-ipv4","true-client-ip","x-forwarded-for","x-forwarded-proto","x-forwarded-host","x-forwarded-port","x-forwarded-ssl","x-forwarded-server","x-real-ip","client-ip","forwarded","cf-worker"]) newRequestInit.headers.delete($h);'''
+replace = "newRequestInit.headers.delete(\"host\");\n    for (const $h of [\"connection\", \"keep-alive\", \"proxy-authenticate\", \"proxy-authorization\", \"te\", \"trailer\", \"transfer-encoding\", \"upgrade\"]) newRequestInit.headers.delete($h);"
 
 # P43-P52: xoa proxy pool phai don ca tai nguyen da deploy tren Cloudflare/Vercel/Deno/Netlify.
 # Root cause: DELETE /api/proxy-pools/[id] chi chay DELETE FROM proxyPools. Credential
@@ -682,8 +628,8 @@ id = "proxy-pool-cf-deploy-meta"
 order = 44
 summary = "Luu accountId/apiToken/scriptName cua Cloudflare Worker vao proxy pool"
 why = "Xoa pool phai xoa duoc Worker tren Cloudflare. Response cua POST /workers/scripts khong tra ve accountId nen phai giu tu request. scriptName chinh la projectName da dung lam ten Worker."
-find = '''let o=await (0,e.ZO)({name:h,proxyUrl:m,type:"cloudflare",noProxy:"",isActive:!0,strictProxy:!1});'''
-replace = '''let o=await (0,e.ZO)({name:h,proxyUrl:m,type:"cloudflare",noProxy:"",isActive:!0,strictProxy:!1,deployMeta:{type:"cloudflare",accountId:c,apiToken:g,scriptName:h}});'''
+find = 'let p=await (0,e.ZO)({name:h,proxyUrl:n,type:"cloudflare",noProxy:"",isActive:!0,strictProxy:!1});'
+replace = 'let p=await (0,e.ZO)({name:h,proxyUrl:n,type:"cloudflare",noProxy:"",isActive:!0,strictProxy:!1,deployMeta:{type:"cloudflare",accountId:c,apiToken:g,scriptName:h}});'
 
 [[patch]]
 id = "proxy-pool-vercel-deploy-meta"
@@ -704,10 +650,10 @@ replace = '''let r=h.split(".")[0],s=`https://${i}.${r}.deno.net`;console.log("D
 [[patch]]
 id = "proxy-pool-netlify-sso-off"
 order = 47
-summary = "Tat SSO cua site Netlify ngay sau khi tao de relay khong bi 401 Login Redirect"
-why = "POST /sites tao site moi mac dinh ke thua account_sso_login=true tu team khien moi request toi relay bi 401 HTML Login Redirect. PATCH sso_login:false ngay sau khi tao site de site va relay function truy cap duoc cong khai."
-find = '''let v=await u.json(),w=v.id||v.site_id,x=v.ssl_url||v.url;if(!w||!x)return d.NextResponse.json({error:"Netlify site created but no site URL returned"},{status:502});'''
-replace = '''let v=await u.json(),w=v.id||v.site_id,x=v.ssl_url||v.url;if(!w||!x)return d.NextResponse.json({error:"Netlify site created but no site URL returned"},{status:502});try{await fetch(`${g}/sites/${w}`,{method:"PATCH",headers:t,body:JSON.stringify({sso_login:!1})})}catch(e){}'''
+summary = "Netlify: giữ SSO, báo lỗi và lưu pool ở trạng thái tắt"
+why = "Không đổi quyền truy cập site. Giao diện sẵn có hiển thị lỗi 409; giữ site ID để quản lý hoặc xóa pool."
+find = "let v=await u.json(),w=v.id||v.site_id,x=v.ssl_url||v.url;if(!w||!x)return d.NextResponse.json({error:\"Netlify site created but no site URL returned\"},{status:502});"
+replace = "let v=await u.json(),w=v.id||v.site_id,x=v.ssl_url||v.url;if(!w||!x)return d.NextResponse.json({error:\"Netlify site created but no site URL returned\"},{status:502});if(v.sso_login===!0||v.sso_login!==!1&&v.account_sso_login===!0){await (0,e.ZO)({name:s,proxyUrl:`${String(x).replace(/\\/$/,\"\")}/.netlify/functions/relay`,type:\"netlify\",noProxy:\"\",isActive:!1,strictProxy:!1,deployMeta:{type:\"netlify\",netlifyToken:r,siteId:w,projectName:s}});return d.NextResponse.json({error:\"Netlify SSO is enabled. Protection was preserved and the relay pool was saved inactive.\"},{status:409})}"
 
 [[patch]]
 id = "proxy-pool-netlify-deploy-meta"
@@ -764,8 +710,8 @@ id = "openai-content-text-blocks-flatten"
 order = 53
 summary = "Flatten content dang mang text blocks thanh string don cho request OpenAI-format (tranh 422 Devora/DeepSeek)"
 why = "Devora deepseek-v4.1-flash va mot so provider openai-compatible tu choi (422 upstream_rejected_request) khi message content la mang text blocks thay vi string. Hop nhat text blocks thanh string neu tat ca block deu la text, giu nguyen array neu co image_url."
-find = 'let a6=aH;try{let a=await a2.execute({'
-replace = "(function(){try{if(an&&Array.isArray(an.messages)&&(\"openai\"===aW||!aW)){for(let $m of an.messages){if($m&&Array.isArray($m.content)){let $all=$m.content.every($b=>$b&&(\"string\"==typeof $b||\"text\"===$b.type||(\"string\"==typeof $b.text&&!$b.type)));if($all){$m.content=$m.content.map($b=>\"string\"==typeof $b?$b:$b.text||\"\").join(\"\\n\\n\")}}}}}catch(e){}})();let a6=aH;try{let a=await a2.execute({"
+find = 'let a8=aJ;try{let a=await a4.execute({'
+replace = '(function(){try{if(ap&&Array.isArray(ap.messages)&&("openai"===aY||!aY)){for(let $m of ap.messages){if($m&&Array.isArray($m.content)){let $all=$m.content.every($b=>$b&&("string"==typeof $b||"text"===$b.type||("string"==typeof $b.text&&!$b.type)));if($all){$m.content=$m.content.map($b=>"string"==typeof $b?$b:$b.text||"").join("\n\n")}}}}}catch(e){}})();let a8=aJ;try{let a=await a4.execute({'
 
 # P54 - opencode free transport thieu thinkingFormat -> fallback nham "zai" -> 400 unknown field thinking.
 # Do 2026-10-17 tren 0.5.104, repro that:
@@ -820,8 +766,8 @@ order = 56
 defines = "$9rKilo"
 summary = "Combos picker hien them free models cua Kilo (fetch free-models API, dedupe theo value)"
 why = "Trang provider detail fetch live /api/providers/kilo/free-models nen list model Kilo dong du; bang combos chi build tu static registry 8 model trong 5497-*.js (module 28011 ModelSelectModal) nen thieu toan bo model :free (minimax/minimax-m3.1-flash:free...). Patch them state $9rKilo + fetch khi mo modal, merge vao nhanh passthroughModels cua provider kilocode voi dedupe theo value (kc/<id>) - khong ghi DB, khong trung lap voi trang provider. GO KHI UPSTREAM TU FIX: picker doc them endpoint free-models hoac registry dong -> go patch."
-find = '[B,J]=(0,r.useState)([]),[G,Q]=(0,r.useState)({}),H='
-replace = '[B,J]=(0,r.useState)([]),[G,Q]=(0,r.useState)({}),[$9rKilo,$9rSetKilo]=(0,r.useState)([]),H='
+find = '[V,B]=(0,r.useState)([]),[J,G]=(0,r.useState)({}),Q='
+replace = '[V,B]=(0,r.useState)([]),[J,G]=(0,r.useState)({}),[$9rKilo,$9rSetKilo]=(0,r.useState)([]),Q='
 
 [[patch]]
 id = "combos-picker-kilo-free-fetch"
@@ -829,8 +775,8 @@ order = 57
 group = "combos-picker-kilo-free-models"
 summary = "Fetch free-models cua Kilo khi mo modal picker"
 why = "Picker khong goi endpoint nay o bat ky dau (chi trang provider detail goi); thieu fetch thi $9rKilo luon rong va buoc merge khong co gi de them."
-find = "console.error(\"Error fetching custom models:\",e),J([])}};(0,r.useEffect)(()=>{e&&eo()},[e]);"
-replace = "console.error(\"Error fetching custom models:\",e),J([])}};(0,r.useEffect)(()=>{if(!e)return;(async()=>{try{let t=await fetch(\"/api/providers/kilo/free-models\",{cache:\"no-store\"});if(!t.ok)return;let a=await t.json();$9rSetKilo(Array.isArray(a.models)?a.models:[])}catch{}})()},[e]);(0,r.useEffect)(()=>{e&&eo()},[e]);"
+find = 'console.error("Error fetching custom models:",e),B([])}};(0,r.useEffect)(()=>{e&&ec()},[e]);'
+replace = 'console.error("Error fetching custom models:",e),B([])}};(0,r.useEffect)(()=>{if(!e)return;(async()=>{try{let t=await fetch("/api/providers/kilo/free-models",{cache:"no-store"});if(!t.ok)return;let a=await t.json();$9rSetKilo(Array.isArray(a.models)?a.models:[])}catch{}})()},[e]);(0,r.useEffect)(()=>{e&&ec()},[e]);'
 
 [[patch]]
 id = "combos-picker-kilo-free-merge"
@@ -838,8 +784,8 @@ order = 58
 group = "combos-picker-kilo-free-models"
 summary = "Merge free models vao nhanh passthrough cua kilocode, dedupe theo value"
 why = "Nhanh passthroughModels dung chung cho moi provider co co nay; guard theo ten provider de chi kilocode nhan free list. Dedupe bang Set tren value (kc/<id>) nen custom model hoac alias cung tro toi model do khong sinh dong thu hai."
-find = 'l=[...e,...t.filter(t=>!e.some(e=>e.value===t.value)),...n]}'
-replace = "l=[...e,...t.filter(t=>!e.some(e=>e.value===t.value)),...n];if(\"kilocode\"===r){let $9rSeen=new Set(l.map(e=>e.value)),$9rAdd=$9rKilo.map(e=>({id:e.id,name:e.name||e.id,value:`${s}/${e.id}`,kind:\"llm\"})).filter(e=>e.value&&!$9rSeen.has(e.value));l=[...l,...$9rAdd]}}"
+find = 'i=[...e,...t.filter(t=>!e.some(e=>e.value===t.value)),...r]}'
+replace = 'i=[...e,...t.filter(t=>!e.some(e=>e.value===t.value)),...r];if("kilocode"===s){let $9rSeen=new Set(i.map(e=>e.value)),$9rAdd=$9rKilo.map(e=>({id:e.id,name:e.name||e.id,value:`${o}/${e.id}`,kind:"llm"})).filter(e=>e.value&&!$9rSeen.has(e.value));i=[...i,...$9rAdd]}}'
 
 [[patch]]
 id = "combos-picker-kilo-free-deps"
@@ -847,8 +793,8 @@ order = 59
 group = "combos-picker-kilo-free-models"
 summary = "Them $9rKilo vao deps cua memo ed de re-render khi free models ve"
 why = "useMemo ed chi tinh lai khi deps doi; free models ve sau lan render dau (async), thieu $9rKilo trong deps thi danh sach khong cap nhat cho den khi user doi filter."
-find = '},[z,O,ed,K,B,G,W,A,R,et,ea,en,ei]'
-replace = '},[z,O,ed,K,B,G,W,A,R,et,ea,en,ei,$9rKilo]'
+find = '},[A,S,eu,U,V,J,O,_,z,ea,en,ei,er,es,eo]'
+replace = '},[A,S,eu,U,V,J,O,_,z,ea,en,ei,er,es,eo,$9rKilo]'
 [[patch]]
 id = "provider-suggested-free-dedupe"
 order = 60
@@ -867,10 +813,10 @@ replace = "builtInModels:[...tN,...eX],type:\"llm\""
 [[patch]]
 id = "openai-compatible-agentrouter-ua-executor"
 order = 62
-summary = "Gan User-Agent claude-cli cho request openai-compatible den agentrouter.org"
-why = "Executor anthropic-compatible (module 96179, server/chunks/6249.js) tu ep User-Agent claude-cli nen agentrouter chay duoc. Executor openai-compatible thi khong -> agentrouter.org tra 401 \"unauthorized client detected\" khi UA mac dinh la \"node\". Chen ngay sau buoc resolve auth, gate theo baseUrl chua agentrouter.org de 217 connection openai-compatible khac (TNT/YZ/freeapi/nightrouter/unorouter) khong doi hanh vi. Do 2026-10-20: UA claude-cli -> /models 200, /responses 200; UA node -> 401 o MOI endpoint."
-find = ',i=f?.auth||q[this.provider]||this.resolveAuthDescriptor();'
-replace = ',i=f?.auth||q[this.provider]||this.resolveAuthDescriptor();if((a?.providerSpecificData?.baseUrl||"").includes("agentrouter.org"))h["User-Agent"]="claude-cli/2.1.92 (external, cli)";'
+summary = "AgentRouter: chuyển tiếp User-Agent thật của client, nếu có"
+why = "Dùng URL đích của request, không dựa vào chuỗi con trong cấu hình. Không tự đặt tên hay phiên bản client khi thiếu header."
+find = 'k=a?.rawHeaders?.["anthropic-beta"];'
+replace = 'k=a?.rawHeaders?.["anthropic-beta"];if(this.provider?.startsWith("openai-compatible-")&&URL.canParse(c)&&new URL(c).origin==="https://agentrouter.org"){let $raw=a?.rawHeaders,$v=$raw instanceof Headers?$raw.get("user-agent"):Object.entries($raw||{}).find(([$k])=>$k.toLowerCase()==="user-agent")?.[1];if(typeof $v==="string"&&$v.trim()&&$v.length<=512&&!/[^\x20-\x7e]/.test($v)){for(let $k of Object.keys(h))if($k.toLowerCase()==="user-agent")delete h[$k];h["User-Agent"]=$v}}'
 
 # P64 - response.incomplete cua openai-responses khong duoc converter xu ly: v() roi xuong
 # `return null` -> stream convert ra RONG -> probe p16 ket luan "empty stream (no content)"
@@ -890,10 +836,10 @@ replace = 'if("error"===c||"response.failed"===c){if(b.finishReasonSent)return n
 [[patch]]
 id = "openai-compatible-agentrouter-ua-models"
 order = 63
-summary = "Gan User-Agent claude-cli cho GET /api/providers/[id]/models cua node agentrouter"
-why = "Route models fetch node bang Bearer ma khong cot User-Agent -> agentrouter 401. Them cot User-Agent chi khi baseUrl la agentrouter.org."
+summary = "AgentRouter models: kiểm tra origin và chuyển tiếp User-Agent thật"
+why = "Không nhận tên miền khớp chuỗi con, không tự sinh danh tính client hay theo redirect."
 find = 'e=await fetch(b,{method:"GET",headers:{"Content-Type":"application/json",Authorization:`Bearer ${c.apiKey}`}})'
-replace = 'e=await fetch(b,{method:"GET",headers:{"Content-Type":"application/json",...(c.providerSpecificData?.baseUrl||"").includes("agentrouter.org")?{"User-Agent":"claude-cli/2.1.92 (external, cli)"}:{},Authorization:`Bearer ${c.apiKey}`}})'
+replace = "e=await fetch(b,{method:\"GET\",redirect:\"error\",headers:{\"Content-Type\":\"application/json\",...(()=>{let $v=arguments[0]?.headers?.get?.(\"user-agent\"),$base=c.providerSpecificData?.baseUrl;return URL.canParse(b)&&URL.canParse($base)&&new URL(b).protocol===\"https:\"&&new URL(b).origin===new URL($base).origin&&new URL(b).origin===\"https://agentrouter.org\"&&typeof $v===\"string\"&&$v.trim()&&$v.length<=512&&!/[^\\x20-\\x7e]/.test($v)?{\"User-Agent\":$v}:{}})(),Authorization:`Bearer ${c.apiKey}`}})"
 
 # P65-P67: workbuddy-realm — codebuddy-intl bi Tencent chan 403 code 11128
 # "request illegal / channel verification" (do 2026-10-23 ngay tren may). 9router gia
@@ -912,18 +858,18 @@ replace = 'e=await fetch(b,{method:"GET",headers:{"Content-Type":"application/js
 [[patch]]
 id = "workbuddy-conversation-headers"
 order = 68
-summary = "codebuddy-intl: them X-Conversation-* header family (gate channel verification)"
-why = "Tencent cong verify tra 400 11128 \"request illegal\" khi chat thieu bo header X-Conversation-ID + X-Conversation-Request-ID + X-Conversation-Message-ID (A/B tren 0.5.104 + issue decolua/9router#5005: du 3 -> 200 SSE, thieu 1 -> 400). Executor codebuddy-intl khong override buildHeaders nen chen vao buildHeaders adapter base (6249.js module 96179) sau hook loop, gate theo this.provider. Phai dung globalThis.crypto.randomUUID(): tham so e cua buildHeaders shadow bien module e=node:crypto, goi (0,e.randomUUID)() ra TypeError runtime 502 (do 2026-10-23)."
-find = 'for(let b of i.hooks||[])s[b]?.(h,a);'
-replace = 'for(let b of i.hooks||[])s[b]?.(h,a);if("codebuddy-intl"===this.provider||"workbuddy"===this.provider){let $9rKey=e?.session_id||e?.prompt_cache_key||e?.conversation_id||(e?.messages?.[0]?.content||"wbi");h["X-Conversation-ID"]="wb-"+($9rKey+"").replace(/[^a-z0-9]/gi,"").slice(0,32);h["X-Conversation-Request-ID"]=globalThis.crypto.randomUUID();h["X-Conversation-Message-ID"]=globalThis.crypto.randomUUID()}'
+summary = "WorkBuddy: chuyển tiếp X-Conversation-* do client gửi"
+why = "Chỉ chuyển tiếp metadata có sẵn đến đúng origin WorkBuddy; không lấy ID từ prompt hoặc tự tạo giá trị."
+find = 'return b&&(h.Accept="text/event-stream"),h}refreshFromGrant(a,b){'
+replace = 'if("workbuddy"===this.provider&&URL.canParse(c)&&new URL(c).origin==="https://www.workbuddy.ai"){let $raw=a?.rawHeaders,$headers=$raw instanceof Headers?[...$raw]:Object.entries($raw||{});for(let $name of ["X-Conversation-ID","X-Conversation-Request-ID","X-Conversation-Message-ID"]){let $key=$name.toLowerCase(),$value=$headers.find(([$k])=>$k.toLowerCase()===$key)?.[1];if(typeof $value==="string"&&$value.trim()&&$value.length<=128&&!/[^\x20-\x7e]/.test($value)){for(let $k of Object.keys(h))if($k.toLowerCase()===$key)delete h[$k];h[$name]=$value}}}return b&&(h.Accept="text/event-stream"),h}refreshFromGrant(a,b){'
 
 [[patch]]
 id = "workbuddy-provider-def"
 order = 70
-summary = "Provider MOI id:workbuddy (realm workbuddy.ai) — khong dung codebuddy-intl"
-why = "Them entry rieng vao AI_PROVIDERS array. Registry f.sr (oauth config) va f.xq (transport) tu sinh tu mang nay (6070.js module 26070: a.oauth&&(r[a.id]=a.oauth), a.transport&&(p[a.id]=...)), nen chi can 1 patch cho ca phan data. Alias 'wb' khong trung cbai/cbcn. Model list = 23 model hien trong app WorkBuddy."
+summary = "Đăng ký WorkBuddy (wb) trong realm riêng"
+why = "WorkBuddy dùng origin, xác thực và quota riêng, không giả danh CodeBuddy."
 find = "features:{usage:!0,usageApikey:!0}},{id:\"zed\",priority:999,alias:\"zd\""
-replace = "features:{usage:!0,usageApikey:!0}},{id:\"workbuddy\",alias:\"wb\",uiAlias:\"wb\",hidden:!1,priority:91,display:{name:\"WorkBuddy\",icon:\"smart_toy\",color:\"#01C886\",website:\"https://www.workbuddy.ai\",notice:{signupUrl:\"https://www.workbuddy.ai\"}},category:\"oauth\",authModes:[\"oauth\",\"apikey\"],hasOAuth:!0,transport:{baseUrl:\"https://www.workbuddy.ai/v2/chat/completions\",forceStream:!0,thinkingFormat:\"openai\",headers:{\"User-Agent\":\"CLI/2.63.2 CodeBuddy/2.63.2\",\"X-Product\":\"SaaS\",\"x-requested-with\":\"XMLHttpRequest\",\"Accept\":\"application/json, text/plain, */*\",\"Origin\":\"https://www.workbuddy.ai\",\"Referer\":\"https://www.workbuddy.ai/\",\"X-No-User-Id\":\"1\",\"X-No-Enterprise-Id\":\"1\",\"X-No-Department-Info\":\"1\"},auth:{combined:!0,header:\"Authorization\",scheme:\"bearer\"},usage:{url:\"https://www.workbuddy.ai/v2/billing/meter/get-user-resource\"}},models:[{id:\"hy4-preview\",name:\"Hy4 preview\"},{id:\"hy3\",name:\"Hy3\"},{id:\"step-5-preview\",name:\"Step-5-Preview\"},{id:\"deepseek-v4.1-flash\",name:\"Deepseek-V4.1-Flash\"},{id:\"gpt-6-astra\",name:\"GPT-6-Astra\"},{id:\"gpt-6.1-sol\",name:\"GPT-6.1-Sol\"},{id:\"gpt-6-sol\",name:\"GPT-6-Sol\"},{id:\"gpt-6-luna\",name:\"GPT-6-Luna\"},{id:\"gpt-5.6-sol\",name:\"GPT-5.6-Sol\"},{id:\"gpt-5.6-terra\",name:\"GPT-5.6-Terra\"},{id:\"gpt-5.6-luna\",name:\"GPT-5.6-Luna\"},{id:\"gpt-5.5\",name:\"GPT-5.5\"},{id:\"gpt-5.4\",name:\"GPT-5.4\"},{id:\"grok-4.7\",name:\"Grok-4.7\"},{id:\"gemini-3.8-flash\",name:\"Gemini-3.8-Flash\"},{id:\"gemini-3.5-flash\",name:\"Gemini-3.5-Flash\"},{id:\"glm-5.3-flash\",name:\"GLM-5.3-Flash\"},{id:\"glm-5.3\",name:\"GLM-5.3\"},{id:\"glm-5.2\",name:\"GLM-5.2\"},{id:\"minimax-m3.1-flash\",name:\"MiniMax-M3.1-Flash\"},{id:\"kimi-k3\",name:\"Kimi-K3\"},{id:\"kimi-k2.6\",name:\"Kimi-K2.6\"},{id:\"kimi-k2.8-preview\",name:\"Kimi-K2.8-Preview\"}],oauth:{baseUrl:\"https://www.workbuddy.ai\",stateUrl:\"https://www.workbuddy.ai/v2/plugin/auth/state\",tokenUrl:\"https://www.workbuddy.ai/v2/plugin/auth/token\",refreshUrl:\"https://www.workbuddy.ai/v2/plugin/auth/token/refresh\",userAgent:\"CLI/2.63.2 CodeBuddy/2.63.2\",platform:\"ide\",pollInterval:5e3},features:{usage:!0,usageApikey:!0}},{id:\"zed\",priority:999,alias:\"zd\""
+replace = "features:{usage:!0,usageApikey:!0}},{id:\"workbuddy\",alias:\"wb\",uiAlias:\"wb\",hidden:!1,priority:91,display:{name:\"WorkBuddy\",icon:\"smart_toy\",color:\"#01C886\",website:\"https://www.workbuddy.ai\",notice:{signupUrl:\"https://www.workbuddy.ai\"}},category:\"oauth\",authModes:[\"oauth\",\"apikey\"],hasOAuth:!0,transport:{baseUrl:\"https://www.workbuddy.ai/v2/chat/completions\",forceStream:!0,thinkingFormat:\"openai\",auth:{combined:!0,header:\"Authorization\",scheme:\"bearer\"},usage:{url:\"https://www.workbuddy.ai/v2/billing/meter/get-user-resource\"}},models:[{id:\"hy4-preview\",name:\"Hy4 preview\"},{id:\"hy3\",name:\"Hy3\"},{id:\"step-5-preview\",name:\"Step-5-Preview\"},{id:\"deepseek-v4.1-flash\",name:\"Deepseek-V4.1-Flash\"},{id:\"gpt-6-astra\",name:\"GPT-6-Astra\"},{id:\"gpt-6.1-sol\",name:\"GPT-6.1-Sol\"},{id:\"gpt-6-sol\",name:\"GPT-6-Sol\"},{id:\"gpt-6-luna\",name:\"GPT-6-Luna\"},{id:\"gpt-5.6-sol\",name:\"GPT-5.6-Sol\"},{id:\"gpt-5.6-terra\",name:\"GPT-5.6-Terra\"},{id:\"gpt-5.6-luna\",name:\"GPT-5.6-Luna\"},{id:\"gpt-5.5\",name:\"GPT-5.5\"},{id:\"gpt-5.4\",name:\"GPT-5.4\"},{id:\"grok-4.7\",name:\"Grok-4.7\"},{id:\"gemini-3.8-flash\",name:\"Gemini-3.8-Flash\"},{id:\"gemini-3.5-flash\",name:\"Gemini-3.5-Flash\"},{id:\"glm-5.3-flash\",name:\"GLM-5.3-Flash\"},{id:\"glm-5.3\",name:\"GLM-5.3\"},{id:\"glm-5.2\",name:\"GLM-5.2\"},{id:\"minimax-m3.1-flash\",name:\"MiniMax-M3.1-Flash\"},{id:\"kimi-k3\",name:\"Kimi-K3\"},{id:\"kimi-k2.6\",name:\"Kimi-K2.6\"},{id:\"kimi-k2.8-preview\",name:\"Kimi-K2.8-Preview\"}],oauth:{baseUrl:\"https://www.workbuddy.ai\",refreshUrl:\"https://www.workbuddy.ai/v2/plugin/auth/token/refresh\"},features:{usage:!0,usageApikey:!0}},{id:\"zed\",priority:999,alias:\"zd\""
 
 [[patch]]
 id = "workbuddy-executor"
@@ -944,26 +890,27 @@ replace = "\"codebuddy-intl\":new I.m,\"workbuddy\":new I.m(\"workbuddy\"),"
 [[patch]]
 id = "workbuddy-tool-choice-string"
 order = 78
-summary = "workbuddy: ha tool_choice tu object ve string (Go backend khai tool_choice string)"
-why = "Claude Code gui tool_choice dang object {type:\"function\",name:...}. Converter claude->openai (module 86171, ham h()) copy NGUYEN the field tool_choice tu body Claude sang body OpenAI, va class executor dung chung (module 51349) khong dong nao toi tool_choice. Backend Go cua workbuddy khai 'tool_choice string' nen object -> json unmarshal loi 'cannot unmarshal object into Go struct field Request.tool_choice of type string' -> HTTP 400 (do that 2026-10-26). 3947 dong workbuddy trong usageHistory deu ok, nen loi chi xay ra voi shape object chu khong phai account/quota. Gate theo this.provider vi class 51349 dung chung cho codebuddy-intl — khong gate thi doi hanh vi codebuddy-intl. Lay shape o day (1 guard) thay vi va tung caller."
-find = 'e.stream=!0;let f=e.reasoning_effort;'
-replace = 'e.stream=!0;if("workbuddy"===this.provider&&e.tool_choice&&"object"==typeof e.tool_choice&&!Array.isArray(e.tool_choice)){let $9rTC=e.tool_choice.type;$9rTC="none"===$9rTC?"none":"auto"===$9rTC?"auto":"required",e.tool_choice=$9rTC}let f=e.reasoning_effort;'
+summary = "WorkBuddy: chuẩn hóa tool_choice và giữ nguyên prompt"
+why = "Nhánh WorkBuddy giữ system prompt và session của client; không dùng phần rewrite riêng của CodeBuddy Intl."
+find = "e.stream=!0;let f=e.reasoning_effort;\"none\"===f||\"off\"===f?delete e.reasoning_effort:f&&(e.reasoning_summary=\"auto\");"
+replace = "e.stream=!0;if(\"workbuddy\"===this.provider&&e.tool_choice&&\"object\"==typeof e.tool_choice&&!Array.isArray(e.tool_choice)){let $9rTC=e.tool_choice.type;$9rTC=\"none\"===$9rTC?\"none\":\"auto\"===$9rTC?\"auto\":\"required\",e.tool_choice=$9rTC}let f=e.reasoning_effort;\"none\"===f||\"off\"===f?delete e.reasoning_effort:f&&(e.reasoning_summary=\"auto\");if(\"workbuddy\"===this.provider){if(Array.isArray(e.messages))e.messages=e.messages.map($m=>$m?.role===\"user\"&&typeof $m.content===\"string\"?{...$m,content:[{type:\"text\",text:$m.content}]}:$m);return e}"
 
 [[patch]]
 id = "workbuddy-oauth-flow"
 order = 73
-summary = "Dang ky workbuddy trong oauth flow map Q"
-why = "Map Q{provider:oauthModule} dieu khien device-code/poll. codebuddy-intl dung module A.A; workbuddy dung cung module nhung config rieng lay tu f.sr.workbuddy."
+summary = "WorkBuddy: device consent và polling riêng"
+why = "Chờ người dùng xác nhận bằng flow riêng của WorkBuddy, không theo redirect hoặc giả danh CLI."
 find = "\"codebuddy-intl\":A.A,"
-replace = "\"codebuddy-intl\":A.A,\"workbuddy\":{...A.A,config:{baseUrl:\"https://www.workbuddy.ai\",stateUrl:\"https://www.workbuddy.ai/v2/plugin/auth/state\",tokenUrl:\"https://www.workbuddy.ai/v2/plugin/auth/token\",refreshUrl:\"https://www.workbuddy.ai/v2/plugin/auth/token/refresh\",userAgent:\"CLI/2.63.2 CodeBuddy/2.63.2\",platform:\"ide\",pollInterval:5e3}},"
+replace = "\"codebuddy-intl\":A.A,\"workbuddy\":{flowType:\"device_code\",config:{\"stateUrl\":\"https://www.workbuddy.ai/v2/plugin/auth/state\",\"tokenUrl\":\"https://www.workbuddy.ai/v2/plugin/auth/token\"},requestDeviceCode:async $cfg=>{let $res=await fetch($cfg.stateUrl,{method:\"POST\",redirect:\"error\",headers:{\"Content-Type\":\"application/json\",Accept:\"application/json\"},body:\"{}\"});if(!$res.ok)throw Error(\"WorkBuddy authorization request failed\");let $p=await $res.json(),$d=$p.data;if($p.code!==0||!$d?.state||!URL.canParse($d.authUrl)||new URL($d.authUrl).protocol!==\"https:\")throw Error(\"Invalid WorkBuddy authorization response\");return{device_code:$d.state,verification_uri:$d.authUrl,user_code:\"\",interval:5}},pollToken:async($cfg,$state)=>{let $url=new URL($cfg.tokenUrl);$url.searchParams.set(\"state\",$state);let $res=await fetch($url,{redirect:\"error\",headers:{Accept:\"application/json\"}});if(!$res.ok)return{ok:!1,data:{error:\"request_failed\"}};let $p=await $res.json(),$d=$p.data;return $p.code===0&&$d?.accessToken?{ok:!0,data:{access_token:$d.accessToken,refresh_token:$d.refreshToken||\"\",expires_in:$d.expiresIn}}:$p.code===11217?{ok:!0,data:{error:\"authorization_pending\"}}:{ok:!1,data:{error:\"authorization_failed\"}}},mapTokens:$t=>({accessToken:$t.access_token,refreshToken:$t.refresh_token,expiresIn:$t.expires_in||86400,providerSpecificData:{}})},"
 
 [[patch]]
 id = "workbuddy-refresh"
 order = 74
-summary = "Dang ky workbuddy trong token refresh map L"
-why = "Map L{provider:refreshFn}. Thieu entry -> refreshToken null -> TOKEN_REFRESH fail -> khoa account."
-find = "\"codebuddy-intl\":(a,b)=>y(a.refreshToken,b),"
-replace = "\"codebuddy-intl\":(a,b)=>y(a.refreshToken,b),\"workbuddy\":(a,b)=>y(a.refreshToken,b,\"workbuddy\"),"
+group = "workbuddy-refresh"
+summary = "Đăng ký refresh token cho WorkBuddy, tách khỏi CodeBuddy Intl"
+why = "Handler WorkBuddy phải được áp và gỡ cùng dispatcher, không dùng hàm refresh của CodeBuddy."
+find = '"codebuddy-intl":(a,b)=>z(a.refreshToken,b),'
+replace = '"codebuddy-intl":(a,b)=>z(a.refreshToken,b),"workbuddy":(a,b)=>$9rRefreshWorkbuddy(a.refreshToken,b),'
 
 [[patch]]
 id = "workbuddy-ui-whitelist"
@@ -976,10 +923,10 @@ replace = "\"kilocode\",\"codebuddy-cn\",\"codebuddy-intl\",\"workbuddy\",\"qode
 [[patch]]
 id = "workbuddy-quota"
 order = 76
-summary = "Dang ky workbuddy trong quota/usage map"
-why = "Map usage key theo provider; thieu -> the quota tren dashboard trong/loi. Dung chung ham O (codebuddy-intl usage, 0.5.112) vi cung endpoint billing."
-find = "\"codebuddy-intl\":a=>O(a.accessToken,a.apiKey,a.providerSpecificData,a.proxyOptions),"
-replace = "\"codebuddy-intl\":a=>O(a.accessToken,a.apiKey,a.providerSpecificData,a.proxyOptions),\"workbuddy\":a=>O(a.accessToken,a.apiKey,a.providerSpecificData,a.proxyOptions),"
+summary = "Đăng ký quota WorkBuddy bằng cấu hình usage của chính provider"
+why = "Handler N chọn URL/headers từ provider ID. Wrapper P hard-code codebuddy-intl, nên alias workbuddy qua P gửi credential sai endpoint."
+find = '"codebuddy-intl":a=>P(a.accessToken,a.apiKey,a.providerSpecificData,a.proxyOptions),'
+replace = '"codebuddy-intl":a=>P(a.accessToken,a.apiKey,a.providerSpecificData,a.proxyOptions),"workbuddy":a=>N("workbuddy",a.accessToken,a.apiKey,a.providerSpecificData,a.proxyOptions),'
 
 [[patch]]
 id = "workbuddy-validation"
@@ -992,10 +939,12 @@ replace = "\"codebuddy-intl\":{tokenExists:!0},\"workbuddy\":{tokenExists:!0},"
 [[patch]]
 id = "workbuddy-refresh-fn"
 order = 79
-summary = "Ham y() nhan tham so provider de refresh workbuddy sang workbuddy.ai"
-why = "Ham y() refresh token hardcode provider id 'codebuddy-intl' va host codebuddy.ai. Doi y(a,b,c='codebuddy-intl') de khi goi y(token,log,'workbuddy') thi: h(c,...) ghi dung audit log cho provider workbuddy; d.sr[c] lay dung refreshUrl va userAgent tu config rieng; X-Domain dung www.workbuddy.ai (tranh 401 Authorization Required luc refresh)."
-find = "async function y(a,b){return a?h(\"codebuddy-intl\",a,async()=>{let c=d.sr[\"codebuddy-intl\"]||{},e=await fetch(c.refreshUrl,{method:\"POST\",headers:{\"Content-Type\":\"application/json\",Accept:\"application/json\",\"User-Agent\":c.userAgent,\"X-Requested-With\":\"XMLHttpRequest\",\"X-Domain\":\"www.codebuddy.ai\",\"X-Refresh-Token\":a,\"X-Auth-Refresh-Source\":\"plugin\",\"X-Product\":\"SaaS\"},body:\"{}\"});"
-replace = "async function y(a,b,$p=\"codebuddy-intl\"){return a?h($p,a,async()=>{let c=d.sr[$p]||{},e=await fetch(c.refreshUrl,{method:\"POST\",headers:{\"Content-Type\":\"application/json\",Accept:\"application/json\",\"User-Agent\":c.userAgent,\"X-Requested-With\":\"XMLHttpRequest\",\"X-Domain\":$p===\"workbuddy\"?\"www.workbuddy.ai\":\"www.codebuddy.ai\",\"X-Refresh-Token\":a,\"X-Auth-Refresh-Source\":\"plugin\",\"X-Product\":\"SaaS\"},body:\"{}\"});"
+group = "workbuddy-refresh"
+defines = "$9rRefreshWorkbuddy"
+summary = "Refresh token WorkBuddy chỉ trên endpoint của WorkBuddy"
+why = "Giữ nguyên handler CodeBuddy. WorkBuddy có refresh token riêng; từ chối URL sai và redirect trước khi token có thể đi sang realm khác."
+find = 'async function z(a,b){return a?h("codebuddy-intl",a,async()=>{let c=d.sr["codebuddy-intl"]||{},e=await fetch(c.refreshUrl,{method:"POST",headers:{"Content-Type":"application/json",Accept:"application/json","User-Agent":c.userAgent,"X-Requested-With":"XMLHttpRequest","X-Domain":"www.codebuddy.ai","X-Refresh-Token":a,"X-Auth-Refresh-Source":"plugin","X-Product":"SaaS"},body:"{}"});'
+replace = 'async function $9rRefreshWorkbuddy($token,$log){let $url=d.sr.workbuddy?.refreshUrl;if(!$token||$url!=="https://www.workbuddy.ai/v2/plugin/auth/token/refresh")return null;return h("workbuddy",$token,async()=>{let $res=await fetch($url,{method:"POST",redirect:"error",headers:{"Content-Type":"application/json",Accept:"application/json","X-Refresh-Token":$token},body:"{}"});if(!$res.ok)return null;let $payload=await $res.json(),$data=$payload?.data;return $payload?.code===0&&$data?.accessToken?{accessToken:$data.accessToken,refreshToken:$data.refreshToken||$token,expiresIn:$data.expiresIn}:null},$log)}async function z(a,b){return a?h("codebuddy-intl",a,async()=>{let c=d.sr["codebuddy-intl"]||{},e=await fetch(c.refreshUrl,{method:"POST",headers:{"Content-Type":"application/json",Accept:"application/json","User-Agent":c.userAgent,"X-Requested-With":"XMLHttpRequest","X-Domain":"www.codebuddy.ai","X-Refresh-Token":a,"X-Auth-Refresh-Source":"plugin","X-Product":"SaaS"},body:"{}"});'
 
 [[patch]]
 id = "workbuddy-icon"
@@ -1091,3 +1040,68 @@ summary = "Converter responses→openai: tool_result output array chứa input_i
 why = "Screenshot Android Studio qua /v1/responses bị 400 prompt is too long: converter stringify list [input_text,input_image(1.62MB dataURL)] thành text -> glm đếm base64 ~400K token. Map sang image_url block (chuẩn openai chat) — wb nhận trực tiếp; anthropic-compat qua converter openai→claude đổi thành image base64 (nhánh x4.IMAGE_URL có sẵn)."
 find = 'e.messages.push({role:g.z7.TOOL,tool_call_id:a.call_id,content:"string"==typeof a.output?a.output:JSON.stringify(a.output)})'
 replace = 'e.messages.push({role:g.z7.TOOL,tool_call_id:a.call_id,content:"string"==typeof a.output?a.output:Array.isArray(a.output)?a.output.map($b=>"input_image"===$b.type&&($b.image_url||"")?{type:"image_url",image_url:{url:$b.image_url}}:"input_text"===$b.type?{type:"text",text:$b.text||""}:$b):JSON.stringify(a.output)})'
+
+[[patch]]
+id = "workbuddy-oauth-poll-dispatch"
+order = 88
+group = "workbuddy-oauth-poll-dispatch"
+summary = "Dispatch WorkBuddy consent polling as device code"
+why = "Use the device-code handler without requiring PKCE for this flow."
+find = "\"kilocode\",\"codebuddy-cn\",\"codebuddy-intl\",\"glm\",\"nous\"].includes(e))a=await (0,h.Su)(e,b,null,f);"
+replace = "\"kilocode\",\"codebuddy-cn\",\"codebuddy-intl\",\"workbuddy\",\"glm\",\"nous\"].includes(e))a=await (0,h.Su)(e,b,null,f);"
+
+[[patch]]
+id = "service-error-account-guard"
+order = 89
+summary = "Không đổi tài khoản sau khi classifier từ chối fallback"
+why = "Plan limit/reset timer không được vượt quyết định xác thực, quota hoặc policy."
+find = "q=p?.backoffLevel||0,r=function(a,b,c){if(\"github\"!==(0,h.rs)(c)||402!==Number(a)||!String(b||\"\").toLowerCase().includes(\"you've reached your additional usage limit for your plan\"))return null;let d=new Date;return Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,1)}(b,c,e);if(r?(l=!0,n=r-Date.now(),o=0):k&&k>Date.now()?(l=!0,n=\"antigravity\"===(0,h.rs)(e)?k-Date.now():Math.min(k-Date.now(),g.fh),o=0):{shouldFallback:l,cooldownMs:n,newBackoffLevel:o}=(0,f.hk)(b,c,q,(0,h.rs)(e)),!l)return{shouldFallback:!1,cooldownMs:0};"
+replace = "q=p?.backoffLevel||0,$9rDecision=(0,f.hk)(b,c,q,(0,h.rs)(e));if(!$9rDecision.shouldFallback)return $9rDecision;let r=function(a,b,c){if(\"github\"!==(0,h.rs)(c)||402!==Number(a)||!String(b||\"\").toLowerCase().includes(\"you've reached your additional usage limit for your plan\"))return null;let d=new Date;return Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,1)}(b,c,e);if(r?(l=!0,n=r-Date.now(),o=0):k&&k>Date.now()?(l=!0,n=\"antigravity\"===(0,h.rs)(e)?k-Date.now():Math.min(k-Date.now(),g.fh),o=0):{shouldFallback:l,cooldownMs:n,newBackoffLevel:o}=$9rDecision,!l)return{shouldFallback:!1,cooldownMs:0};"
+
+[[patch]]
+id = "service-error-reset-classifier"
+order = 90
+summary = "Chat: luôn phân loại lỗi trước khi xoay tài khoản"
+why = "Giữ thời điểm reset để tính cooldown nhưng không dùng nó để vượt quyết định từ chối."
+find = "\"antigravity\"===B&&y||(await (0,f.vk)(b.connectionId,u.status,u.error,B,C,z)).shouldFallback){"
+replace = "!0===(await (0,f.vk)(b.connectionId,u.status,u.error,B,C,z)).shouldFallback){"
+
+[[patch]]
+id = "workbuddy-chat-refresh"
+order = 91
+summary = "WorkBuddy: refresh OAuth sau 401 bằng dispatcher riêng"
+why = "Dùng cùng helper refresh với luồng chủ động; không refresh sau 403, không dùng CodeBuddy."
+find = "if(!a4.noAuth&&(as.status===q.gx.UNAUTHORIZED||as.status===q.gx.FORBIDDEN))try{let a=await (0,k.qZ)(async()=>{let a=await a4.refreshCredentials(c,d);return a?.refreshToken&&a.refreshToken!==c.refreshToken&&(a.accessToken&&(c.accessToken=a.accessToken),c.refreshToken=a.refreshToken),a},3,d);"
+replace = "if(!a4.noAuth&&(as.status===q.gx.UNAUTHORIZED||\"workbuddy\"!==aw&&as.status===q.gx.FORBIDDEN)&&(\"workbuddy\"!==aw||c?.refreshToken&&!c?.apiKey))try{let a=await (0,k.qZ)(async()=>{let a=await(\"workbuddy\"===aw?(0,k.$B)(aw,c,d):a4.refreshCredentials(c,d));return a?.refreshToken&&a.refreshToken!==c.refreshToken&&(a.accessToken&&(c.accessToken=a.accessToken),c.refreshToken=a.refreshToken),a},\"workbuddy\"===aw?1:3,d);"
+
+[[patch]]
+id = "workbuddy-poll-terminal-errors"
+order = 92
+summary = "WorkBuddy: kết thúc polling khi consent bị từ chối"
+why = "Chuyển lỗi kết thúc từ flow sang cờ fatal của API; giữ polling cho authorization_pending."
+find = "let f=await e.pollToken(e.config,b,c,d);if(f.ok)"
+replace = "let f=await e.pollToken(e.config,b,c,d);if(\"workbuddy\"===a&&!f.ok)return{success:!1,error:f.data?.error||\"authorization_failed\",errorDescription:\"WorkBuddy authorization did not complete. Start a new sign-in.\",fatal:!0};if(f.ok)"
+
+[[patch]]
+id = "client-metadata-destination-guard"
+order = 93
+summary = "Chat: từ chối redirect cho request mang metadata client"
+why = "Chặn chuyển User-Agent hoặc conversation ID sang URL khác; giữ kiểm tra TLS."
+find = "(0,f.proxyAwareFetch)(t,{method:\"POST\",headers:v,body:a,signal:z,...l?{directFetch:l}:{}},c)"
+replace = "(0,f.proxyAwareFetch)(t,{method:\"POST\",headers:v,body:a,signal:z,...(this.provider===\"workbuddy\"||this.provider?.startsWith(\"anthropic-compatible-\")||this.provider?.startsWith(\"openai-compatible-\")&&URL.canParse(t)&&new URL(t).origin===\"https://agentrouter.org\"?{redirect:\"error\",strictTls:!0,$9rClientIdentity:!0}:{}),...l?{directFetch:l}:{}},c)"
+
+[[patch]]
+id = "proxy-fetch-client-metadata-integrity"
+order = 94
+summary = "Transport: không sửa UA thật hoặc gửi metadata qua relay chưa kiểm chứng"
+why = "Bỏ qua chuẩn hóa UA trên request được đánh dấu; không chuyển UA/ID hội thoại qua HTTP relay có thể follow redirect."
+find = "async function G(a,b={},c=null){var d;(d=b?.headers)&&(d instanceof Headers?[...d.values()]:Array.isArray(d)?d.map(a=>a[1]):Object.values(d)).some(a=>\"string\"==typeof a&&h.test(a))&&((0,g.v_)(n),b={...b,headers:(0,g.th)(b.headers)});"
+replace = "async function G(a,b={},c=null){if(b.$9rClientIdentity&&c?.vercelRelayUrl){let $headers=new Headers(b.headers);for(let $name of [\"user-agent\",\"x-conversation-id\",\"x-conversation-request-id\",\"x-conversation-message-id\"])$headers.delete($name);b={...b,headers:$headers}}var d;!b.$9rClientIdentity&&(d=b?.headers)&&(d instanceof Headers?[...d.values()]:Array.isArray(d)?d.map(a=>a[1]):Object.values(d)).some(a=>\"string\"==typeof a&&h.test(a))&&((0,g.v_)(n),b={...b,headers:(0,g.th)(b.headers)});"
+
+[[patch]]
+id = "non-sse-protocol-status"
+order = 95
+summary = "Stream: HTML thành lỗi giao thức HTTP 502, không retry"
+why = "Không báo thành công hoặc gửi tiếp request sang tài khoản khác khi upstream trả trang HTML với 2xx."
+find = "g=a.status||502;return L?.errorLine?L.errorLine("
+replace = "g=a.status||502;if(g>=200&&g<300){let $message=`upstream_protocol_error: expected a stream, got HTTP ${g}`;G?.handleError?.(Error($message));return{success:!1,status:502,error:$message,response:new Response(JSON.stringify({error:{code:\"upstream_protocol_error\",message:$message}}),{status:502,headers:{\"Content-Type\":\"application/json\",\"Access-Control-Allow-Origin\":\"*\"}})}}return L?.errorLine?L.errorLine("

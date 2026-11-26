@@ -138,15 +138,15 @@ def test_load_patches_real_file(patches):
     #   stream thinking-only bị giữ 45s/combo lớp)
     # P85/P86 usage-fresh-prompt added 2026-11-08 (claude→openai SSE converter đếm đôi cache_read)
     # count parity with enc blob loader (test_engine_enc) — bump BOTH when adding a patch
-    assert len(patches) == 81
+    assert len(patches) == 89
     assert [p.order for p in patches] == sorted(p.order for p in patches)
     assert patches[0].id == "connect-timeout-180s"
-    # P62/P63 agentrouter UA: executor adds claude-cli UA header; models route appends UA header to fetch
+    # P62/P63 preserve the actual client User-Agent for AgentRouter.
     for pid in ("openai-compatible-agentrouter-ua-executor", "openai-compatible-agentrouter-ua-models"):
         p = by_id(patches, pid)
         assert p.find and p.replace, pid
     assert 'agentrouter.org' in by_id(patches, "openai-compatible-agentrouter-ua-executor").replace
-    assert 'claude-cli/2.1.92' in by_id(patches, "openai-compatible-agentrouter-ua-executor").replace
+    assert 'claude-cli/' not in by_id(patches, "openai-compatible-agentrouter-ua-executor").replace
     # P53 anchor lands on 0.5.104 build (8895.js ak max_tokens guard), 1 file, 1 occurrence
     assert by_id(patches, "openai-content-text-blocks-flatten").order == 53
     for a in ("id", "order", "group", "summary", "why", "find", "replace"):
@@ -161,10 +161,9 @@ def test_load_patches_real_file(patches):
         "sse-close-translate", "sse-close-passthrough", "gauge-guard", "gauge-flush-route",
     ]
     grouped = groups(patches)
-    # 81 patches: 77 standalone (group = own id) + 3 multi-patch groups
-    # (sse-hang 4, nonstream-sse-retry 2, combos-picker-kilo-free-models 4) = 74 group keys
-    # (P85/P86 usage-fresh-prompt + P87 responses-tool-image: thêm 2026-11-08)
-    assert len(grouped) == 74
+    # The WorkBuddy refresh handler and dispatcher form one additional atomic group.
+    assert len(grouped) == 81
+    assert [p.id for p in grouped["workbuddy-refresh"]] == ["workbuddy-refresh", "workbuddy-refresh-fn"]
     ns = [p for p in patches if p.group == "nonstream-sse-retry"]
     assert [p.id for p in ns] == ["nonstream-retry-exec", "nonstream-retry-aggregate"]
     assert by_id(patches, "claude-system-hoist").group == "claude-system-hoist"
@@ -951,19 +950,11 @@ def test_log_post_trim_reports_format_names_not_the_request_timestamp(patches):
     the *changed* region — printing the request timestamp (`aw` is Date.now() on 0.5.109)
     instead of the format names, which logged `FMT: 1792779480506→null`."""
     p = by_id(patches, "log-post-trim")
-    assert "`FMT: ${az} (passthrough)`" in p.replace
-    assert "`FMT: ${az}→${aH}`" in p.replace
-    # isolate what the patch actually rewrites, so the negative below cannot be satisfied
-    # by text both sides share; the FMT template itself is inherited (it appears in find),
-    # only check that no *new* FMT wording names the timestamp.
-    f, r = p.find, p.replace
-    i = next(k for k in range(min(len(f), len(r))) if f[k] != r[k])
-    j = next(k for k in range(min(len(f), len(r)) - i) if f[len(f) - 1 - k] != r[len(r) - 1 - k])
-    changed = r[i:len(r) - j]
-    assert "FMT" in changed
-    assert not re.search(r"FMT:[^`]*`\s*:\s*`[^`]*(\bow\b|\$\{aw\})", changed), \
-        f"patch rewrote the FMT template: {changed[:200]}"
-    assert "aw" not in changed, "aw is the request start timestamp on 0.5.109"
+    formats = re.findall(r"`FMT:[^`]+`", p.find)
+    assert len(formats) == 2
+    assert re.findall(r"`FMT:[^`]+`", p.replace) == formats
+    target = re.search(r"`POST \$\{\w+\} → (\$\{[\w$]+\}/\$\{[\w$]+\})`", p.find)
+    assert target and target[1] not in p.replace
 
 
 # ---------- nonstream-sse-retry ----------
@@ -1116,10 +1107,12 @@ def test_reasoning_effort_cap_mutates_the_body_that_is_sent(patches):
     decoy = re.search(r"&&\(0,[\w$]+\._W\)\(([A-Za-z_$][\w$]*)\)", f)
     assert decoy, f"cannot read the sent body out of the anchor: {f[:160]}"
     body = decoy.group(1)
+    tag = re.search(r"d\.line\(([\w$]+),", f)
+    assert tag, "missing request-tag binding in pristine anchor"
     capped = set(re.findall(r"([A-Za-z_$][\w$]*)&&\"string\"==typeof \1\.reasoning_effort", iife))
     assert capped == {body}, f"IIFE caps {capped}, anchor says the sent body is {body}"
     script = """
-const d={line:()=>{}}; const av="t", ay="tag";
+const d={line:()=>{}}; const %(tag)s="tag";
 let $resp={tokens_before:1,tokens_after:1};
 let %(b)s={reasoning_effort:"max",messages:[{role:"user",content:"x".repeat(460000)}]};
 let ai=%(b)s;
@@ -1135,7 +1128,7 @@ ai=%(b)s;
 if (%(b)s.reasoning_effort !== "max") throw new Error("small body must not cap");
 if ($resp.reasoning_effort !== undefined) throw new Error("headroom response mutated");
 console.log("P14-BODY-CAP-OK");
-""" % {"b": body, "iife": iife}
+""" % {"b": body, "tag": tag[1], "iife": iife}
     if shutil.which("node") is None:
         pytest.skip("node not installed")
     r = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
@@ -1489,26 +1482,22 @@ def _patch_replace(patches, pid):
 
 
 def test_log_done_format_split_new_cache_ctx(patches):
-    """P21 function k: no-cache shows [NEW x]; cache shows [NEW x] · CACHE ↻y · CTX x+y; z không phải
-    replace — module 86171 giữ nguyên CTX hợp lệ khi có cache_creation."""
+    """The upstream normalizer returns inclusive prompt totals. Never add cache twice."""
     rep = _patch_replace(patches, "log-done-format")
-    inner = rep[rep.index("{usage:a,latency:b}){"):]          # rest of function body
-    body = "return`" + "X"  # noqa: F841 — not used, we exec the actual function
-    # extract the actual function declaration to test as JS
     script = """
+const assert = require('node:assert/strict');
+const f = {_6: raw => raw.normalized};
 %s
-const enc = (v) => v;
-function fmt(usage, latency) { return k({ usage, latency }); }
-// no cache
-let a = fmt({input_tokens:45789, output_tokens:91, cache_read_input_tokens:0}, {ttft:5182, total:6269});
-if (!a.includes("[NEW 45789]")) throw new Error("no-cache NEW: " + a);
-if (!a.includes("OUT 91")) throw new Error("no-cache OUT: " + a);
-if (a.includes("CTX")) throw new Error("no-cache CTX should not appear: " + a);
-// cache read
-a = fmt({input_tokens:45789, output_tokens:91, cache_read_input_tokens:141952}, {ttft:5182, total:6269});
-if (!a.includes("[NEW 45789]")) throw new Error("NEW: " + a);
-if (!a.includes("CACHE ↻141952")) throw new Error("CACHE: " + a);
-if (!a.includes("CTX 187741")) throw new Error("CTX: " + a);
+for (const [total, read, created, expected] of [
+  [45789, 0, 0, '[NEW 45789]'],
+  [187741, 141952, 0, '[NEW 45789] · CACHE ↻141952 · CTX 187741'],
+  [100, 80, 8, '[NEW 12] · CACHE ↻80 +8 · CTX 100'],
+  [20, 0, 8, '[NEW 12] · CACHE +8 · CTX 20'],
+  [70, 80, 0, '[NEW 0] · CACHE ↻80 · CTX 70']]) {
+  const normalized = {prompt_tokens:total, completion_tokens:91, cached_tokens:read, cache_creation_input_tokens:created};
+  const line = k({usage:{normalized}, latency:{ttft:5182,total:6269}});
+  assert.equal(line, `DONE 6269ms · TTFT 5182ms · ${expected} · OUT 91`);
+}
 console.log("DONE-FORMAT-OK");
 """ % rep
     if shutil.which("node") is None:
@@ -1662,9 +1651,7 @@ def test_max_tokens_floor_anchor_hits_real_build(patches):
     if _target_mismatch():
         pytest.skip("install version does not match patches target_version")
     p = by_id(patches, "max-tokens-floor")
-    t = read(Path(
-        r"E:/Apps/npm-global/node_modules/9router/app/"
-        r".next-cli-build/server/chunks/8895.js"))
+    t = read(engine.build_dir() / "server" / "chunks" / "8895.js")
     assert t.count(p.find) == 1 or t.count(p.replace) == 1
 
 
@@ -1912,79 +1899,12 @@ def test_upstream_claude_sse_passthrough_anchor_hits_real_build(patches):
     assert sum(places.values()) == 1, places
 
 
-# ---------- p13: service-error-fast-recover (content-blocked extension) ----------
-
-def test_p13_content_blocked_and_safety_checks_trigger_fallback(patches):
-    """P13: 400 + content-blocked / cyber security / content safety / high risk / service_error
-    must return shouldFallback: true with 5s cooldown, allowing combo loop to rotate
-    instead of dying on status 400."""
-    p = by_id(patches, "service-error-fast-recover")
-    assert "content-blocked" in p.replace and "high risk" in p.replace
-    # `replace` is only the function head + guard; the tail (`for(let b of d.t2)` loop and
-    # the final 400-status return) stays in the upstream file. Re-assemble the full body so
-    # the guard is exercised the way it runs in production. The final return comes from P38
-    # (not hardcoded) so the two patches cannot drift apart here.
-    tail = ('if((!b.provider||b.provider===g)&&(b.text&&h&&h.includes(b.text)||b.status&&b.status===a)){'
-            'if(b.backoff){let a=Math.min(c+1,d.EQ.maxLevel);'
-            'return{shouldFallback:!0,cooldownMs:function(a=0){let b=Math.max(0,a-1);'
-            'return Math.min(d.EQ.base*Math.pow(2,b),d.EQ.max)}(a),newBackoffLevel:a}}'
-            'return{shouldFallback:!0,cooldownMs:b.cooldownMs}}'
-            + by_id(patches, "4xx-rotate-instead-of-abort").replace)
-    # upstream already provides the closing brace after the final status path
-    script = """
-const d = {
-  t2: [
-    {text:"rate limit",backoff:!0},
-    {text:"quota exceeded",backoff:!0},
-    {status:401,cooldownMs:120000},
-  ],
-  EQ: { base: 2000, max: 300000, maxLevel: 15 },
-  wf: 30000,
-};
-%s%s
-
-const cases = [
-  [400, '{"error":{"code":"content-blocked","message":"content-blocked","type":"agent_router_api_error"}}', true, 5000],
-  [400, "Your input was flagged as high risk by the model provider's content safety check.", true, 5000],
-  [400, "model has cyber security policy block", true, 5000],
-  [400, "service_error", true, 5000],
-  [400, "upstream non-sse: 200", true, 5000],
-  // 2026-09-25 14:39 incident: TokenHarbor 400 on deepseek-v4-flash:free
-  // (image block in body) killed combos "harbor" + "claude-opus-5" via the
-  // no-fallback branch. P38 makes every 4xx rotate with 5s cooldown.
-  [400, "Model 'deepseek-v4-flash' does not accept image input. Use 'deepseek-v4.1-flash' instead, or send text only.", true, 5000],
-  [400, "random syntax error in user prompt", true, 5000],
-  [401, "invalid api key", true, 120000],
-  [404, "model_not_found", true, 5000],
-  [429, "rate limit", true, 2000],
-  [400, "rate limit exceeded", true, 2000],
-  [503, "service unavailable", true, 30000],
-];
-
-for (const [st, msg, expFb, expCd] of cases) {
-  const r = f(st, msg);
-  if (!r || r.shouldFallback !== expFb || r.cooldownMs !== expCd) {
-    throw new Error(`st=${st} msg=${msg} -> ${JSON.stringify(r)} (want fallback=${expFb} cd=${expCd})`);
-  }
-}
-console.log("P13-CONTENT-BLOCK-OK");
-""" % (p.replace, tail)
-    if shutil.which("node") is None:
-        pytest.skip("node not installed")
-    r = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
-    assert r.returncode == 0 and "P13-CONTENT-BLOCK-OK" in r.stdout, r.stderr or r.stdout
-
-
 def test_p38_anchor_hits_real_build(patches):
-    """P38 anchor = the final `return` of classifier e(); find/replace
-    share no substring, so a re-apply stays a no-op and never recurses.
-    0.5.86/0.5.91 had 8-9 duplicated copies (1 per provider bundle); 0.5.109
-    deduplicated them into one shared module (7187.js, imported by 3 files)
-    — one definition point, patch still reaches every provider through it."""
+    """The shared classifier has exactly one 4xx decision point."""
     if _target_mismatch():
         pytest.skip("install version does not match patches target_version")
     p = by_id(patches, "4xx-rotate-instead-of-abort")
-    assert p.find not in p.replace and p.replace not in p.find
+    assert p.find in p.replace
     places = _anchor_placements(Path(engine.build_dir()), p)
     assert sum(places.values()) == 1, places
     assert all(v == 1 for v in places.values()), places
@@ -2341,39 +2261,6 @@ def test_relay_strip_finds_are_single_line(patches):
         assert "\n" not in p.find, (pid, "find phai la 1 dong")
 
 
-def test_netlify_relay_strip_covers_every_identity_header(patches):
-    """P41: template netlify phai xoa du 7 header danh tinh (ke ca x-nf-client-connection-ip
-    do Netlify tu tiem, va client-ip). Thieu mot cai la IP that lot ra upstream -> block 401/403."""
-    p = by_id(patches, "relay-strip-client-headers-netlify")
-    for h in ("x-forwarded-for", "x-forwarded-host", "x-forwarded-proto",
-              "x-real-ip", "forwarded", "client-ip", "x-nf-client-connection-ip"):
-        assert f'lower === "{h}"' in p.replace, h
-    # khong duoc bo mat 3 header goc cua upstream
-    for h in ("x-relay-target", "x-relay-path", "host"):
-        assert f'lower === "{h}"' in p.replace, h
-    assert p.replace.startswith(p.find.rstrip(') {')), "replace phai giu nguyen phan dau cua if"
-    assert p.replace.endswith(') {'), "replace phai ket thuc bang ') {'"
-
-
-def test_cf_relay_strip_covers_every_identity_header(patches):
-    """P42b: template CF phai xoa du 14 header danh tinh. Do 2026-10-11 tren production:
-    stock worker ro Cf-Connecting-Ip (IP that); goi THAT key TokenHarbor qua relay CF sau
-    strip tra ve 200 JSON Claude hop le, trong khi truc tiep tu IP VN tra 403."""
-    p = by_id(patches, "relay-strip-client-headers-cf")
-    for h in ("cf-connecting-ip", "cf-connecting-ipv6", "cf-pseudo-ipv4", "true-client-ip",
-              "x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "x-forwarded-port",
-              "x-forwarded-ssl", "x-forwarded-server", "x-real-ip", "client-ip",
-              "forwarded", "cf-worker"):
-        assert f'"{h}"' in p.replace, h
-    # $ prefix de khong va cham ten bien minifier
-    assert "for (const $h of [" in p.replace
-    # khong duoc bo mat 3 header goc cua upstream
-    assert p.find in p.replace, "replace phai giu nguyen anchor delete host"
-    # worker nay KHONG duoc strip content-encoding: do 2026-10-11 thay response CF
-    # khong co header do (body plaintext dung) — khac bug cua Netlify.
-    assert "content-encoding" not in p.replace.lower()
-
-
 def test_netlify_drops_content_encoding(patches):
     """P42: undici tu giai nen body nhung giu header content-encoding; khong xoa thi
     client giai nen lan 2 -> 'Not a gzipped file'. Phai xoa CA hai cach viet hoa."""
@@ -2382,18 +2269,6 @@ def test_netlify_drops_content_encoding(patches):
     assert 'responseHeaders["Content-Encoding"]' in p.replace
     assert p.replace.index("delete responseHeaders") < p.replace.index("const contentType"), \
         "phai xoa header TRUOC khi doc content-type"
-
-
-def test_netlify_sso_off_runs_before_deploy_metadata(patches):
-    """P47: PATCH sso_login:false phai nam ngay sau khi co site id va TRUOC khi goi ZO(),
-    neu khong site da luu vao pool ma van bi 401 Login Redirect."""
-    p = by_id(patches, "proxy-pool-netlify-sso-off")
-    assert 'method:"PATCH"' in p.replace
-    assert 'sso_login:!1' in p.replace
-    assert "${g}/sites/${w}" in p.replace, "phai dung dung bien g va w cua route"
-    # nuot loi: try/catch, khong duoc nem ra ngoai lam hong deploy
-    assert p.replace.index("try{await fetch") < p.replace.index("}catch(e){}")
-    assert p.find in p.replace, "replace phai giu nguyen anchor de con idempotent"
 
 
 def test_netlify_deploy_meta_keeps_token_and_site_id(patches):
@@ -2679,24 +2554,43 @@ def _wb_members(patches):
 
 
 def test_workbuddy_conversation_headers_patch(patches, tmp_path):
-    p = by_id(patches, "workbuddy-conversation-headers")
-    assert 'this.provider' in p.replace and 'X-Conversation-ID' in p.replace
-    assert 'X-Conversation-Request-ID' in p.replace and 'X-Conversation-Message-ID' in p.replace
-    # bugfix 2026-10-23: tham so e cua buildHeaders shadow bien module e=node:crypto;
-    # (0,e.randomUUID)() nem TypeError runtime 502. Bat bat dung globalThis.crypto.randomUUID.
-    assert "(0,e.randomUUID)" not in p.replace
-    assert "globalThis.crypto.randomUUID" in p.replace
-    # reads transformed body (param 5) for session key, not credentials (param 1)
-    assert "e?.session_id" in p.replace or "e?.prompt_cache_key" in p.replace or "e?.conversation_id" in p.replace
-    assert "a?.body" not in p.replace
-    assert p.order == 68
-    b = tmp_path / "build"
-    b.mkdir()
-    write(b, "6249.js", f"START{p.find}END")
-    apply(b, patches, ids=[p.id], check=ok_check())
-    assert "X-Conversation-ID" in read(b / "6249.js")
-    revert(b, patches, group=p.group, check=ok_check())
-    assert read(b / "6249.js") == f"START{p.find}END"
+    """Only the original client can supply tracing metadata; never derive it from prompts."""
+    ua = by_id(patches, "openai-compatible-agentrouter-ua-executor")
+    conv = by_id(patches, "workbuddy-conversation-headers")
+    # Run the injected statements with the arguments of buildHeaders(credentials, stream, url).
+    def insertion(p):
+        assert p.replace.startswith(p.find) or p.replace.endswith(p.find), p.id
+        return (p.replace[len(p.find):] if p.replace.startswith(p.find)
+                else p.replace[:-len(p.find)])
+
+    script = r'''
+const assert = require('node:assert/strict');
+function headers(provider,c,rawHeaders,baseUrl=c){
+  const a={rawHeaders,providerSpecificData:{baseUrl}},h={Authorization:'server-fixture'};
+  const e={session_id:'body-only',messages:[{content:'private prompt'}]};
+  (function(){%s
+%s}).call({provider}); return h;
+}
+const ar='https://agentrouter.org/v1/responses', wb='https://www.workbuddy.ai/v2/chat/completions';
+const input={'uSeR-aGeNt':'actual-client/7', 'x-conversation-id':'session.123',
+  'X-Conversation-Request-ID':'req-1','X-Conversation-Message-ID':'msg_2',Authorization:'not-for-upstream'};
+const base={Authorization:'server-fixture'}, agent='openai-compatible-chat-fixture';
+assert.deepEqual(headers(agent,ar,input),{...base,'User-Agent':'actual-client/7'});
+assert.deepEqual(headers(agent,ar,{}),base);
+assert.deepEqual(headers(agent,ar,{'user-agent':'bad\r\nvalue'}),base);
+for(const dest of ['https://agentrouter.org.example/v1','http://agentrouter.org/v1','https://agentrouter.org:8443/v1','https://agentrouter.org@other.invalid/','not a URL'])
+  assert.deepEqual(headers(agent,dest,input,ar),base);
+const tracing={...base,'X-Conversation-ID':'session.123','X-Conversation-Request-ID':'req-1','X-Conversation-Message-ID':'msg_2'};
+assert.deepEqual(headers('workbuddy',wb,input),tracing);
+assert.deepEqual(headers('workbuddy',wb,new Headers(input)),tracing);
+assert.deepEqual(headers('workbuddy',wb,{}),base);
+assert.deepEqual(headers('workbuddy',wb,{'X-Conversation-ID':'bad\nvalue'}),base);
+assert.deepEqual(headers('workbuddy','https://other.invalid/',input,wb),base);
+assert.deepEqual(headers('another-provider',wb,input),base);
+'''
+    probe = write(tmp_path, "headers.cjs", script % (insertion(ua), insertion(conv)))
+    subprocess.run(["node", str(probe)], check=True, timeout=15)
+
 
 
 def test_workbuddy_provider_patches_exist(patches):
@@ -2714,14 +2608,6 @@ def test_workbuddy_provider_def_is_separate_entry(patches):
     p = by_id(patches, "workbuddy-provider-def")
     assert 'id:"workbuddy"' in p.replace
     assert 'id:"workbuddy"' not in p.find
-    # entry moi phai tro realm workbuddy.ai + UA CLI + header gate
-    for k in ('https://www.workbuddy.ai/v2/chat/completions',
-              '"User-Agent":"CLI/2.63.2 CodeBuddy/2.63.2"',
-              '"Origin":"https://www.workbuddy.ai"',
-              '"X-No-User-Id":"1"',
-              'stateUrl:"https://www.workbuddy.ai/v2/plugin/auth/state"',
-              'tokenUrl:"https://www.workbuddy.ai/v2/plugin/auth/token"'):
-        assert k in p.replace, k
     # KHONG duoc chua realm codebuddy.ai trong entry moi
     assert "www.codebuddy.ai" not in p.replace
     # alias rieng, khong trung cbai/cbcn
@@ -2733,7 +2619,8 @@ def test_workbuddy_provider_def_is_separate_entry(patches):
 
 _WB_IDS = ("workbuddy-provider-def", "workbuddy-executor", "workbuddy-executor-map",
            "workbuddy-oauth-flow", "workbuddy-refresh", "workbuddy-ui-whitelist",
-           "workbuddy-quota", "workbuddy-validation", "workbuddy-refresh-fn")
+           "workbuddy-quota", "workbuddy-validation", "workbuddy-refresh-fn",
+           "workbuddy-oauth-poll-dispatch")
 
 def test_workbuddy_never_changes_intl_behaviour(patches):
     """codebuddy-intl phai giu NGUYEN hanh vi: khong patch nao doi realm/UA/models cua no.
@@ -2757,6 +2644,42 @@ def test_workbuddy_never_changes_intl_behaviour(patches):
                 assert "codebuddy-intl" in p.replace and "workbuddy" in p.replace, f"{pid}: xoa mat id intl"
 
 
+def test_workbuddy_credential_routes_123(patches, tmp_path):
+    """Exercise the two dispatch tables offline; WorkBuddy credentials must not go to CodeBuddy."""
+    refresh = by_id(patches, "workbuddy-refresh")
+    helper = by_id(patches, "workbuddy-refresh-fn")
+    quota = by_id(patches, "workbuddy-quota")
+    # Independent excerpts from the pristine 0.5.123 dispatch tables.
+    assert refresh.find == '"codebuddy-intl":(a,b)=>z(a.refreshToken,b),'
+    assert quota.find == '"codebuddy-intl":a=>P(a.accessToken,a.apiKey,a.providerSpecificData,a.proxyOptions),'
+    assert refresh.group == helper.group
+    script = '''
+const assert = require('node:assert/strict');
+const wb='https://www.workbuddy.ai/v2/plugin/auth/token/refresh', cb='https://www.codebuddy.ai/v2/plugin/auth/token/refresh';
+const d={sr:{workbuddy:{refreshUrl:wb,userAgent:'unused-fixture'},'codebuddy-intl':{refreshUrl:cb,userAgent:'upstream-fixture'}}};
+const calls=[], keys=[]; const h=(realm,token,perform)=>{keys.push(realm);return perform()};
+const fetch=async(url,options)=>{calls.push([url,options]);return {ok:true,json:async()=>({code:0,data:{accessToken:'fixture-result'}})}};
+%s if(!e.ok)return null;return (await e.json()).data},b):null}
+const refresh={%s};
+function N(...args){return args} function P(...args){return N('codebuddy-intl',...args)}
+const quota={%s};
+(async()=>{
+  const connection={refreshToken:'fixture-refresh',accessToken:'fixture-access',apiKey:null,providerSpecificData:{},proxyOptions:{strictProxy:true}};
+  for(const [realm,url] of [['workbuddy',wb],['codebuddy-intl',cb]]){
+    assert.equal((await refresh[realm](connection,null)).accessToken,'fixture-result');
+    const [dest,opts]=calls.at(-1);assert.equal(dest,url);assert.equal(keys.at(-1),realm);
+    assert.equal(opts.headers['X-Refresh-Token'],connection.refreshToken);
+    if(realm==='workbuddy'){assert.equal(opts.redirect,'error');assert.equal(opts.headers['User-Agent'],undefined)}
+    assert.deepEqual(quota[realm](connection),[realm,connection.accessToken,null,connection.providerSpecificData,connection.proxyOptions]);
+  }
+  d.sr.workbuddy.refreshUrl=cb;
+  assert.equal(await refresh.workbuddy(connection,null),null);assert.equal(calls.length,2);
+})().catch(e=>{console.error(e);process.exitCode=1});
+''' % (helper.replace, refresh.replace, quota.replace)
+    probe = write(tmp_path, "routes.cjs", script)
+    subprocess.run(["node", str(probe)], check=True, timeout=15)
+
+
 def test_workbuddy_registries_map_new_id(patches):
     """6 registry key theo provider id phai co entry 'workbuddy'."""
     checks = {
@@ -2764,10 +2687,10 @@ def test_workbuddy_registries_map_new_id(patches):
         # module alias binding is minifier output (`C.m` on 0.5.104, `I.m` on 0.5.109):
         # tie the new entry to whatever the codebuddy-intl sibling already uses.
         "workbuddy-executor-map":  [],
-        "workbuddy-oauth-flow":    ['"workbuddy":{...A.A,config:'],
-        "workbuddy-refresh":       ['"workbuddy":(a,b)=>y(a.refreshToken,b,"workbuddy")'],
+        "workbuddy-oauth-flow":    ['"workbuddy":{flowType:"device_code",config:'],
+        "workbuddy-oauth-poll-dispatch": ['"workbuddy"'],
         "workbuddy-ui-whitelist":  ['"workbuddy"'],
-        "workbuddy-quota":         ['"workbuddy":a=>O('],
+        # Refresh and quota dispatch are exercised by test_workbuddy_credential_routes_123.
         "workbuddy-validation":    ['"workbuddy":{tokenExists:!0}'],
     }
     for pid, needles in checks.items():

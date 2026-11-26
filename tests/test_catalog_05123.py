@@ -1,0 +1,229 @@
+"""Offline behavior checks for the 0.5.123 catalog changes."""
+import json
+import shutil
+import subprocess
+
+import pytest
+
+import engine
+
+
+@pytest.fixture(scope="module")
+def catalog():
+    return {p.id: p for p in engine.load_patches(engine.PATCHES_FILE)}
+
+
+def run_js(tmp_path, script):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    probe = tmp_path / "probe.cjs"
+    probe.write_text('const assert=require("node:assert/strict");\n' + script, encoding="utf-8")
+    result = subprocess.run([node, str(probe)], capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr or result.stdout
+
+
+def test_messages_preserves_only_valid_user_agent_for_configured_origin(catalog, tmp_path):
+    run_js(tmp_path, r'''
+const run=(rawHeaders,c)=>{
+  const a={rawHeaders,providerSpecificData:{baseUrl:'https://provider.example.test/v1'}};
+  const h={Authorization:'Bearer fixture'};
+''' + catalog["ua-messages"].replace + r''';
+  return new Headers(h);
+};
+const url='https://provider.example.test/v1/messages';
+assert.equal(run({'User-Agent':'example-client/7'},url).get('user-agent'),'example-client/7');
+assert.equal(run(new Headers({'user-agent':'example-client/8'}),url).get('user-agent'),'example-client/8');
+for(const [raw,target] of [[{},url],[{'user-agent':'bad\nheader'},url],
+  [{'user-agent':'x'.repeat(513)},url],[{'user-agent':'valid'},'https://provider.example.test.other.test/'],
+  [{'user-agent':'valid'},'http://provider.example.test/v1/messages']]){
+  assert.equal(run(raw,target).has('user-agent'),false);
+}
+assert.equal(run({},url).get('authorization'),'Bearer fixture');
+''')
+
+
+def test_model_listing_user_agent_and_server_auth(catalog, tmp_path):
+    anth = catalog["ua-models-route"]
+    agent = catalog["openai-compatible-agentrouter-ua-models"]
+    agg = catalog["ua-models-agg"]
+    run_js(tmp_path, r'''
+const fetch=async (url,opts)=>({headers:new Headers(opts.headers),redirect:opts.redirect});
+async function anthropic(req,b,c){return fetch(b,{''' + anth.replace + r''':c.apiKey,
+  "anthropic-version":"2023-06-01",Authorization:`Bearer ${c.apiKey}`}})}
+async function openai(req,b,c){let ''' + agent.replace + r''';return e}
+function aggregate(c,a){let d={};''' + agg.replace + r'''`Bearer ${a.apiKey}`;return new Headers(d)}
+(async()=>{
+  const https='https://agentrouter.org/v1/models',client={headers:new Headers({'User-Agent':'example-client/7'})};
+  const c={apiKey:'fixture',providerSpecificData:{baseUrl:'https://agentrouter.org/v1'}};
+  for(const fn of [anthropic,openai]){
+    const r=await fn(client,https,c);
+    assert.equal(r.headers.get('user-agent'),'example-client/7');
+    assert.equal(r.headers.get('authorization'),'Bearer fixture');
+    assert.equal(r.redirect,'error');
+    assert.equal((await fn({headers:new Map()},https,c)).headers.has('user-agent'),false);
+    assert.equal((await fn({headers:new Map([['user-agent','bad\nheader']])},https,c)).headers.has('user-agent'),false);
+  }
+  const other='https://agentrouter.org.other.test/v1/models';
+  assert.equal((await openai(client,other,c)).headers.has('user-agent'),false);
+  assert.equal((await anthropic(client,other,c)).headers.has('user-agent'),false);
+  assert.equal((await anthropic(client,'http://provider.example.test/v1/models',c)).headers.has('user-agent'),false);
+  assert.equal((await anthropic(client,https,c)).headers.get('x-api-key'),'fixture');
+  assert.equal(aggregate(https,c).get('user-agent'),'9router');
+})();
+''')
+
+
+@pytest.mark.parametrize("platform", ["deno", "netlify", "cf"])
+def test_relay_drops_hop_headers_without_hiding_client_metadata(catalog, tmp_path, platform):
+    replacement = catalog[f"relay-strip-client-headers-{platform}"].replace
+    if platform == "netlify":
+        replacement = ('for(const k of Object.keys(forwardHeaders)){const lower=k.toLowerCase();'
+                       + replacement + 'delete forwardHeaders[k];}}\nconst result=new Headers(forwardHeaders);')
+    else:
+        replacement += '\nconst result=newHeaders;'
+    run_js(tmp_path, r'''
+const entries={Host:'relay.test',Connection:'keep-alive, authorization, cf-connecting-ip',
+  'Keep-Alive':'timeout=5','Proxy-Authorization':'local relay credential',
+  'X-Forwarded-For':'192.0.2.1','CF-Connecting-IP':'192.0.2.2',
+  'X-Nf-Client-Connection-IP':'192.0.2.3',Forwarded:'for=192.0.2.4',
+  Authorization:'Bearer fixture','User-Agent':'example-client/1'};
+const newHeaders=new Headers(entries),newRequestInit={headers:newHeaders};
+const forwardHeaders={...entries};
+''' + replacement + r'''
+for(const name of ['host','connection','keep-alive','proxy-authorization']){
+  assert.equal(result.has(name),false,name);
+}
+for(const name of ['X-Forwarded-For','CF-Connecting-IP','X-Nf-Client-Connection-IP',
+  'Forwarded','Authorization','User-Agent']){
+  assert.equal(result.get(name),entries[name],name);
+}
+''')
+
+
+def test_netlify_reports_protected_site_without_changing_sso(catalog, tmp_path):
+    patch = catalog["proxy-pool-netlify-sso-off"]
+    route = ('let v=await u.json(),w=v.id||v.site_id,x=v.ssl_url||v.url;'
+             'if(!w||!x)return d.NextResponse.json({error:"Netlify site created but no site URL returned"},{status:502});'
+             'const H=x+"/.netlify/functions/relay",I={proxyUrl:H};'
+             'return d.NextResponse.json({proxyPool:I,deployUrl:H},{status:201})')
+    assert route.count(patch.find) == 1
+    run_js(tmp_path, r'''
+const d={NextResponse:{json:(body,{status})=>({body,status})}};
+let calls=0;
+const fetch=async()=>{calls++};
+const g='https://api.example.test',t={},s='fixture',r='fixture-credential',saved=[];
+const e={ZO:async pool=>{saved.push(pool);return pool}};
+async function deploy(sso_login){
+  const u={json:async()=>({id:'site',ssl_url:'https://relay.example.test',sso_login})};
+''' + route.replace(patch.find, patch.replace) + r'''
+}
+(async()=>{
+  const protectedSite=await deploy(true);
+  assert.equal(calls,0,'must not alter site protection');
+  assert.equal(protectedSite.status,409);
+  assert.match(protectedSite.body.error,/SSO/i);
+  assert.equal(saved.length,1);assert.equal(saved[0].isActive,false);
+  assert.equal(saved[0].deployMeta.siteId,'site');
+  assert.ok(!JSON.stringify(protectedSite.body).includes('fixture-credential'));
+  assert.equal((await deploy(false)).body.warning,undefined);
+  assert.equal((await deploy(undefined)).body.warning,undefined);
+})();
+''')
+
+
+def test_fallback_distinguishes_temporary_model_and_access_errors(catalog, tmp_path):
+    source = (
+        'function f(a,b,c=0,g=null){let h=b?("string"==typeof b?b:JSON.stringify(b)).toLowerCase():"";'
+        'for(let b of d.t2)if(!b.provider||b.provider===g){if(b.text&&h&&h.includes(b.text)){'
+        'if(b.backoff){let a=Math.min(c+1,d.EQ.maxLevel);return{shouldFallback:!0,cooldownMs:e(a),newBackoffLevel:a}}'
+        'return{shouldFallback:!0,cooldownMs:b.cooldownMs,modelScoped:!!b.modelScoped}}'
+        'if(b.status&&b.status===a){if(b.backoff){let a=Math.min(c+1,d.EQ.maxLevel);'
+        'return{shouldFallback:!0,cooldownMs:e(a),newBackoffLevel:a}}'
+        'return{shouldFallback:!0,cooldownMs:b.cooldownMs}}}'
+        'return a>=400&&a<500&&401!==a&&402!==a&&403!==a&&429!==a?'
+        '{shouldFallback:!1,cooldownMs:0,requestScoped:!0}:{shouldFallback:!0,cooldownMs:d.wf}}'
+    )
+    for patch_id in ("service-error-fast-recover", "4xx-rotate-instead-of-abort"):
+        patch = catalog[patch_id]
+        assert source.count(patch.find) == 1
+        source = source.replace(patch.find, patch.replace)
+    run_js(tmp_path, source + r'''
+const d={t2:[{text:'request not allowed',cooldownMs:5000},{status:401,cooldownMs:120000},
+  {status:403,cooldownMs:120000},{status:404,cooldownMs:120000},{status:429,backoff:true}],
+  EQ:{maxLevel:15},wf:30000};
+const e=()=>2000;
+const error=(code,message='')=>JSON.stringify({error:{code,message}});
+for(const [status,body] of [
+  [400,error('content-blocked','service_error; rate limit')],[400,'This hit a content safety check'],
+  [400,'request not allowed'],[400,'invalid request'],[401,'invalid key'],[402,'payment required'],
+  [403,error('model_not_found')],[404,'generic HTML error'],[407,'proxy auth required'],
+  [429,error('insufficient_quota')],[451,'unavailable for legal reasons'],
+  [400,error('authentication_error','service_error')],
+  [429,error('billing_error','rate limit')],[500,error('permission_error','service_error')],
+  [400,error('content_filter','service_error')],
+  [200,'upstream non-SSE: 200'],
+  [200,'<html>Login required</html>'],
+]){
+  const r=f(status,body);
+  assert.equal(r.shouldFallback||!!r.requestScoped,false,`${status}: ${body}`);
+}
+for(const [status,body] of [[404,error('model_not_found')],[406,error('model_not_supported')],
+  [400,"Model 'fixture-model' does not accept image input. Use another supported model."]]){
+  const r=f(status,body);
+  assert.equal(r.shouldFallback,false);
+  assert.equal(r.requestScoped,true);
+  assert.equal(r.cooldownMs,0);
+}
+for(const [status,body] of [[400,error('service_error')],[502,'upstream non-SSE: 502'],
+  [502,new Error('fetch failed',{cause:{code:'ECONNRESET'}})]]){
+  assert.equal(f(status,body).shouldFallback,true);
+  assert.equal(f(status,body).cooldownMs,5000);
+}
+assert.equal(f(500,new Error('invalid request')).cooldownMs,30000);
+assert.equal(f(429,error('rate_limit_exceeded')).cooldownMs,2000);
+''')
+
+
+def test_workbuddy_device_consent_and_chat_are_separate_from_codebuddy(catalog, tmp_path):
+    registration = catalog["workbuddy-provider-def"].replace
+    start = registration.index('{id:"workbuddy"')
+    profile = registration[start:registration.index(',{id:"zed"', start)]
+    flow = catalog["workbuddy-oauth-flow"]
+    transform = catalog["workbuddy-tool-choice-string"].replace
+    run_js(tmp_path, 'const p=' + json.dumps({"profile": profile,
+           "oauth": flow.replace.removeprefix(flow.find).rstrip(","), "transform": transform}) + r''';
+const provider=Function('return ('+p.profile+')')();
+assert.equal(provider.alias,'wb');
+assert.equal(provider.transport.baseUrl,'https://www.workbuddy.ai/v2/chat/completions');
+assert.equal(provider.transport.usage.url,'https://www.workbuddy.ai/v2/billing/meter/get-user-resource');
+assert.equal(provider.transport.auth.scheme,'bearer');
+assert.equal(provider.transport.headers,undefined);
+const body={messages:[{role:'system',content:'original context'},{role:'user',content:'fixture'}],
+  tool_choice:{type:'function'}};
+const result=Function('e',p.transform+'\nreturn e').call({provider:'workbuddy'},body);
+assert.equal(result.messages[0].content,'original context');
+assert.deepEqual(result.messages[1].content,[{type:'text',text:'fixture'}]);
+assert.equal(result.tool_choice,'required');
+let n=0;
+const flow=Function('fetch','return ({'+p.oauth+'}).workbuddy')(async(url,opts)=>{
+  const u=new URL(url);
+  assert.equal(u.origin,'https://www.workbuddy.ai');
+  assert.equal(opts.redirect,'error');
+  assert.equal(new Headers(opts.headers).has('user-agent'),false);
+  const result=[{code:0,data:{state:'fixture-state',authUrl:'https://www.workbuddy.ai/authorize'}},
+    {code:11217},{code:0,data:{accessToken:'fixture-token',refreshToken:'fixture-refresh'}}][n++];
+  assert.equal(u.pathname,n===1?'/v2/plugin/auth/state':'/v2/plugin/auth/token');
+  if(n>1)assert.equal(u.searchParams.get('state'),'fixture-state');
+  return {ok:true,json:async()=>result};
+});
+(async()=>{
+  const auth=await flow.requestDeviceCode(flow.config);
+  assert.equal(auth.verification_uri,'https://www.workbuddy.ai/authorize');
+  assert.equal((await flow.pollToken(flow.config,auth.device_code)).data.error,'authorization_pending');
+  assert.equal(flow.mapTokens((await flow.pollToken(flow.config,auth.device_code)).data).refreshToken,'fixture-refresh');
+  assert.equal(n,3);
+})();
+''')
+    poll = catalog["workbuddy-oauth-poll-dispatch"]
+    assert '"workbuddy"' not in poll.find and '"workbuddy"' in poll.replace
