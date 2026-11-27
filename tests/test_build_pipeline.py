@@ -22,10 +22,8 @@ def test_requirements_file_exists_and_contains_deps():
     for dep in ("nuitka", "fastapi", "uvicorn", "jinja2", "cryptography",
                   "python-multipart"):  # Form() routes chết khi boot nếu thiếu (đo 2026-09-22)
         assert dep in text.lower()
-    # Nuitka 4.3 có bug PEP 649 deferred annotations -> exe crash NameError 'SetStr' khi boot.
-    # 4.3.1 là bản hotfix; 4.3.3 (2026-10-29) + 4.3.5 (2026-11-06, chỉ bugfix, không đụng PEP 649)
-    # đã build+boot test thật 2026-10-31 / 2026-11-08. Cấm pin về 4.3.0.
-    assert "nuitka==4.3.5" in text, "requirements.txt phải pin bản 4.3.5 đã qua test boot thật"
+    # Keep the compiler pin explicit; 4.3.0 had a PEP 649 annotation boot crash.
+    assert "nuitka==4.4" in text, "requirements.txt must pin Nuitka 4.4"
 
 
 
