@@ -44,6 +44,7 @@ except ImportError:                     # pragma: no cover
 HERE = Path(__file__).resolve().parent
 HOST = "127.0.0.1"
 PORT = 20129
+PATCHER_INSTANCE = os.urandom(16).hex()
 PROBE_TIMEOUT = 0.5                     # loopback probes only (router + headroom); the version
                                         # probes leave the box and use updater's own timeouts
 ROUTER_PORT = 20128
@@ -334,6 +335,7 @@ app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None,
               lifespan=_lifespan, dependencies=[Depends(check_host)])
 templates = Jinja2Templates(directory=str(HERE / "templates"))
 templates.env.globals["app_version"] = version.APP_VERSION
+templates.env.globals["patcher_instance"] = PATCHER_INSTANCE
 
 # 8-bit cartridge-style favicon: chunky green body, hard black border, square pixels.
 # viewBox 32x32 so it reads crisp at favicon sizes; no anti-aliased curves.
@@ -741,6 +743,9 @@ def trigger_self_update(request: Request):
         return JSONResponse({"ok": False, "error": "update/thao tác khác đang chạy"},
                             status_code=409)
     try:
+        st = self_update.state()
+        if st.get("applied_version") and self_update.is_newer(st["applied_version"], version.APP_VERSION):
+            return JSONResponse({"ok": True, "error": None, "state": st})
         meta = self_update.check_update()
         if not meta:
             return JSONResponse({"ok": False, "error": "Không kết nối được máy chủ cập nhật",
@@ -758,22 +763,29 @@ def trigger_self_update(request: Request):
 @app.get("/api/self-update/status", include_in_schema=False)
 def self_update_status():
     st = self_update.state()
-    return JSONResponse({"ok": True, **st})
+    return JSONResponse({"ok": True, **st, "instance": PATCHER_INSTANCE,
+                         "app_version": version.APP_VERSION,
+                         "restart_supported": app_paths.is_frozen(),
+                         "operation": OP_SLOT.kind}, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/update/self/restart", dependencies=CSRF, include_in_schema=False)
 def self_update_restart(background: BackgroundTasks):
-    # BackgroundTasks chạy sau khi response 200 đã gửi — TestClient cũng đợi nó nên test thấy được call.
-    # restart_self() kết thúc bằng sys.exit: ngoài main thread nó chỉ giết thread đó, process vẫn sống
-    # (đã đo trực tiếp) — nên bắt SystemExit (chỉ frozen path mới raise, sau khi đã spawn exe mới)
-    # rồi SIGINT để uvicorn shutdown gracefully, cùng cơ chế với route /shutdown.
-    def _restart_after_response():
-        try:
-            self_update.restart_self()
-        except SystemExit:
-            os.kill(os.getpid(), signal.SIGINT)
-    background.add_task(_restart_after_response)
-    return JSONResponse({"ok": True, "message": "Đang khởi động lại ứng dụng..."})
+    if not app_paths.is_frozen():
+        return JSONResponse({"ok": False, "error": "Chạy từ source .py — chỉ bản exe hỗ trợ khởi động lại."},
+                            status_code=409)
+    if not OP_SLOT.acquire("restart"):
+        return JSONResponse({"ok": False, "error": "thao tác khác đang chạy"}, status_code=409)
+    try:
+        self_update.restart_self()
+    except SystemExit:
+        # Spawn succeeded; flush the response before gracefully stopping the old server.
+        background.add_task(os.kill, os.getpid(), signal.SIGINT)
+    except Exception:
+        OP_SLOT.release()
+        return JSONResponse({"ok": False, "error": "Không mở được patcher. Thử lại hoặc mở exe thủ công."},
+                            status_code=500)
+    return JSONResponse({"ok": True, "message": "Đang khởi động lại patcher..."})
 
 
 @app.post("/update", dependencies=CSRF)

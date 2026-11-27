@@ -95,3 +95,26 @@ def test_main_tray_skips_browser_and_hides_console_on_free_port(monkeypatch):
     assert opened == []
     # _hide_console phải được gọi TRƯỚC KHI run_doctor chạy (để che suốt thời gian boot)
     assert doctor_called == [1]
+
+
+def test_restart_launcher_waits_for_parent_before_port_check(monkeypatch):
+    import app
+    events = []
+    monkeypatch.setattr(app, "_wait_for_restart_parent", lambda pid: events.append(("wait", pid)) or True)
+    monkeypatch.setattr(app, "_port_busy", lambda *a: events.append("port") or True)
+    monkeypatch.setattr(app.webbrowser, "open", lambda url: None)
+    app.main(["--restart-after-pid", "1234"])
+    assert events == [("wait", 1234), "port"]
+
+
+def test_wait_for_restart_parent_never_kills_live_process():
+    import subprocess
+    import sys
+    import app
+    process = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(0.4)"])
+    try:
+        assert app._wait_for_restart_parent(process.pid, timeout=0.01) is False
+        assert process.poll() is None
+        assert app._wait_for_restart_parent(process.pid, timeout=5) is True
+    finally:
+        process.wait(timeout=5)

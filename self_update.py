@@ -18,6 +18,7 @@ import config
 import version
 
 _SWAP_LOCK = threading.Lock()
+_RESTARTING = threading.Event()   # old process is handing over; worker must not download
 _STATE_LOCK = threading.Lock()
 _STATE: dict = {
     "checked_at": 0.0,
@@ -146,6 +147,8 @@ def download_and_swap(meta: dict, current_exe: Path | None = None,
         return {"ok": False, "error": "Cập nhật đang diễn ra"}
 
     try:
+        if _RESTARTING.is_set():
+            return {"ok": False, "error": "Đang khởi động lại — không tải bản mới"}
         if not app_paths.is_frozen() and current_exe is None:
             _set_state(phase="dev-mode", error="Chạy từ source .py — bỏ qua hoán đổi exe.")
             return {"ok": False, "error": "dev-mode"}
@@ -252,15 +255,30 @@ def restart_self() -> None:
     creationflags = 0
     if sys.platform == "win32":
         creationflags = subprocess.CREATE_NEW_PROCESS_GROUP | 0x00000008  # DETACHED_PROCESS
-    subprocess.Popen([str(run_exe)] + sys.argv[1:],
-                     creationflags=creationflags,
-                     close_fds=True)
+    if not _SWAP_LOCK.acquire(blocking=False):
+        raise RuntimeError("update is in progress")
+    _RESTARTING.set()
+    _SWAP_LOCK.release()
+    args = list(sys.argv[1:])
+    while "--restart-after-pid" in args:
+        pos = args.index("--restart-after-pid")
+        del args[pos:pos + 2]
+    # A nested Nuitka bootstrap must not inherit the prior one's extraction identity.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("NUITKA_ONEFILE_")}
+    try:
+        subprocess.Popen([str(run_exe), *args, "--restart-after-pid", str(os.getpid())],
+                         creationflags=creationflags, close_fds=True, env=env)
+    except Exception:
+        _RESTARTING.clear()          # spawn lỗi: app cũ vẫn sống, phải nhận update lại
+        raise
     sys.exit(0)
 
 
 
 def _check_once() -> None:
     """Một lượt kiểm tra + tải. Tách riêng để boot gọi ngay lượt đầu, worker tái dùng."""
+    if _RESTARTING.is_set():
+        return                          # đang bàn giao exe — không tải/ghi đè nữa
     try:
         if is_enabled():
             _set_state(phase="checking")

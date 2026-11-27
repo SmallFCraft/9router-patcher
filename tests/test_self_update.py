@@ -6,6 +6,13 @@ import time
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def fresh_restart_state(monkeypatch):
+    import threading
+    import self_update
+    monkeypatch.setattr(self_update, "_RESTARTING", threading.Event())
+
+
 def test_parse_version_normalizes_and_pads():
     import self_update
     assert self_update.parse_version("2.0.1") == (2, 0, 1, 0)
@@ -307,6 +314,20 @@ def test_restart_self_noop_in_dev_mode(monkeypatch):
     self_update.restart_self()  # không raise
 
 
+def test_restart_self_waits_until_swap_lock_is_free(monkeypatch):
+    import self_update
+    entered = []
+    self_update._SWAP_LOCK.acquire()
+    monkeypatch.setattr(self_update.app_paths, "is_frozen", lambda: True)
+    monkeypatch.setattr(self_update.subprocess, "Popen", lambda *a, **k: entered.append(True))
+    try:
+        with pytest.raises(RuntimeError, match="update is in progress"):
+            self_update.restart_self()
+    finally:
+        self_update._SWAP_LOCK.release()
+    assert entered == []
+
+
 def test_download_and_swap_same_version_twice_no_second_accumulation(tmp_path, monkeypatch):
     """TDD RED 2026-09: mô phỏng bug spam file .old mỗi 5 phút.
 
@@ -402,3 +423,41 @@ def test_download_and_swap_invokes_on_progress_callback(tmp_path, monkeypatch):
     assert len(progress_ticks) >= 2
     assert progress_ticks[-1] == (len(new_content), len(new_content))
 
+
+
+def test_restart_passes_parent_pid_without_accumulating_restart_flags(monkeypatch):
+    import os
+    import self_update
+    spawned = []
+    monkeypatch.setattr(self_update.app_paths, "is_frozen", lambda: True)
+    monkeypatch.setattr(self_update.sys, "argv", ["patch.exe", "--tray", "--restart-after-pid", "42"])
+    monkeypatch.setattr(self_update.subprocess, "Popen", lambda argv, **kw: spawned.append((argv, kw)))
+    with pytest.raises(SystemExit):
+        self_update.restart_self()
+    argv, kwargs = spawned[0]
+    assert argv[1:] == ["--tray", "--restart-after-pid", str(os.getpid())]
+    assert "env" in kwargs
+    assert not any(key.startswith("NUITKA_ONEFILE_") for key in kwargs["env"])
+
+
+def test_failed_restart_keeps_background_updates_available(monkeypatch):
+    import self_update
+    monkeypatch.setattr(self_update.app_paths, "is_frozen", lambda: True)
+    def fail(*a, **k):
+        raise OSError("spawn failed")
+    monkeypatch.setattr(self_update.subprocess, "Popen", fail)
+    with pytest.raises(OSError):
+        self_update.restart_self()
+    assert not self_update._RESTARTING.is_set()
+    assert self_update._SWAP_LOCK.acquire(blocking=False)
+    self_update._SWAP_LOCK.release()
+
+
+def test_download_cannot_start_after_restart_handoff(tmp_path):
+    import self_update
+    exe = tmp_path / "patch.exe"
+    exe.write_bytes(b"original")
+    self_update._RESTARTING.set()
+    result = self_update.download_and_swap({"version": "99", "url": "https://invalid.test/file"}, current_exe=exe)
+    assert result["ok"] is False
+    assert exe.read_bytes() == b"original"

@@ -69,6 +69,7 @@ def web(monkeypatch, tmp_path):
     main.JOB = main.JobState()
     main.ACTION = main.ActionState()
     main.OP_SLOT = main.OpSlot()
+    monkeypatch.setattr(main.self_update, "_STATE", {"phase": "idle", "applied_version": None})
     main.SNAP = {}      # snapshot GET / là process-global: mỗi test phải fill lại từ đầu
     # default base_url is http://testserver, which would let a wrong-Host request look right
     rec["client"] = TestClient(main.app, base_url=OWN, follow_redirects=False)
@@ -1099,6 +1100,40 @@ def test_logs_page_shows_banner_when_headroom_not_installed(web, monkeypatch):
     assert "pip install headroom-ai" in html
 
 
+def test_header_has_distinct_status_restart_and_exit_controls(web):
+    html = web["client"].get("/").text
+    assert 'id="patcher-status"' in html
+    assert 'role="status"' in html
+    assert 'id="app-restart"' in html
+    assert 'aria-label="Khởi động lại patcher"' in html
+    assert 'id="app-exit"' in html
+    assert 'aria-label="Thoát ứng dụng"' in html
+
+
+def test_manual_self_update_shows_restart_guidance_without_page_reload(web):
+    html = web["client"].get("/update").text
+    assert 'id="restart-patcher-notice"' in html
+    assert 'Cần khởi động lại' in html
+    handler = html.split('var selfBtn =', 1)[1].split('var form =', 1)[0]
+    assert 'location.reload()' not in handler
+    assert 'd.job_running || window.__9rManualUpdate' in html
+
+
+def test_restart_route_refuses_when_another_operation_owns_slot(web, monkeypatch):
+    import self_update
+    called = []
+    monkeypatch.setattr(main.app_paths, "is_frozen", lambda: True)
+    monkeypatch.setattr(self_update, "restart_self", lambda: called.append(True))
+    main.OP_SLOT.acquire("job")
+    try:
+        response = web["client"].post(
+            "/update/self/restart", headers={"Origin": OWN})
+    finally:
+        main.OP_SLOT.release()
+    assert response.status_code == 409
+    assert called == []
+
+
 def test_self_update_status_api(web, monkeypatch):
     import self_update
     monkeypatch.setattr(self_update, "state", lambda: {
@@ -1116,6 +1151,7 @@ def test_self_update_status_api(web, monkeypatch):
 def test_self_update_restart_route_enforces_csrf_and_calls_restart(web, monkeypatch):
     import self_update
     called = []
+    monkeypatch.setattr(main.app_paths, "is_frozen", lambda: True)
     monkeypatch.setattr(self_update, "restart_self", lambda: called.append(True))
     # No origin -> 403
     assert web["client"].post("/update/self/restart").status_code == 403
@@ -1412,3 +1448,27 @@ def test_settings_auto_start_rejects_foreign_origin(web):
     """Endpoint đổi registry phải giữ đúng guard Origin như sibling /settings/auto-update."""
     resp = web["client"].post("/settings/auto-start", data={"enabled": "1"}, headers={"Origin": EVIL})
     assert resp.status_code == 403
+
+
+def test_restart_route_reports_dev_mode_without_claiming_success(web):
+    response = web["client"].post("/update/self/restart", headers={"Origin": OWN})
+    assert response.status_code == 409
+    assert response.json()["ok"] is False
+    assert main.OP_SLOT.kind is None
+
+
+def test_patcher_status_exposes_instance_version_and_restart_support(web):
+    response = web["client"].get("/api/self-update/status")
+    data = response.json()
+    assert data["instance"]
+    assert data["app_version"] == main.version.APP_VERSION
+    assert data["restart_supported"] is False
+
+
+def test_repeat_manual_update_keeps_pending_download_without_redownloading(web, monkeypatch):
+    monkeypatch.setattr(main.self_update, "state", lambda: {
+        "phase": "idle", "applied_version": "9.0.0", "has_update": False})
+    monkeypatch.setattr(main.self_update, "check_update", lambda: pytest.fail("already downloaded"))
+    data = web["client"].post("/update/self", headers={"Origin": OWN}).json()
+    assert data["ok"] is True
+    assert data["state"]["applied_version"] == "9.0.0"

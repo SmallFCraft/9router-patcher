@@ -81,6 +81,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Khởi động ẩn trực tiếp vào khay hệ thống, không mở trình duyệt",
     )
+    parser.add_argument("--restart-after-pid", type=int, default=0, help=argparse.SUPPRESS)
     return parser.parse_args(argv)
 
 
@@ -176,6 +177,36 @@ def _port_busy(host: str, port: int) -> bool:
         return s.connect_ex((host, port)) == 0
 
 
+def _wait_for_restart_parent(pid: int, timeout: float = 30.0) -> bool:
+    """Wait for the prior patcher process before doctor binds its dashboard port."""
+    if pid <= 0:
+        return False
+    if sys.platform == "win32":
+        from ctypes import wintypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel.WaitForSingleObject.restype = wintypes.DWORD
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE, no terminate rights
+        if not handle:
+            return ctypes.get_last_error() == 87  # process already exited
+        try:
+            return kernel.WaitForSingleObject(handle, int(timeout * 1000)) == 0
+        finally:
+            kernel.CloseHandle(handle)
+    import os
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.1)
+    return False
+
+
 def _open_browser_when_ready(url: str, timeout: float = 10.0) -> None:
     """Thử kết nối đến dashboard, khi server phản hồi thì mở default browser."""
     start = time.time()
@@ -192,6 +223,10 @@ def _open_browser_when_ready(url: str, timeout: float = 10.0) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     args = _parse_args(argv)
+    if args.restart_after_pid:
+        if not _wait_for_restart_parent(args.restart_after_pid):
+            print("Không thể chờ tiến trình patcher cũ thoát; không khởi động instance mới.")
+            return
     url = f"http://{HOST}:{PORT}"
 
     # Console mặc định (cp437/cp1252) không in được tiếng Việt — ép UTF-8,

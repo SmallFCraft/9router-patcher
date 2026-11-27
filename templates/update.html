@@ -52,8 +52,9 @@
     <span style="margin-left:auto"></span>
     {% set su = self_update if self_update is defined else none %}
     {% set appver = app_version if app_version is defined else "?" %}
-    {% if su and su.phase == "ready" %}
-      <span class="badge ok">Đã tải v{{ su.applied_version }} — áp dụng từ lần mở tới</span>
+    <span id="self-update-badge">
+    {% if su and su.applied_version %}
+      <span class="badge warn">Đã tải v{{ su.applied_version }} — cần khởi động lại</span>
     {% elif su and su.phase == "downloading" %}
       <span class="badge warn"><span class="spin inline"></span> Đang tải exe mới…</span>
     {% elif su and su.has_update %}
@@ -65,6 +66,7 @@
     {% else %}
       <span class="badge ok">Đang dùng v{{ appver }} (mới nhất)</span>
     {% endif %}
+    </span>
   </div>
   <div style="margin-bottom:.8rem">
     <label class="switch">
@@ -273,8 +275,8 @@
     fetch("/update/locks", {credentials: "same-origin"})
       .then(function(r){ return r.json(); })
       .then(function(d){
-        if (d.job_running) {
-          if (note) note.textContent = "Dò lock xong — job update đang chạy nên trang không tự nạp lại (xem console bên dưới).";
+        if (d.job_running || window.__9rManualUpdate || window.__9rManualUpdateTouched) {
+          if (note) note.textContent = "Dò lock xong — thao tác update đang chạy nên trang không tự nạp lại.";
         } else {
           location.reload();
         }
@@ -344,6 +346,8 @@
   var selfBtn = document.getElementById("self-update-btn");
   if (selfBtn) {
     selfBtn.addEventListener("click", function(){
+      window.__9rManualUpdate = true;
+      window.__9rManualUpdateTouched = true;
       selfBtn.disabled = true; selfBtn.classList.add("is-loading");
       var msg = document.getElementById("self-update-msg");
       if (msg) msg.textContent = "Đang kiểm tra máy chủ…";
@@ -358,13 +362,23 @@
             window.toast(j.error || "Cập nhật thất bại", "bad");
             if (msg) msg.textContent = j.error || "";
           } else {
-            window.toast(j.message || "Đã cập nhật! Bản mới có hiệu lực tự lần mở tới.");
-            setTimeout(function(){ location.reload(); }, 1200);
+            var pending=j.state&&j.state.applied_version&&j.state.applied_version!=="{{ app_version }}";
+            if(pending){
+              window.showRestartNotice(j.state);
+              var ready="Đã tải v"+j.state.applied_version+". Bấm nút khởi động lại patcher ở thanh trên để áp dụng.";
+              window.toast(ready);
+              if(msg) msg.textContent=ready;
+            }else{
+              var latest=j.message||"Đã là bản mới nhất";
+              window.toast(latest);
+              if(msg) msg.textContent=latest;
+            }
           }
         }).catch(function(){
           selfBtn.disabled = false; selfBtn.classList.remove("is-loading");
-          window.toast("Lỗi mạng khi kiểm tra cập nhật", "bad");
-        });
+          window.toast("Lỗi mạng khi kiểm tra cập nhật. Hãy thử lại.", "bad");
+          if(msg) msg.textContent="Không kết nối được. Hãy thử lại.";
+        }).finally(function(){window.__9rManualUpdate=false});
     });
   }
 
