@@ -141,8 +141,7 @@ def test_fallback_distinguishes_temporary_model_and_access_errors(catalog, tmp_p
         'if(b.status&&b.status===a){if(b.backoff){let a=Math.min(c+1,d.EQ.maxLevel);'
         'return{shouldFallback:!0,cooldownMs:e(a),newBackoffLevel:a}}'
         'return{shouldFallback:!0,cooldownMs:b.cooldownMs}}}'
-        'return a>=400&&a<500&&401!==a&&402!==a&&403!==a&&429!==a?'
-        '{shouldFallback:!1,cooldownMs:0,requestScoped:!0}:{shouldFallback:!0,cooldownMs:d.wf}}'
+        + catalog["4xx-rotate-instead-of-abort"].find
     )
     for patch_id in ("service-error-fast-recover", "4xx-rotate-instead-of-abort"):
         patch = catalog[patch_id]
@@ -155,34 +154,78 @@ const d={t2:[{text:'request not allowed',cooldownMs:5000},{status:401,cooldownMs
 const e=()=>2000;
 const error=(code,message='')=>JSON.stringify({error:{code,message}});
 for(const [status,body] of [
-  [400,error('content-blocked','service_error; rate limit')],[400,'This hit a content safety check'],
-  [400,'request not allowed'],[400,'invalid request'],[401,'invalid key'],[402,'payment required'],
+  [400,error('session_turn_limit_exceeded','This conversation has reached 105 model turns.')],
+  [400,'invalid request'], [400,'This hit a content safety check'],
+  [400,error('content-blocked','authentication_error')],
+  [400,error('content-blocked','insufficient_quota')],
+  [400,'request not allowed'],[401,'invalid key'],[402,'payment required'],
   [403,error('model_not_found')],[404,'generic HTML error'],[407,'proxy auth required'],
   [429,error('insufficient_quota')],[451,'unavailable for legal reasons'],
   [400,error('authentication_error','service_error')],
-  [429,error('billing_error','rate limit')],[500,error('permission_error','service_error')],
-  [400,error('content_filter','service_error')],
-  [200,'upstream non-SSE: 200'],
-  [200,'<html>Login required</html>'],
+  [400,error('content-blocked','service_error; rate limit')],[400,error('content_blocked')],
+  [406,error('model_not_supported')],
+  [400,"Model 'fixture-model' does not accept image input."]
 ]){
-  const r=f(status,body);
-  assert.equal(r.shouldFallback||!!r.requestScoped,false,`${status}: ${body}`);
-}
-for(const [status,body] of [[404,error('model_not_found')],[406,error('model_not_supported')],
-  [400,"Model 'fixture-model' does not accept image input. Use another supported model."]]){
-  const r=f(status,body);
-  assert.equal(r.shouldFallback,false);
-  assert.equal(r.requestScoped,true);
-  assert.equal(r.cooldownMs,0);
+  assert.equal(f(status,body).shouldFallback,true,`${status}: ${body}`);
 }
 for(const [status,body] of [[400,error('service_error')],[502,'upstream non-SSE: 502'],
   [502,new Error('fetch failed',{cause:{code:'ECONNRESET'}})]]){
   assert.equal(f(status,body).shouldFallback,true);
   assert.equal(f(status,body).cooldownMs,5000);
 }
-assert.equal(f(500,new Error('invalid request')).cooldownMs,30000);
+assert.equal(f(500,new Error('invalid request')).cooldownMs,5000);
 assert.equal(f(429,error('rate_limit_exceeded')).cooldownMs,2000);
 ''')
+
+
+def test_workbuddy_named_function_choice_preserves_requested_tool(catalog, tmp_path, monkeypatch):
+    legacy = catalog["workbuddy-tool-choice-string"]
+    members = [p for p in catalog.values() if p.group == legacy.group]
+    monkeypatch.setattr(engine, "BACKUP_ROOT", tmp_path / "backups")
+    for label, body in (("clean", legacy.find), ("prior-release", legacy.replace)):
+        build = tmp_path / label
+        build.mkdir()
+        chunk = build / "chunk.js"
+        source = ("class B{constructor(a){this.provider=a}transformRequest(a,b,c,d){return b}"
+                  "async execute(a){return this.transformRequest(a.model,a.body)}}"
+                  "class C extends B{transformRequest(a,b,c,d){let e=super.transformRequest(a,b,c,d);"
+                  + body + 'return e}parseError(a,b){if(b)try{let a=JSON.parse(b),'
+                  'c=a?.msg||a?.message||a?.error?.message||"";}catch{}}}')
+        chunk.write_text(source, encoding="utf-8")
+        engine.apply(build, members, ids=[legacy.id])
+        patched = chunk.read_text(encoding="utf-8")
+        run_js(tmp_path, patched + r''';
+const tools=[{type:'function',function:{name:'read_item'}},
+  {type:'function',function:{name:'list_items'}}];
+const run = (provider, choice) => new C(provider).execute({body:{tools,tool_choice:choice}});
+(async()=>{
+  for(const choice of [{type:'function',function:{name:'read_item'}},
+    {type:'function',name:' read_item '}]){
+    const result=await run('workbuddy',choice);
+    assert.deepEqual(result.tools,[tools[0]]);
+    assert.equal(result.tool_choice,'required');
+  }
+  for(const choice of ['auto','none','required']){
+    const result=await run('workbuddy',{type:choice});
+    assert.equal(result.tool_choice,choice);
+    assert.deepEqual(result.tools,tools);
+  }
+  const named={type:'function',function:{name:'list_items'}};
+  const other=await run('codebuddy-intl',named);
+  assert.deepEqual(other.tool_choice,named);
+  assert.deepEqual(other.tools,tools);
+  for(const name of ['missing','',7]){
+    const invalid=await run('workbuddy',{type:'function',function:{name}});
+    assert.equal(invalid.response.status,400);
+    assert.equal((await invalid.response.json()).error.param,'tool_choice');
+  }
+  assert.equal(tools.length,2);
+})().catch(e=>{console.error(e);process.exitCode=1});
+''')
+        assert engine.apply(build, members, ids=[legacy.id]) == []
+        assert all(s.state == "applied" for s in engine.scan(build, members))
+        engine.revert(build, members, legacy.group)
+        assert chunk.read_text(encoding="utf-8") == source.replace(legacy.replace, legacy.find)
 
 
 def test_workbuddy_device_consent_and_chat_are_separate_from_codebuddy(catalog, tmp_path):

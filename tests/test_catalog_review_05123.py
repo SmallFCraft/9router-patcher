@@ -8,17 +8,17 @@ def test_model_timeout_and_natural_language_not_found(catalog, tmp_path):
     original = ('function f(a,b,c=0,g=null){let h=b?("string"==typeof b?b:JSON.stringify(b)).toLowerCase():"";'
                 'for(let b of d.t2)if(!b.provider||b.provider===g){'
                 'if(b.status===a)return{shouldFallback:true,cooldownMs:120000}}'
-                'return{shouldFallback:true,cooldownMs:30000}}')
+                + catalog['4xx-rotate-instead-of-abort'].find)
     for id in ('service-error-fast-recover', '4xx-rotate-instead-of-abort'):
         patch = catalog[id]
         assert original.count(patch.find) == 1
         original = original.replace(patch.find, patch.replace)
     run_js(tmp_path, original + r'''
-const d={t2:[]};
+const d={t2:[],wf:30000};
 assert.equal(f(408,'Request timeout').shouldFallback,true);
 assert.equal(f(408,'Request timeout').cooldownMs,5000);
-assert.equal(f(404,'The requested model was not found.').requestScoped,true);
-assert.equal(f(403,'The requested model was not found.').shouldFallback,false);
+assert.equal(f(404,'The requested model was not found.').shouldFallback,true);
+assert.equal(f(404,'The requested model was not found.').cooldownMs,5000);
 ''')
 
 

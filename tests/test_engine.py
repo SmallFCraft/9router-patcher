@@ -138,15 +138,16 @@ def test_load_patches_real_file(patches):
     #   stream thinking-only bị giữ 45s/combo lớp)
     # P85/P86 usage-fresh-prompt added 2026-11-08 (claude→openai SSE converter đếm đôi cache_read)
     # count parity with enc blob loader (test_engine_enc) — bump BOTH when adding a patch
-    assert len(patches) == 89
+    assert len(patches) == 92
     assert [p.order for p in patches] == sorted(p.order for p in patches)
     assert patches[0].id == "connect-timeout-180s"
-    # P62/P63 preserve the actual client User-Agent for AgentRouter.
+    # P62/P63 use the 2.2.25-compatible User-Agent on AgentRouter.
     for pid in ("openai-compatible-agentrouter-ua-executor", "openai-compatible-agentrouter-ua-models"):
         p = by_id(patches, pid)
         assert p.find and p.replace, pid
     assert 'agentrouter.org' in by_id(patches, "openai-compatible-agentrouter-ua-executor").replace
-    assert 'claude-cli/' not in by_id(patches, "openai-compatible-agentrouter-ua-executor").replace
+    assert 'claude-cli/2.1.92 (external, cli)' in by_id(patches, "openai-compatible-agentrouter-ua-executor").replace
+    assert 'https://api.xingchiapi.com' in by_id(patches, "openai-compatible-agentrouter-ua-executor").replace
     # P53 anchor lands on 0.5.104 build (8895.js ak max_tokens guard), 1 file, 1 occurrence
     assert by_id(patches, "openai-content-text-blocks-flatten").order == 53
     for a in ("id", "order", "group", "summary", "why", "find", "replace"):
@@ -162,8 +163,11 @@ def test_load_patches_real_file(patches):
     ]
     grouped = groups(patches)
     # The WorkBuddy refresh handler and dispatcher form one additional atomic group.
-    assert len(grouped) == 81
+    assert len(grouped) == 83
     assert [p.id for p in grouped["workbuddy-refresh"]] == ["workbuddy-refresh", "workbuddy-refresh-fn"]
+    assert [p.id for p in grouped["workbuddy-tool-choice-string"]] == [
+        "workbuddy-tool-choice-string", "workbuddy-named-tool-choice",
+    ]
     ns = [p for p in patches if p.group == "nonstream-sse-retry"]
     assert [p.id for p in ns] == ["nonstream-retry-exec", "nonstream-retry-aggregate"]
     assert by_id(patches, "claude-system-hoist").group == "claude-system-hoist"
@@ -1904,7 +1908,7 @@ def test_p38_anchor_hits_real_build(patches):
     if _target_mismatch():
         pytest.skip("install version does not match patches target_version")
     p = by_id(patches, "4xx-rotate-instead-of-abort")
-    assert p.find in p.replace
+    assert p.find not in p.replace and p.replace not in p.find
     places = _anchor_placements(Path(engine.build_dir()), p)
     assert sum(places.values()) == 1, places
     assert all(v == 1 for v in places.values()), places
@@ -2575,9 +2579,10 @@ const ar='https://agentrouter.org/v1/responses', wb='https://www.workbuddy.ai/v2
 const input={'uSeR-aGeNt':'actual-client/7', 'x-conversation-id':'session.123',
   'X-Conversation-Request-ID':'req-1','X-Conversation-Message-ID':'msg_2',Authorization:'not-for-upstream'};
 const base={Authorization:'server-fixture'}, agent='openai-compatible-chat-fixture';
-assert.deepEqual(headers(agent,ar,input),{...base,'User-Agent':'actual-client/7'});
-assert.deepEqual(headers(agent,ar,{}),base);
-assert.deepEqual(headers(agent,ar,{'user-agent':'bad\r\nvalue'}),base);
+const cli={...base,'User-Agent':'claude-cli/2.1.92 (external, cli)'};
+assert.deepEqual(headers(agent,ar,input),cli);
+assert.deepEqual(headers(agent,ar,{}),cli);
+assert.deepEqual(headers(agent,'https://api.xingchiapi.com/v1',input),cli);
 for(const dest of ['https://agentrouter.org.example/v1','http://agentrouter.org/v1','https://agentrouter.org:8443/v1','https://agentrouter.org@other.invalid/','not a URL'])
   assert.deepEqual(headers(agent,dest,input,ar),base);
 const tracing={...base,'X-Conversation-ID':'session.123','X-Conversation-Request-ID':'req-1','X-Conversation-Message-ID':'msg_2'};
