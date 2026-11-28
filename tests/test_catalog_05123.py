@@ -257,6 +257,8 @@ const flow=Function('fetch','return ({'+p.oauth+'}).workbuddy')(async(url,opts)=
   const result=[{code:0,data:{state:'fixture-state',authUrl:'https://www.workbuddy.ai/authorize'}},
     {code:11217},{code:0,data:{accessToken:'fixture-token',refreshToken:'fixture-refresh'}}][n++];
   assert.equal(u.pathname,n===1?'/v2/plugin/auth/state':'/v2/plugin/auth/token');
+  // Server rejects platform-less state requests with 10001:platform is empty.
+  if(n===1)assert.equal(u.searchParams.get('platform'),'workbuddy-ai');
   if(n>1)assert.equal(u.searchParams.get('state'),'fixture-state');
   return {ok:true,json:async()=>result};
 });

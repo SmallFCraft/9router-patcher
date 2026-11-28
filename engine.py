@@ -404,6 +404,43 @@ def _group_order(patches: list[Patch], undo: bool = False) -> list[Patch]:
     return sorted(patches, key=lambda p: ((p.defines is not None) == undo, p.order))
 
 
+# Upgrade migrations: how an older revision of a patch's replacement differs from the current
+# one. A build still carrying the old bytes is rewritten to the current payload BEFORE scan
+# and apply run; without this, apply on such a build splices the new entry NEXT to the old
+# one and JS last-key-wins keeps the stale code running while scan reports `applied`.
+# Each pair is (patch_id, old_bytes, new_bytes); every old byte must be present for it to fire,
+# so pristine builds (neither form) and already-migrated builds (new form) are untouched.
+# ponytail: flat list checked on every apply; move to a versioned table past a handful.
+_MIGRATIONS: list[tuple[str, str, str]] = [
+    # workbuddy-oauth-flow r2: auth/state needs ?platform=workbuddy-ai (400 "platform is
+    # empty") and expires_in:300 (the frontend otherwise falls back to a 120s consent window).
+    # Neither old byte occurs in a pristine 0.5.123 build; each occurs exactly once in a
+    # build where the previous revision was applied.
+    ("workbuddy-oauth-flow",
+     '"stateUrl":"https://www.workbuddy.ai/v2/plugin/auth/state"',
+     '"stateUrl":"https://www.workbuddy.ai/v2/plugin/auth/state?platform=workbuddy-ai"'),
+    ("workbuddy-oauth-flow",
+     'verification_uri:$d.authUrl,user_code:"",interval:5}',
+     'verification_uri:$d.authUrl,user_code:"",interval:5,expires_in:300}'),
+]
+
+
+def _migrate_texts(texts: dict, patches: list[Patch]) -> int:
+    """Rewrite previous patch revisions to the current payload in place. Returns rewrites."""
+    n = 0
+    for pid, old_bytes, new_bytes in _MIGRATIONS:
+        # pass the FULL catalog: the payload may have been applied by an earlier release
+        # whose id/group no longer matches a narrowed selection
+        p = next((x for x in patches if x.id == pid), None)
+        if p is None or new_bytes not in p.replace:
+            continue                     # catalog no longer pins this revision
+        for f, t in texts.items():
+            if old_bytes in t and new_bytes not in t:
+                texts[f] = t = t.replace(old_bytes, new_bytes)
+                n += 1
+    return n
+
+
 def apply(build: str | Path, patches: list[Patch], ids: list[str] | None = None,
           check: Callable[[Path], None] | None = None) -> list[str]:
     """Apply selected patches (an id pulls in its whole group). Returns changed relpaths."""
@@ -412,6 +449,8 @@ def apply(build: str | Path, patches: list[Patch], ids: list[str] | None = None,
     check = check or node_check
     with LOCK:
         texts = {f: _read(f) for f in _js_files(b)}
+        migrated = {f: t for f, t in texts.items()}   # snapshot pre-migration bytes
+        _migrate_texts(texts, patches)
         _preflight(b, texts, selected)
         new = {}
         for f, t in texts.items():
@@ -419,7 +458,7 @@ def apply(build: str | Path, patches: list[Patch], ids: list[str] | None = None,
             for p in _group_order(selected):            # definer (p8) first, else by order
                 if p.replace not in out and p.find in out:
                     out = out.replace(p.find, p.replace)
-            if out != t:
+            if out != migrated[f]:
                 new[f] = out
         return _commit(b, new, check)
 

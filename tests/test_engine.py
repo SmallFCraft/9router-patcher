@@ -265,6 +265,37 @@ def test_js_files_return_resolved_contained_paths_only(tmp_path):
 
 # ---------- apply ----------
 
+def test_apply_migrates_previous_payload_revision_in_place(patches, tmp_path):
+    """A build carrying the PREVIOUS workbuddy-oauth-flow payload must be migrated to the
+    current one before apply — otherwise apply splices the new entry next to the old one,
+    JS last-key-wins keeps the stale (platform-less) URL alive, and scan reports `applied`."""
+    p = by_id(patches, "workbuddy-oauth-flow")
+    migration = [(old, new) for pid, old, new in engine._MIGRATIONS if pid == p.id]
+    assert len(migration) == 2, "migration table lost a workbuddy revision"
+    old_payload = p.replace
+    for old, new in migration:
+        assert new in old_payload
+        old_payload = old_payload.replace(new, old)
+    # old-revision-applied build: current anchor, previous payload
+    b = tmp_path / "upgrade"
+    b.mkdir()
+    write(b, "wb.js", "const r={HOLD};\n".replace("HOLD", old_payload))
+    assert apply(b, patches, ids=[p.id], check=ok_check()) == ["wb.js"]
+    t = read(b / "wb.js")
+    assert t.count('"workbuddy":{flowType') == 1          # never two registry keys
+    assert "platform=workbuddy-ai" in t and "expires_in:300" in t
+    assert state_for(scan(b, patches), p.id).state == "applied"
+    assert apply(b, patches, ids=[p.id], check=ok_check()) == []   # idempotent
+    # pristine build: apply inserts the current payload, migration is a no-op
+    b2 = tmp_path / "pristine"
+    b2.mkdir()
+    write(b2, "wb.js", "const r={HOLD};\n".replace("HOLD", p.find))
+    assert apply(b2, patches, ids=[p.id], check=ok_check()) == ["wb.js"]
+    t2 = read(b2 / "wb.js")
+    assert t2.count('"workbuddy":{flowType') == 1
+    assert "platform=workbuddy-ai" in t2 and "expires_in:300" in t2
+
+
 def test_apply_scan_applied_and_idempotent(patches, tmp_path):
     b = tmp_path / "build"
     b.mkdir()
