@@ -138,7 +138,7 @@ def test_load_patches_real_file(patches):
     #   stream thinking-only bị giữ 45s/combo lớp)
     # P85/P86 usage-fresh-prompt added 2026-11-08 (claude→openai SSE converter đếm đôi cache_read)
     # count parity with enc blob loader (test_engine_enc) — bump BOTH when adding a patch
-    assert len(patches) == 92
+    assert len(patches) == 96
     assert [p.order for p in patches] == sorted(p.order for p in patches)
     assert patches[0].id == "connect-timeout-180s"
     # P62/P63 use the 2.2.25-compatible User-Agent on AgentRouter.
@@ -163,7 +163,7 @@ def test_load_patches_real_file(patches):
     ]
     grouped = groups(patches)
     # The WorkBuddy refresh handler and dispatcher form one additional atomic group.
-    assert len(grouped) == 83
+    assert len(grouped) == 87
     assert [p.id for p in grouped["workbuddy-refresh"]] == ["workbuddy-refresh", "workbuddy-refresh-fn"]
     assert [p.id for p in grouped["workbuddy-tool-choice-string"]] == [
         "workbuddy-tool-choice-string", "workbuddy-named-tool-choice",
@@ -271,7 +271,7 @@ def test_apply_migrates_previous_payload_revision_in_place(patches, tmp_path):
     JS last-key-wins keeps the stale (platform-less) URL alive, and scan reports `applied`."""
     p = by_id(patches, "workbuddy-oauth-flow")
     migration = [(old, new) for pid, old, new in engine._MIGRATIONS if pid == p.id]
-    assert len(migration) == 2, "migration table lost a workbuddy revision"
+    assert len(migration) == 3, "migration table lost a workbuddy revision"
     old_payload = p.replace
     for old, new in migration:
         assert new in old_payload
@@ -1128,46 +1128,9 @@ console.log("NON-SSE-METADATA-OK");
     assert r.returncode == 0 and "NON-SSE-METADATA-OK" in r.stdout, r.stderr or r.stdout
 
 
-# ---------- reasoning-effort body cap (p14) ----------
-
-def test_reasoning_effort_cap_mutates_the_body_that_is_sent(patches):
-    """HAZARD (measured 2026-09-08): the cap IIFE must rewrite the SENT body, not the
-    headroom response. Both are minifier names that change every build (`ak` body vs `aX`
-    response on 0.5.95; `an` body on 0.5.109). Take the body name from the ANCHOR (pristine
-    text, not our own injection) so a patch that caps its own wrong variable cannot validate
-    itself, and keep the headroom response as an explicit decoy."""
-    p14 = by_id(patches, "reasoning-effort-body-cap")
-    iife = p14.replace[p14.replace.index("(function(){"):]
-    f = p14.find
-    decoy = re.search(r"&&\(0,[\w$]+\._W\)\(([A-Za-z_$][\w$]*)\)", f)
-    assert decoy, f"cannot read the sent body out of the anchor: {f[:160]}"
-    body = decoy.group(1)
-    tag = re.search(r"d\.line\(([\w$]+),", f)
-    assert tag, "missing request-tag binding in pristine anchor"
-    capped = set(re.findall(r"([A-Za-z_$][\w$]*)&&\"string\"==typeof \1\.reasoning_effort", iife))
-    assert capped == {body}, f"IIFE caps {capped}, anchor says the sent body is {body}"
-    script = """
-const d={line:()=>{}}; const %(tag)s="tag";
-let $resp={tokens_before:1,tokens_after:1};
-let %(b)s={reasoning_effort:"max",messages:[{role:"user",content:"x".repeat(460000)}]};
-let ai=%(b)s;
-%(iife)s
-if (%(b)s.reasoning_effort !== "high") throw new Error("body not capped: " + %(b)s.reasoning_effort);
-%(b)s={reasoning:{effort:"xhigh"},messages:[{role:"user",content:"y".repeat(460000)}]};
-ai=%(b)s;
-%(iife)s
-if (%(b)s.reasoning.effort !== "high") throw new Error("reasoning.effort not capped");
-%(b)s={reasoning_effort:"max",messages:[{role:"user",content:"small"}]};
-ai=%(b)s;
-%(iife)s
-if (%(b)s.reasoning_effort !== "max") throw new Error("small body must not cap");
-if ($resp.reasoning_effort !== undefined) throw new Error("headroom response mutated");
-console.log("P14-BODY-CAP-OK");
-""" % {"b": body, "tag": tag[1], "iife": iife}
-    if shutil.which("node") is None:
-        pytest.skip("node not installed")
-    r = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
-    assert r.returncode == 0 and "P14-BODY-CAP-OK" in r.stdout, r.stderr or r.stdout
+def test_catalog_preserves_native_reasoning_effort(patches):
+    assert all(p.id != "reasoning-effort-body-cap" for p in patches)
+    assert all("THINK-CAP:" not in p.replace for p in patches)
 
 
 # ---------- claude tool-result canonicalizer ----------

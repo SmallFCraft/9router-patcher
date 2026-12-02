@@ -88,12 +88,24 @@ def test_workbuddy_poll_denial_is_terminal(catalog,tmp_path):
     run_js(tmp_path, 'const source='+json.dumps(flow)+r'''
 const factory=Function('fetch','return ({'+source+'}).workbuddy');
 async function poll(a,e,b,c,d){
-'''+adapter.replace+r'''{return {success:true}}return {success:false,error:f.data.error}}
+'''+adapter.replace+r'''{
+ if(f.data.access_token)return {success:true};
+ if(['authorization_pending','slow_down'].includes(f.data.error))return {success:false,error:f.data.error};
+}
+return {success:false,error:f.data.error,fatal:true};}
 (async()=>{
-for(const [status,wire] of [[403,null],[410,null],[200,{code:9999}],[200,{code:11217}]]){
- const flow=factory(async()=>({ok:status===200,status,json:async()=>wire}));
- const answer=await poll('workbuddy',flow,'fixture');
- if(wire?.code===11217)assert.ok(!answer.fatal);else{assert.equal(answer.success,false);assert.equal(answer.fatal,true)}
+for(const [status,wire,headers,error,fatal] of [
+ [403,null,{},'request_failed',true],
+ [410,null,{},'request_failed',true],
+ [200,{code:9999},{},'authorization_failed',true],
+ [200,{code:11217},{},'authorization_pending',false],
+ [429,null,{},'slow_down',false],
+ [503,null,{},'slow_down',false],
+ [429,null,{'Retry-After':'60'},'request_failed',true],
+]){
+ const flow=factory(async()=>wire?Response.json(wire):new Response(null,{status,headers}));
+ const r=await poll('workbuddy',flow,'fixture');
+ assert.deepEqual([r.success,r.error,Boolean(r.fatal)],[false,error,fatal],`HTTP ${status}`);
 }
 })();
 ''')

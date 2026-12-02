@@ -422,6 +422,16 @@ _MIGRATIONS: list[tuple[str, str, str]] = [
     ("workbuddy-oauth-flow",
      'verification_uri:$d.authUrl,user_code:"",interval:5}',
      'verification_uri:$d.authUrl,user_code:"",interval:5,expires_in:300}'),
+    # workbuddy-oauth-flow r3: a 429/503 during consent polling must stay "pending" so the
+    # device loop retries; previously any non-200 was fatal and ended the sign-in.
+    ("workbuddy-oauth-flow",
+     'if(!$res.ok)return{ok:!1,data:{error:"request_failed"}};',
+     'if(!$res.ok){let $retry=$res.headers.get("retry-after");return [429,503].includes($res.status)&&($retry===null||/^\\d+$/.test($retry)&&Number($retry)<=10)?{ok:!0,data:{error:"slow_down"}}:{ok:!1,data:{error:"request_failed"}}}'),
+    # compatible-test-connection-url r2: accept 404 model_not_found as valid (model list changed)
+    # old replace only changed g=f.ok; new one is g=f.ok||404===f.status
+    ("compatible-test-connection-url",
+     'g=f.ok;',
+     'g=f.ok||404===f.status;'),
 ]
 
 

@@ -220,19 +220,6 @@ why = "Bản 2.2.26 đảo thành dừng ngay khiến combo trả lỗi thẳng 
 find = 'function f(a,b,c=0,g=null){'
 replace = 'function f(a,b,c=0,g=null){if((()=>{let $msg=(b instanceof Error?String(b.message||b):b?("string"==typeof b?b:JSON.stringify(b)):"").toLowerCase();return b instanceof Error||$msg.includes("upstream non-sse")||400===a&&($msg.includes("service_error")||$msg.includes("content-blocked")||$msg.includes("content_blocked")||$msg.includes("high risk")||$msg.includes("content safety")||$msg.includes("cyber security")||$msg.includes("agent_router_api_error")||$msg.includes("session_turn_limit_exceeded")||$msg.includes("model turns")||$msg.includes("会话模型已回复"))})())return{shouldFallback:!0,cooldownMs:5e3};'
 
-# P14 — cap effort theo body size (compact hang 7m19s > patience 5m client): body >448KB mà
-# effort ∈ {max,xhigh,ultra} → hạ "high". Chèn sau HEADROOM+PXPIPE (anchor "⚙" aW-line; CHÚ Ý
-# separator là chuỗi 4 ký tự \xb7 literal, KHÔNG phải char ·). Chỉ đụng reasoning_effort và
-# reasoning.effort. Log THINK-CAP khi nhặt.
-
-[[patch]]
-id = "reasoning-effort-body-cap"
-order = 14
-summary = "Body >448KB + effort max/xhigh/ultra → hạ high (chống compact treo 7 phút)"
-why = "xhigh trên ~185k token = 7m19s > patience 5 phút của client ZCode; hạ high còn ~2–3 phút thì kịp"
-find = 'a2.length&&d?.line&&d.line(aA,"⚙",a2.join(" \xb7 ")),aX&&"claude"===aW&&(0,i._W)(ap);'
-replace = 'a2.length&&d?.line&&d.line(aA,"⚙",a2.join(" \xb7 ")),aX&&"claude"===aW&&(0,i._W)(ap);(function(){try{let $z=["max","xhigh","ultra"],$cap=function(v){return "string"==typeof v&&$z.includes(v.toLowerCase())?(v.toLowerCase()!=="high"&&d?.line&&d.line(aA,"⚙",`THINK-CAP: ${v}→high (body ${Math.round(JSON.stringify(ap).length/1024)}KB)`),"high"):v};let $big=JSON.stringify(ap).length>458752;if($big){if(ap&&"string"==typeof ap.reasoning_effort)ap.reasoning_effort=$cap(ap.reasoning_effort);if(ap&&ap.reasoning&&"object"==typeof ap.reasoning&&"string"==typeof ap.reasoning.effort)ap.reasoning.effort=$cap(ap.reasoning.effort)}}catch(e){}})();'
-
 # P15 — deadline tổng per-attempt: env 9R_ATTEMPT_DEADLINE_MS (default 240000, <=0 tắt);
 # cắt bằng c.handleError + c.abort() đúng cơ chế fallback. Watcher g() chỉ 1 bản trong 8895.js.
 # LỊCH SỬ 2026-09-19 — hai lỗi của chính patch này, cùng lộ trong log prod:
@@ -889,7 +876,7 @@ order = 73
 summary = "WorkBuddy: device consent và polling riêng"
 why = "Chờ người dùng xác nhận bằng flow riêng của WorkBuddy, không theo redirect hoặc giả danh CLI."
 find = "\"codebuddy-intl\":A.A,"
-replace = "\"codebuddy-intl\":A.A,\"workbuddy\":{flowType:\"device_code\",config:{\"stateUrl\":\"https://www.workbuddy.ai/v2/plugin/auth/state?platform=workbuddy-ai\",\"tokenUrl\":\"https://www.workbuddy.ai/v2/plugin/auth/token\"},requestDeviceCode:async $cfg=>{let $res=await fetch($cfg.stateUrl,{method:\"POST\",redirect:\"error\",headers:{\"Content-Type\":\"application/json\",Accept:\"application/json\"},body:\"{}\"});if(!$res.ok)throw Error(\"WorkBuddy authorization request failed\");let $p=await $res.json(),$d=$p.data;if($p.code!==0||!$d?.state||!URL.canParse($d.authUrl)||new URL($d.authUrl).protocol!==\"https:\")throw Error(\"Invalid WorkBuddy authorization response\");return{device_code:$d.state,verification_uri:$d.authUrl,user_code:\"\",interval:5,expires_in:300}},pollToken:async($cfg,$state)=>{let $url=new URL($cfg.tokenUrl);$url.searchParams.set(\"state\",$state);let $res=await fetch($url,{redirect:\"error\",headers:{Accept:\"application/json\"}});if(!$res.ok)return{ok:!1,data:{error:\"request_failed\"}};let $p=await $res.json(),$d=$p.data;return $p.code===0&&$d?.accessToken?{ok:!0,data:{access_token:$d.accessToken,refresh_token:$d.refreshToken||\"\",expires_in:$d.expiresIn}}:$p.code===11217?{ok:!0,data:{error:\"authorization_pending\"}}:{ok:!1,data:{error:\"authorization_failed\"}}},mapTokens:$t=>({accessToken:$t.access_token,refreshToken:$t.refresh_token,expiresIn:$t.expires_in||86400,providerSpecificData:{}})},"
+replace = "\"codebuddy-intl\":A.A,\"workbuddy\":{flowType:\"device_code\",config:{\"stateUrl\":\"https://www.workbuddy.ai/v2/plugin/auth/state?platform=workbuddy-ai\",\"tokenUrl\":\"https://www.workbuddy.ai/v2/plugin/auth/token\"},requestDeviceCode:async $cfg=>{let $res=await fetch($cfg.stateUrl,{method:\"POST\",redirect:\"error\",headers:{\"Content-Type\":\"application/json\",Accept:\"application/json\"},body:\"{}\"});if(!$res.ok)throw Error(\"WorkBuddy authorization request failed\");let $p=await $res.json(),$d=$p.data;if($p.code!==0||!$d?.state||!URL.canParse($d.authUrl)||new URL($d.authUrl).protocol!==\"https:\")throw Error(\"Invalid WorkBuddy authorization response\");return{device_code:$d.state,verification_uri:$d.authUrl,user_code:\"\",interval:5,expires_in:300}},pollToken:async($cfg,$state)=>{let $url=new URL($cfg.tokenUrl);$url.searchParams.set(\"state\",$state);let $res=await fetch($url,{redirect:\"error\",headers:{Accept:\"application/json\"}});if(!$res.ok){let $retry=$res.headers.get(\"retry-after\");return [429,503].includes($res.status)&&($retry===null||/^\\d+$/.test($retry)&&Number($retry)<=10)?{ok:!0,data:{error:\"slow_down\"}}:{ok:!1,data:{error:\"request_failed\"}}}let $p=await $res.json(),$d=$p.data;return $p.code===0&&$d?.accessToken?{ok:!0,data:{access_token:$d.accessToken,refresh_token:$d.refreshToken||\"\",expires_in:$d.expiresIn}}:$p.code===11217?{ok:!0,data:{error:\"authorization_pending\"}}:{ok:!1,data:{error:\"authorization_failed\"}}},mapTokens:$t=>({accessToken:$t.access_token,refreshToken:$t.refresh_token,expiresIn:$t.expires_in||86400,providerSpecificData:{}})},"
 
 [[patch]]
 id = "workbuddy-refresh"
@@ -1124,9 +1111,48 @@ find = 'let e="string"==typeof a?a:a.toString(),i=t(c?.vercelRelayUrl);if(i){'
 replace = 'if(!b.$9rClientIdentity&&"string"==typeof a&&URL.canParse(a)&&["https://agentrouter.org","https://api.xingchiapi.com"].includes(new URL(a).origin)){let $h=new Headers(b.headers||{});$h.set("User-Agent","claude-cli/2.1.92 (external, cli)");b={...b,headers:$h}}let e="string"==typeof a?a:a.toString(),i=t(c?.vercelRelayUrl);if(i){'
 
 [[patch]]
+id = "anthropic-compatible-xingchi-ua-executor"
+order = 99
+summary = "Executor anthropic-compatible: gán UA claude-cli cho AgentRouter + Xingchi"
+why = "Không thể mở rộng patch cũ order 62: khối restore UA thật của provider anthropic-compatible-* nằm SAU điểm chèn đó nên xóa mất UA vừa gán. Executor anthropic-compatible tự đặt $9rClientIdentity:!0 nên hai patch transport cũng bỏ qua. UA một mình KHÔNG đủ: cùng khối này upstream còn delete h[\"x-app\"] và lọc bỏ claude-code-20250219 khỏi anthropic-beta, đúng hai dấu hiệu Xingchi dùng để nhận 'Claude Code client' (403 client_not_allowed). Patch khai lại cả ba dấu hiệu client, sau bước lọc. Anchor là bước khử anthropic-beta của executor, nằm sau khối restore UA và là bước cuối đụng vào header; chèn UA ngay sau đó nên không bị ghi đè. Không phụ thuộc patch WorkBuddy (order 68) — patch đó chèn ở cuối hàm nên vẫn khớp dù đầu ra đã đổi. Cùng lý do nghiệp vụ như P97/P98: khai đúng LOẠI client mà NCC yêu cầu, đúng hai origin, trên credential của user; không đụng Authorization/api key/token/session/cookie/payload."
+find = 'filter(a=>a&&"claude-code-20250219"!==a).join(",");a?h[b]=a:delete h[b]}}}'
+replace = 'filter(a=>a&&"claude-code-20250219"!==a).join(",");a?h[b]=a:delete h[b]}}}if(this.provider?.startsWith("anthropic-compatible-")&&URL.canParse(c)&&["https://agentrouter.org","https://api.xingchiapi.com"].includes(new URL(c).origin)){for(let $k of Object.keys(h))if($k.toLowerCase()==="user-agent")delete h[$k];h["User-Agent"]="claude-cli/2.1.92 (external, cli)",h["x-app"]="cli";let $b=Object.keys(h).find($k=>$k.toLowerCase()==="anthropic-beta"),$m=$b?h[$b].split(",").map($s=>$s.trim()).filter(Boolean):[];$m.includes("claude-code-20250219")||$m.unshift("claude-code-20250219"),h[$b||"anthropic-beta"]=$m.join(",")}'
+
+[[patch]]
 id = "transport-cli-ua-legacy-copy"
 order = 98
 summary = "Transport bản cũ (module 99198): gán UA claude-cli cho AgentRouter + Xingchi"
 why = "Build có HAI bản transport cùng tự gán globalThis.fetch: 39609 ($9rClientIdentity, app routes) và 99198 (middleware + bản lồng trong 7525). Bản nào load sau thắng, nên patch ở mỗi bản một chỗ; cùng một anchor phủ cả chunks/9198.js lẫn bản lồng trong chunks/7525.js. Chỉ hai origin, không đụng xác thực/session."
 find = 'let e="string"==typeof a?a:a.toString(),f=G(c?.vercelRelayUrl);if(f){'
 replace = 'if(!b.$9rClientIdentity&&"string"==typeof a&&URL.canParse(a)&&["https://agentrouter.org","https://api.xingchiapi.com"].includes(new URL(a).origin)){let $h=new Headers(b.headers||{});$h.set("User-Agent","claude-cli/2.1.92 (external, cli)");b={...b,headers:$h}}let e="string"==typeof a?a:a.toString(),f=G(c?.vercelRelayUrl);if(f){'
+
+[[patch]]
+id = "compatible-test-connection-url"
+order = 100
+summary = "Nút Test: ghép đúng /v1/messages và chỉ coi 2xx là hợp lệ"
+why = "Bug upstream 0.5.123 (8896.js): test luôn nối `${baseUrl}/v1/messages`, nhưng connection anthropic-compatible lưu baseUrl đã có /v1 -> POST https://api.xingchiapi.com/v1/v1/messages (đo 2026-12-01: 404 '404 page not found', còn /v1/messages tra 401). Code chỉ loại 401/403 nên 404 vẫn báo valid:true -> nút Test xanh giả. Patch: khử /v1 thừa. Model mặc định claude-3-haiku-20240307 không tồn tại trên các node compatible -> 404 model_not_found (đo 2026-12-01: haiku 404, claude-opus-5-5 200), nên 404 cũng phải tính là key hợp lệ: chỉ 401/403 mới là key sai. GO KHI UPSTREAM TỰ FIX."
+find = 'let d=`${c}/v1/messages`,e=a.defaultModel||"claude-3-haiku-20240307",f=await B(d,{method:"POST",headers:{"x-api-key":a.apiKey,"anthropic-version":"2023-06-01","content-type":"application/json",Authorization:`Bearer ${a.apiKey}`},body:JSON.stringify({model:e,max_tokens:1,messages:[{role:"user",content:"test"}]})},b),g=401!==f.status&&403!==f.status;'
+replace = 'let d=`${c.replace(/\/v1\/?$/,"")}/v1/messages`,e=a.defaultModel||"claude-3-haiku-20240307",f=await B(d,{method:"POST",headers:{"x-api-key":a.apiKey,"anthropic-version":"2023-06-01","content-type":"application/json",Authorization:`Bearer ${a.apiKey}`},body:JSON.stringify({model:e,max_tokens:1,messages:[{role:"user",content:"test"}]})},b),g=f.ok||404===f.status;'
+[[patch]]
+id = "claude-thinking-to-reasoning-content"
+order = 101
+summary = "Claude→OpenAI: giữ thinking của client thành reasoning_content để replay"
+why = "Claude Code gửi assistant turn có block {type:'thinking'}; converter claude->openai trong chunks/9777.js chỉ map TEXT/IMAGE/TOOL_USE/TOOL_RESULT nên suy luận bị bỏ ngay tại đây. Bước openai->responses sau đó dựng item reasoning từ reasoning_content (rỗng) nên payload thiếu reasoning_text và AgentRouter trả 400 'The reasoning_text in the thinking mode must be passed back to the API'. Patch chỉ chuyển tiếp đúng text client đã sinh, không tự tạo suy luận."
+find = 'if(f.length>0)return c.length>0?[...f,{role:k.z7.USER,content:(0,t.z)(c,b)}]:f;if(e.length>0){let a={role:k.z7.ASSISTANT};return c.length>0&&(a.content=(0,t.z)(c,b)),a.tool_calls=e,a}if(c.length>0)return{role:d,content:(0,t.z)(c,b)};'
+replace = 'let $9rThink=Array.isArray(a.content)?a.content.filter($x=>$x&&($x.type===k.R4.THINKING||$x.type===k.R4.REDACTED_THINKING)&&"string"==typeof $x.thinking&&$x.thinking.trim()).map($x=>$x.thinking).join(String.fromCharCode(10)):"";if(f.length>0)return c.length>0?[...f,{role:k.z7.USER,content:(0,t.z)(c,b)}]:f;if(e.length>0){let a={role:k.z7.ASSISTANT};return c.length>0&&(a.content=(0,t.z)(c,b)),a.tool_calls=e,$9rThink&&(a.reasoning_content=$9rThink),a}if(c.length>0)return $9rThink&&"assistant"===d?{role:d,content:(0,t.z)(c,b),reasoning_content:$9rThink}:{role:d,content:(0,t.z)(c,b)};'
+
+[[patch]]
+id = "responses-reasoning-text-delta"
+order = 102
+summary = "Responses SSE: reasoning_text.delta cũng thành thinking (AgentRouter 400)"
+why = "Converter Responses→OpenAI→Claude chỉ nhận reasoning_summary_text.delta, làm mất reasoning_text.delta trước khi client có thể lưu và gửi lại ở lượt sau. Chuyển tiếp text có sẵn, không tự tạo suy luận."
+find = 'if("response.reasoning_summary_text.delta"===c){let a=d.delta||"";return a?(0,f.k)({id:b.chatId,created:b.created,model:b.model||j.rP},(0,i.B7)(a)):null}'
+replace = 'if("response.reasoning_text.delta"===c||"response.reasoning_summary_text.delta"===c){let a=d.delta||"";return a?(0,f.k)({id:b.chatId,created:b.created,model:b.model||j.rP},(0,i.B7)(a)):null}'
+
+[[patch]]
+id = "responses-reasoning-text-replay"
+order = 103
+summary = "Responses: gửi lại reasoning_text khi replay lịch sử (AgentRouter 400)"
+why = "AgentRouter/deepseek trả 400 'The reasoning_text in the thinking mode must be passed back to the API'. Đo 2026-12-01 trong chunks/9777.js: item reasoning của converter claude->openai-responses chỉ đặt summary, không bao giờ đặt content:[{type:'reasoning_text'}] nên suy luận đã sinh bị mất ở lượt sau. Patch giữ nguyên summary và thêm content cùng text. GO KHI UPSTREAM TỰ FIX."
+find = 'let d={type:g.Du.REASONING};return c&&(d.summary=[{type:g.Du.SUMMARY_TEXT,text:c}]),b&&(d.encrypted_content=b),d}'
+replace = 'let d={type:g.Du.REASONING};return c&&(d.summary=[{type:g.Du.SUMMARY_TEXT,text:c}],d.content=[{type:"reasoning_text",text:c}]),b&&(d.encrypted_content=b),d}'
