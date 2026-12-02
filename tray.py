@@ -2,7 +2,7 @@
 
 Ẩn console là ẩn HẲN (ShowWindow SW_HIDE + WS_EX_TOOLWINDOW: mất khỏi taskbar và
 alt-tab), và để lại một icon ở khay hệ thống. Chuột phải icon mở menu:
-Mở Dashboard / Mở System Logs / Hiện Console / Thoát.
+Mở Dashboard / Mở 9router / Mở System Logs / Hiện Console / Thoát.
 
 Message loop chạy trên MỘT THREAD RIÊNG: console loop của app chặn ở
 input("9router > "), nên nếu pump trên main thread thì menu khay không bao giờ
@@ -47,6 +47,7 @@ TPM_RIGHTBUTTON, TPM_RETURNCMD = 0x0002, 0x0100
 MF_STRING, MF_SEPARATOR = 0x0000, 0x0800
 
 ID_BROWSER, ID_SHOW, ID_LOGS, ID_QUIT = 1, 2, 3, 4
+ID_ROUTER = 5
 
 IMAGE_ICON, LR_LOADFROMFILE, LR_DEFAULTSIZE = 1, 0x0010, 0x0040
 IDI_APPLICATION = 32512
@@ -458,6 +459,7 @@ class TrayIcon:
             return 0
         try:
             u32.AppendMenuW(hmenu, MF_STRING, ID_BROWSER, "Mở Dashboard")
+            u32.AppendMenuW(hmenu, MF_STRING, ID_ROUTER, "Mở 9router")
             u32.AppendMenuW(hmenu, MF_STRING, ID_LOGS, "Mở System Logs")
             u32.AppendMenuW(hmenu, MF_STRING, ID_SHOW, "Hiện Console")
             u32.AppendMenuW(hmenu, MF_SEPARATOR, 0, None)

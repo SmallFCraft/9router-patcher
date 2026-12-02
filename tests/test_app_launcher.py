@@ -97,6 +97,19 @@ def test_main_tray_skips_browser_and_hides_console_on_free_port(monkeypatch):
     assert doctor_called == [1]
 
 
+def test_tray_open_router_keeps_patcher_dashboard_separate(monkeypatch):
+    import threading
+    import app
+    opened = []
+    monkeypatch.setattr(app.webbrowser, "open", opened.append)
+    icon = app.tray.TrayIcon("test")
+    icon.callbacks = app._tray_callbacks("http://127.0.0.1:20129", threading.Event())
+    assert opened == []
+    icon.on_menu(app.tray.ID_ROUTER)
+    icon.on_menu(app.tray.ID_BROWSER)
+    assert opened == ["http://127.0.0.1:20128", "http://127.0.0.1:20129"]
+
+
 def test_restart_launcher_waits_for_parent_before_port_check(monkeypatch):
     import app
     events = []

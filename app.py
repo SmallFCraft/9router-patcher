@@ -21,7 +21,7 @@ import boot_doctor
 import tray
 import version
 from boot_doctor import log_boot
-from main import HOST, PORT, app, get_log_config
+from main import HOST, PORT, ROUTER_PORT, app, get_log_config
 
 
 def _fatal(msg: str) -> None:
@@ -83,6 +83,16 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--restart-after-pid", type=int, default=0, help=argparse.SUPPRESS)
     return parser.parse_args(argv)
+
+
+def _tray_callbacks(url: str, shutdown_event: threading.Event) -> dict:
+    return {
+        tray.ID_BROWSER: lambda: webbrowser.open(url),
+        tray.ID_ROUTER: lambda: webbrowser.open(f"http://{HOST}:{ROUTER_PORT}"),
+        tray.ID_LOGS: lambda: webbrowser.open(f"{url}/logs"),
+        tray.ID_SHOW: tray.show_console,
+        tray.ID_QUIT: shutdown_event.set,
+    }
 
 
 def _handle_console_command(cmd: str, url: str) -> bool:
@@ -324,12 +334,7 @@ def main(argv: list[str] | None = None) -> None:
     if tray.available():
         tray_icon = tray.TrayIcon(f"9router Patcher Manager v{version.APP_VERSION}",
                                   icon_path=(Path(__file__).parent / "assets" / "app.ico"))
-        tray_icon.callbacks = {
-            tray.ID_BROWSER: lambda: webbrowser.open(url),
-            tray.ID_LOGS: lambda: webbrowser.open(f"{url}/logs"),
-            tray.ID_SHOW: tray.show_console,
-            tray.ID_QUIT: lambda: shutdown_event.set(),
-        }
+        tray_icon.callbacks = _tray_callbacks(url, shutdown_event)
         try:
             if tray_icon.start():
                 log_boot("Tray icon sẵn sàng — ấn [H] để ẩn console về khay.")

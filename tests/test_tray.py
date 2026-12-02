@@ -1,5 +1,6 @@
 """Unit tests for tray.py: pure-logic paths, no Win32 calls."""
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -34,6 +35,33 @@ def test_dispatch_calls_callback_and_returns_true():
 
 def test_dispatch_unknown_id_is_noop():
     assert tray.dispatch({1: lambda: None}, 99) is False
+
+
+def test_popup_menu_includes_router_between_dashboard_and_logs(monkeypatch):
+    entries = []
+    api = SimpleNamespace(
+        CreatePopupMenu=lambda: 1,
+        AppendMenuW=lambda menu, flags, cmd, label: entries.append((flags, cmd, label)),
+        GetCursorPos=lambda pt: None,
+        SetForegroundWindow=lambda hwnd: None,
+        TrackPopupMenu=lambda *args: 5,
+        DestroyMenu=lambda menu: None,
+    )
+    monkeypatch.setattr(tray.ctypes, "windll", SimpleNamespace(user32=api), raising=False)
+    assert tray.TrayIcon("test")._show_menu() == 5
+    assert entries == [
+        (tray.MF_STRING, 1, "Mở Dashboard"),
+        (tray.MF_STRING, 5, "Mở 9router"),
+        (tray.MF_STRING, 3, "Mở System Logs"),
+        (tray.MF_STRING, 2, "Hiện Console"),
+        (tray.MF_SEPARATOR, 0, None),
+        (tray.MF_STRING, 4, "Thoát"),
+    ]
+
+
+def test_router_command_does_not_collide_with_existing_commands():
+    assert len({tray.ID_ROUTER, tray.ID_BROWSER, tray.ID_SHOW,
+                tray.ID_LOGS, tray.ID_QUIT}) == 5
 
 
 def test_on_menu_delegates_to_callbacks():
