@@ -272,3 +272,43 @@ const flow=Function('fetch','return ({'+p.oauth+'}).workbuddy')(async(url,opts)=
 ''')
     poll = catalog["workbuddy-oauth-poll-dispatch"]
     assert '"workbuddy"' not in poll.find and '"workbuddy"' in poll.replace
+
+
+def test_responses_tool_names_survive_image_history(catalog, tmp_path, monkeypatch):
+    source = ('function dispatch(ap,aB,aY,aq){let d,aw="fixture",ax="model",a5=ap.input?.length;'
+              'd?.debug?.("REQUEST",`${aw.toUpperCase()} | ${ax} | ${a5} msgs`);'
+              'return {body:ap,reverse:aq}}')
+    chunk = tmp_path / "dispatch.js"
+    chunk.write_text(source, encoding="utf-8")
+    monkeypatch.setattr(engine, "BACKUP_ROOT", tmp_path / "backups")
+    engine.apply(tmp_path, [p for p in catalog.values() if p.find in source])
+    run_js(tmp_path, chunk.read_text(encoding="utf-8") + r'''
+const name='desktop:Read Image', retired='desktop/Read Image';
+const image={type:'input_image',image_url:'data:image/png;base64,AA=='};
+const fixture={
+  tools:[{type:'function',name},{type:'function',name:'_9r_tool_1'},
+    {type:'function',name:'namespace.Read-v2'}],
+  tool_choice:{type:'function',name},
+  input:[{type:'function_call',name,call_id:'call_1',arguments:'{"path":"fixture.png"}'},
+    {type:'function_call_output',call_id:'call_1',output:'image read'},
+    {type:'message',role:'user',content:[image]},
+    {type:'function_call',name:retired,call_id:'call_2',arguments:'{}'},
+    {type:'function_call_output',call_id:'call_2',output:'done'}]};
+const existing=new Map([['_9r_tool_2','original'],[name,'client:Read Image']]);
+const {body,reverse}=dispatch(structuredClone(fixture),'claude','openai-responses',existing);
+const alias=body.tools[0].name, prior=body.input[3].name;
+for(const value of [alias,prior]) assert.match(value,/^[A-Za-z0-9_.-]+$/);
+assert.equal(new Set([alias,prior,'_9r_tool_1','_9r_tool_2']).size,4);
+assert.deepEqual(body.tools.slice(1),fixture.tools.slice(1));
+assert.equal(body.tool_choice.name,alias);
+assert.deepEqual(body.input,[{...fixture.input[0],name:alias},...fixture.input.slice(1,3),
+  {...fixture.input[3],name:prior},fixture.input[4]]);
+assert.equal(reverse.get(alias),'client:Read Image');
+assert.equal(reverse.get(prior),retired);
+assert.equal(reverse.get('_9r_tool_2'),'original');
+assert.equal(existing.size,2);
+const noTools={input:structuredClone(fixture.input)};
+assert.match(dispatch(noTools,'claude','openai-responses').body.input[3].name,/^[A-Za-z0-9_.-]+$/);
+for(const [from,to] of [['claude','openai'],['openai-responses','openai-responses']])
+  assert.deepEqual(dispatch(structuredClone(fixture),from,to).body,fixture);
+''')

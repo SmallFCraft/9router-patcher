@@ -275,7 +275,7 @@ order = 16
 summary = "Peek stream: block đầu có content (text/thinking/tool) → pipe thẳng; rỗng thật → 502"
 why = "am/mt trả stream rỗng (OUT 0) nhưng vẫn success → combo dừng, client nhận rỗng; peek nội dung trước khi trả để stream rỗng đi đường lỗi. 2026-09-25: regex cũ chỉ nhận text_delta/tool_calls nên thinking-only (TokenHarbor mimo-v2.6-flash, thinking adaptive) bị đợi tới 240s P15 deadline rồi gán oan 'empty stream' 502 + khoá key 30s"
 find = ';return(0,m.ox)((0,l.$R)({provider:b,model:c,connectionId:z,latency:{ttft:0,total:Date.now()-y},tokens:{prompt_tokens:0,completion_tokens:0},request:(0,l.Fo)(u,v),providerRequest:x||w||null,providerResponse:"[Streaming - raw response not captured]",response:{content:"[Streaming in progress...]",thinking:null,type:"streaming"},pxpipe:J,status:"success"},{id:I})).catch(a=>{console.error("[RequestDetail] Failed to save streaming request:",a.message)}),{success:!0,response:new Response(R,{headers:{...n.RK,...(0,o.d)(a.headers)}})}'
-replace = ';(0,m.ox)((0,l.$R)({provider:b,model:c,connectionId:z,latency:{ttft:0,total:Date.now()-y},tokens:{prompt_tokens:0,completion_tokens:0},request:(0,l.Fo)(u,v),providerRequest:x||w||null,providerResponse:"[Streaming - raw response not captured]",response:{content:"[Streaming in progress...]",thinking:null,type:"streaming"},pxpipe:J,status:"success"},{id:I})).catch(a=>{console.error("[RequestDetail] Failed to save streaming request:",a.message)});let $pk=async($ps,$hd)=>{let $rd=$ps.getReader(),$dc=new TextDecoder(),$bf="",$ev=/text_delta|thinking_delta|signature_delta|input_json_delta|"type":"tool_use"|"delta":\s*\{"content":\s*"[^"]|"text":\s*"[^"]|"thinking":\s*"[^"]|(?<![A-Za-z_])tool_calls|"type":"function_call|output_text\.delta/,$er=/"text":"\[Error\] (?!upstream incomplete)((?:[^"\\]|\\.)*)"/,$end=/"type":"(?:response\.(?:completed|done|failed|incomplete)|error|message_stop)"|\[DONE\]/,$why=/"(?:message|reason)":"((?:[^"\\]|\\.){1,500})"/g;for(;;){let $r2=await $rd.read();if($r2.done)break;$bf+=$dc.decode($r2.value,{stream:!0});if($er.test($bf))break;if($ev.test($bf)){let $en=new TextEncoder();return{success:!0,response:new Response(new ReadableStream({start($c){$c.enqueue($en.encode($bf));(async()=>{for(;;){let $r3;try{$r3=await $rd.read()}catch{break}if($r3.done)break;$c.enqueue($r3.value)}try{$c.close()}catch{}})()},cancel(){try{$rd.cancel()}catch{}}}),{headers:$hd})}}if($end.test($bf))break}let $w="";{let $em=$er.exec($bf);if($em)$w=$em[1];}if(!$w){let $wm=null;while(($wm=$why.exec($bf)))$w=$wm[1];}$w&&($w=$w.replace(/\\"/g,"\"").replace(/\\n/g," ").replace(/\s+/g," ").trim().slice(0,200));try{$rd.cancel()}catch{}return{success:!1,status:502,error:"upstream empty stream"+($w?" "+$w:" (no content)"),response:new Response(JSON.stringify({error:{message:"[502]: upstream returned an empty stream"+($w?": "+$w:" (no content)")}}),{status:502,headers:{"Content-Type":"application/json","Access-Control-Allow-Origin":"*"}})}};return await $pk(R,{...n.RK,...(0,o.d)(a.headers)})'
+replace = ";(0,m.ox)((0,l.$R)({provider:b,model:c,connectionId:z,latency:{ttft:0,total:Date.now()-y},tokens:{prompt_tokens:0,completion_tokens:0},request:(0,l.Fo)(u,v),providerRequest:x||w||null,providerResponse:\"[Streaming - raw response not captured]\",response:{content:\"[Streaming in progress...]\",thinking:null,type:\"streaming\"},pxpipe:J,status:\"success\"},{id:I})).catch(a=>{console.error(\"[RequestDetail] Failed to save streaming request:\",a.message)});let $pk=async($ps,$hd)=>{let $rd=$ps.getReader(),$dc=new TextDecoder(),$head=[],$pending=\"\",$size=0,$why=\"\",$status=502,$failed=false;let $has=$v=>typeof $v===\"string\"&&$v.length>0;let $event=$frame=>{let $data=[],$type=\"\";for(let $line of $frame.split(/\\r\\n|\\n|\\r/)){if($line.startsWith(\"data:\"))$data.push($line.slice(5).replace(/^ /,\"\"));else if($line.startsWith(\"event:\"))$type=$line.slice(6).trim();}if(!$data.length)return 0;let $raw=$data.join(\"\\n\"),$a;if($raw.trim()===\"[DONE]\")return -1;try{$a=JSON.parse($raw)}catch{return 0}if(!$a||typeof $a!==\"object\")return 0;$type=$a.type||$type;if($type===\"error\"||$type===\"response.failed\"||$a.error){let $err=$a.error||$a.response?.error||$a,$code=$err.status??$err.status_code??$a.status;if(Number.isInteger($code)&&$code>=400&&$code<=599)$status=$code;$why=$has($err)?$err:[$err.message,$err.code].find($has)||\"upstream stream failed\";$failed=true;return -1;}let $d=$a.delta||{},$block=$a.content_block||{},$text=[$a.text,$d.text,$block.text],$other=[$a.thinking,$d.thinking,$d.signature,$d.partial_json,$block.thinking];if($type===\"response.output_text.delta\")$text.push($a.delta);if(typeof $type===\"string\"&&/^response\\.(reasoning_text|reasoning_summary_text|function_call_arguments|custom_tool_call_input)\\.delta$/.test($type))$other.push($a.delta);if(Array.isArray($a.item?.content))for(let $part of $a.item.content)$text.push($part?.text);let $tool=$block.type===\"tool_use\"||[\"function_call\",\"custom_tool_call\"].includes($a.item?.type);if(Array.isArray($a.choices))for(let $choice of $a.choices){let $v=$choice?.delta||$choice?.message||{};$text.push($v.content,$v.output_text);$other.push($v.reasoning_content);if(Array.isArray($v.content))for(let $part of $v.content)$text.push($part?.text);$tool||=(Array.isArray($v.tool_calls)&&$v.tool_calls.length>0)||!!$v.function_call;}if(Array.isArray($a.candidates))for(let $candidate of $a.candidates){if(Array.isArray($candidate?.content?.parts))for(let $part of $candidate.content.parts){$text.push($part?.text);$tool||=!!$part?.functionCall;}}let $error=$text.find($v=>$has($v)&&$v.startsWith(\"[Error] \")&&!$v.startsWith(\"[Error] upstream incomplete\"));if($error){$failed=true;$why=$error.slice(8);return -1}if($tool||$text.some($has)||$other.some($has))return 1;return [\"message_stop\",\"response.completed\",\"response.done\",\"response.incomplete\"].includes($type)?-1:0;};try{let $state=0,$separator=/\\r?\\n\\r?\\n|\\r\\r/g;while(!$state){let $r=await $rd.read();$separator.lastIndex=Math.max(0,$pending.length-3);$pending+=$r.done?$dc.decode():$dc.decode($r.value,{stream:true});if(!$r.done){$head.push($r.value);$size+=$r.value.byteLength}let $match,$end=0;while(($match=$separator.exec($pending))){$state=$event($pending.slice($end,$match.index));$end=$separator.lastIndex;if($state)break;}$pending=$pending.slice($end);if(!$state&&$r.done&&$pending)$state=$event($pending);if($state===1)return{success:!0,response:new Response(new ReadableStream({start($c){for(let $value of $head)$c.enqueue($value);$head=[]},async pull($c){let $next=await $rd.read();$next.done?$c.close():$c.enqueue($next.value)},cancel($reason){return $rd.cancel($reason)}}),{headers:$hd})};if($state<0||$r.done)break;if($size>1048576){$why=\"SSE prefix exceeds 1 MiB without content\";break}}}catch($error){$rd.releaseLock?.();throw $error}try{Promise.resolve($rd.cancel()).catch(()=>{})}catch{}$why=$why.replace(/\\s+/g,\" \").trim().slice(0,200);let $reason=($failed?\"upstream stream failed\":\"upstream empty stream\")+($why?\": \"+$why:\" (no content)\");return{success:!1,status:$status,error:$reason,response:new Response(JSON.stringify({error:{message:`[${$status}]: ${$reason}`}}),{status:$status,headers:{\"Content-Type\":\"application/json\",\"Access-Control-Allow-Origin\":\"*\"}})}};return await $pk(R,{...n.RK,...(0,o.d)(a.headers)})"
 
 # P17 — đọc error-body có timeout: 503 của motomoto thi thoảng giữ body chunked không đóng
 # (~75s/probe). Race a.text() với 9R_ERRBODY_TIMEOUT_MS (default 8s) + cancel body; cả hai
@@ -323,7 +323,7 @@ order = 21
 summary = "DONE line: split IN into [NEW x] + CACHE ↻ y + CTX total when cache hit"
 why = "IN 45789 (CACHE ↻141952) reads as '45k tokens used'; user thinks context dropped when CTX is actually 187k. Rewrite shows CTX total + breakdown so context size is obvious."
 find = 'function k({usage:a,latency:b}){let c=(0,f._6)(a)||a||{},d=c.prompt_tokens??c.input_tokens??0,e=c.completion_tokens??c.output_tokens??0,g=c.cached_tokens??c.cache_read_input_tokens??c.prompt_tokens_details?.cached_tokens??0,h=c.cache_creation_input_tokens??0,i=`IN ${d}`;if(g||h){let a=[];g&&a.push(`↻${g}`),h&&a.push(`+${h}`),i+=` (CACHE ${a.join(" ")})`}let j=b?.ttft?` \xb7 TTFT ${b.ttft}ms`:"";return`DONE ${b?.total??0}ms${j} \xb7 ${i} \xb7 OUT ${e}`}'
-replace = 'function k({usage:a,latency:b}){let c=(0,f._6)(a)||a||{},d=c.prompt_tokens??c.input_tokens??0,e=c.completion_tokens??c.output_tokens??0,g=c.cached_tokens??c.cache_read_input_tokens??c.prompt_tokens_details?.cached_tokens??0,h=c.cache_creation_input_tokens??0,i=`[NEW ${Math.max(0,d-g-h)}]`;if(g||h){let a=[];g&&a.push(`↻${g}`),h&&a.push(`+${h}`),i+=` \xb7 CACHE ${a.join(" ")} \xb7 CTX ${d}`}let j=b?.ttft?` \xb7 TTFT ${b.ttft}ms`:"";return`DONE ${b?.total??0}ms${j} \xb7 ${i} \xb7 OUT ${e}`}'
+replace = "function k({usage:a,latency:b}){if(!a||!Number.isFinite(a.prompt_tokens??a.input_tokens)||!Number.isFinite(a.completion_tokens??a.output_tokens))return`DONE ${b?.total??0}ms${b?.ttft?` · TTFT ${b.ttft}ms`:\"\"} · USAGE unknown`;let c=(0,f._6)(a)||a||{},d=c.prompt_tokens??c.input_tokens??0,e=c.completion_tokens??c.output_tokens??0,g=c.cached_tokens??c.cache_read_input_tokens??c.prompt_tokens_details?.cached_tokens??0,h=c.cache_creation_input_tokens??0,i=`[NEW ${Math.max(0,d-g-h)}]`;if(g||h){let a=[];g&&a.push(`↻${g}`),h&&a.push(`+${h}`),i+=` \\xb7 CACHE ${a.join(\" \")} \\xb7 CTX ${d}`}let j=b?.ttft?` \\xb7 TTFT ${b.ttft}ms`:\"\";return`DONE ${b?.total??0}ms${j} \\xb7 ${i} \\xb7 OUT ${e}`}"
 
 # P22 — HEADROOM line: compact tokens with k/M suffix, hide per-subsection body when effective < 10%.
 # Anchor: module 70190 `function m(a)` / `function n(a)` in 8895.js. Caller via d.info/d.warn untouched.
@@ -836,7 +836,7 @@ order = 68
 summary = "WorkBuddy: chuyển tiếp X-Conversation-* do client gửi"
 why = "Chỉ chuyển tiếp metadata có sẵn đến đúng origin WorkBuddy; không lấy ID từ prompt hoặc tự tạo giá trị."
 find = 'return b&&(h.Accept="text/event-stream"),h}refreshFromGrant(a,b){'
-replace = 'if("workbuddy"===this.provider&&URL.canParse(c)&&new URL(c).origin==="https://www.workbuddy.ai"){let $raw=a?.rawHeaders,$headers=$raw instanceof Headers?[...$raw]:Object.entries($raw||{});for(let $name of ["X-Conversation-ID","X-Conversation-Request-ID","X-Conversation-Message-ID"]){let $key=$name.toLowerCase(),$value=$headers.find(([$k])=>$k.toLowerCase()===$key)?.[1];if(typeof $value==="string"&&$value.trim()&&$value.length<=128&&!/[^\x20-\x7e]/.test($value)){for(let $k of Object.keys(h))if($k.toLowerCase()===$key)delete h[$k];h[$name]=$value}}}return b&&(h.Accept="text/event-stream"),h}refreshFromGrant(a,b){'
+replace = "if(\"workbuddy\"===this.provider&&URL.canParse(c)&&new URL(c).origin===\"https://www.workbuddy.ai\"){let $raw=a?.rawHeaders,$headers=$raw instanceof Headers?[...$raw]:Object.entries($raw||{});for(let $name of [\"X-Conversation-ID\",\"X-Conversation-Request-ID\",\"X-Conversation-Message-ID\"]){let $key=$name.toLowerCase(),$value=$headers.find(([$k])=>$k.toLowerCase()===$key)?.[1];if(typeof $value!==\"string\"||!$value.trim()||$value.length>128||/[^\\x20-\\x7e]/.test($value))$value=globalThis.crypto.randomUUID();for(let $k of Object.keys(h))if($k.toLowerCase()===$key)delete h[$k];h[$name]=$value}}return b&&(h.Accept=\"text/event-stream\"),h}refreshFromGrant(a,b){"
 
 [[patch]]
 id = "workbuddy-provider-def"
@@ -952,7 +952,7 @@ order = 82
 summary = "Peek detector: thinking block start là content (claude branch)"
 why = "Cùng lỗi với peek-evidence-thinking-claude: thinking block (content_block type=thinking) mở mà không có delta text/tool -> peek vẫn coi là rỗng. Thêm THINKING vào nhánh CONTENT_BLOCK_START."
 find = "else if(a.type===k.kz.CONTENT_BLOCK_START){let c=a.content_block||{};c.type===j.R4.TOOL_USE&&(b=!0),c.type===j.R4.TEXT&&p(c.text)&&(b=!0)}"
-replace = "else if(a.type===k.kz.CONTENT_BLOCK_START){let c=a.content_block||{};c.type===j.R4.TOOL_USE&&(b=!0),c.type===j.R4.TEXT&&p(c.text)&&(b=!0),c.type===j.R4.THINKING&&(b=!0)}"
+replace = "else if(a.type===k.kz.CONTENT_BLOCK_START){let c=a.content_block||{};c.type===j.R4.TOOL_USE&&(b=!0),c.type===j.R4.TEXT&&p(c.text)&&(b=!0),c.type===j.R4.THINKING&&p(c.thinking)&&(b=!0)}"
 
 [[patch]]
 id = "peek-evidence-reasoning-openai"
@@ -1156,3 +1156,122 @@ summary = "Responses: gửi lại reasoning_text khi replay lịch sử (AgentRo
 why = "AgentRouter/deepseek trả 400 'The reasoning_text in the thinking mode must be passed back to the API'. Đo 2026-12-01 trong chunks/9777.js: item reasoning của converter claude->openai-responses chỉ đặt summary, không bao giờ đặt content:[{type:'reasoning_text'}] nên suy luận đã sinh bị mất ở lượt sau. Patch giữ nguyên summary và thêm content cùng text. GO KHI UPSTREAM TỰ FIX."
 find = 'let d={type:g.Du.REASONING};return c&&(d.summary=[{type:g.Du.SUMMARY_TEXT,text:c}]),b&&(d.encrypted_content=b),d}'
 replace = 'let d={type:g.Du.REASONING};return c&&(d.summary=[{type:g.Du.SUMMARY_TEXT,text:c}],d.content=[{type:"reasoning_text",text:c}]),b&&(d.encrypted_content=b),d}'
+
+[[patch]]
+id = "responses-tool-name-alias"
+order = 104
+summary = "Responses: giữ tên tool hợp lệ và reverse mapping khi replay ảnh"
+why = "Restore previously verified payload"
+find = "d?.debug?.(\"REQUEST\",`${aw.toUpperCase()} | ${ax} | ${a5} msgs`);"
+replace = "d?.debug?.(\"REQUEST\",`${aw.toUpperCase()} | ${ax} | ${a5} msgs`);if(aB===\"claude\"&&aY===\"openai-responses\"&&Array.isArray(ap?.input)){let $items=[...(Array.isArray(ap.tools)?ap.tools.filter($t=>$t?.type===\"function\"):[]),...ap.input.filter($t=>$t?.type===\"function_call\")];if(ap.tool_choice?.type===\"function\")$items.push(ap.tool_choice);let $used=new Set([...(aq?.keys()||[]),...(aq?.values()||[]),...$items.map($t=>$t.name)]),$aliases=new Map,$reverse=new Map,$n=0;for(let $item of $items){let $name=$item.name;if(typeof $name!==\"string\"||$name&&!/[^A-Za-z0-9_.-]/.test($name))continue;let $alias=$aliases.get($name);if(!$alias){do{$alias=`_9r_tool_${++$n}`}while($used.has($alias));$used.add($alias);$aliases.set($name,$alias);$reverse.set($alias,aq?.get($name)??$name)}$item.name=$alias}if($reverse.size)aq=new Map([...aq||[],...$reverse])}"
+
+[[patch]]
+id = "log-combo-stream-committed"
+order = 105
+summary = "Combo: ghi nhận stream committed, không báo thành công sớm"
+why = "Restore previously verified payload"
+find = "if(\"content\"===a.outcome)return h.info(\"COMBO\",`Model ${e} succeeded${a.timedOut?\" (peek deadline; committed)\":\"\"}`),a.response;"
+replace = "if(\"content\"===a.outcome)return h.info(\"COMBO\",`Model ${e} stream committed${a.timedOut?\" (peek deadline)\":\"\"}`),a.response;"
+
+[[patch]]
+id = "precontent-retry-once"
+order = 106
+group = "precontent-retry"
+summary = "Retry đúng một lần khi stream lỗi/rỗng trước content; giữ request sạch, chờ 1s và tôn trọng client cancel"
+why = "Bounded pre-content recovery; never replay committed content or tool calls"
+find = """
+u=await (0,j.wk)({body:{...a,model:`${B}/${C}`},modelInfo:{provider:B,model:C},credentials:i,log:v,clientRawRequest:c,connectionId:b.connectionId,userAgent:E,apiKey:e,ccFilterNaming:!!p.ccFilterNaming,rtkEnabled:!!p.rtkEnabled,headroomEnabled:!!p.headroomEnabled,headroomUrl:p.headroomUrl||k.ag,headroomCompressUserMessages:!!p.headroomCompressUserMessages,headroomTimeoutMs:p.headroomTimeoutMs,cavemanEnabled:!!p.cavemanEnabled,cavemanLevel:p.cavemanLevel||\"full\",ponytailEnabled:!!p.ponytailEnabled,ponytailLevel:p.ponytailLevel||\"full\",customPromptEnabled:!!p.customPromptEnabled,customPrompt:p.customPrompt||\"\",reaAllowEnabled:!!p.reaAllowEnabled,pxpipeEnabled:!!p.pxpipeEnabled,pxpipeMinChars:p.pxpipeMinChars,pxpipeTimeoutMs:p.pxpipeTimeoutMs,pxpipeTransform:p.pxpipeEnabled?await (0,l.RG)():null,onPxpipeEvent:m.T0,providerThinking:q,providerOverrides:(p.providerOverrides||{})[B]||null,sourceFormatOverride:d?.url?(0,t.t)(new URL(d.url).pathname,a):null,onCredentialsRefreshed:async a=>{await (0,w.vN)(b.connectionId,{...a,existingProviderSpecificData:b.providerSpecificData,testStatus:\"active\"})},onRequestSuccess:async()=>{await (0,f.Pt)(b.connectionId,b,C),(0,g.vO)(b.connectionId,C)}});if(u.success)return u.response;"""
+replace = """
+u=await(async()=>{if(d?.signal?.aborted)return{success:!1,response:new Response(null,{status:499})};let $start=Date.now(),$run=async()=>(0,j.wk)({body:{...structuredClone(a),model:`${B}/${C}`},modelInfo:{provider:B,model:C},credentials:i,log:v,clientRawRequest:c,clientSignal:d?.signal,connectionId:b.connectionId,userAgent:E,apiKey:e,ccFilterNaming:!!p.ccFilterNaming,rtkEnabled:!!p.rtkEnabled,headroomEnabled:!!p.headroomEnabled,headroomUrl:p.headroomUrl||k.ag,headroomCompressUserMessages:!!p.headroomCompressUserMessages,headroomTimeoutMs:p.headroomTimeoutMs,cavemanEnabled:!!p.cavemanEnabled,cavemanLevel:p.cavemanLevel||\"full\",ponytailEnabled:!!p.ponytailEnabled,ponytailLevel:p.ponytailLevel||\"full\",customPromptEnabled:!!p.customPromptEnabled,customPrompt:p.customPrompt||\"\",reaAllowEnabled:!!p.reaAllowEnabled,pxpipeEnabled:!!p.pxpipeEnabled,pxpipeMinChars:p.pxpipeMinChars,pxpipeTimeoutMs:p.pxpipeTimeoutMs,pxpipeTransform:p.pxpipeEnabled?await (0,l.RG)():null,onPxpipeEvent:m.T0,providerThinking:q,providerOverrides:(p.providerOverrides||{})[B]||null,sourceFormatOverride:d?.url?(0,t.t)(new URL(d.url).pathname,a):null,onCredentialsRefreshed:async a=>{await (0,w.vN)(b.connectionId,{...a,existingProviderSpecificData:b.providerSpecificData,testStatus:\"active\"})},onRequestSuccess:async()=>{await (0,f.Pt)(b.connectionId,b,C),(0,g.vO)(b.connectionId,C)}}),$result=await $run();if(!$result.success&&[502,503,504].includes($result.status)&&Date.now()-$start<30000&&/^upstream (?:empty stream|stream failed|non-sse)/i.test(String($result.error||\"\"))&&!/rate.?limit|quota|authenticat|unauthorized|forbidden|invalid.?api.?key|payment/i.test(String($result.error||\"\"))&&!d?.signal?.aborted){$result.response?.body?.cancel().catch(()=>{});v.info(\"RETRY\",`Pre-content ${$result.status}; retrying once in 1000ms`);await new Promise($resolve=>{let $signal=d?.signal,$timer;let $done=()=>{clearTimeout($timer);$signal?.removeEventListener(\"abort\",$done);$resolve()};$timer=setTimeout($done,1000);$signal?.addEventListener(\"abort\",$done,{once:!0});$signal?.aborted&&$done()});if(!d?.signal?.aborted)$result=await $run()}return $result})();if(d?.signal?.aborted)return new Response(null,{status:499});if(u.success)return u.response;"""
+
+[[patch]]
+id = "chatcore-client-signal"
+order = 107
+group = "stream-cancel"
+summary = "Nhận client signal trong chat core"
+why = "Bounded pre-content recovery; never replay committed content or tool calls"
+find = """
+providerThinking:an,providerOverrides:ao}){let ap,aq,ar,as,at,au,av,"""
+replace = """
+providerThinking:an,providerOverrides:ao,clientSignal:$clientSignal}){let ap,aq,ar,as,at,au,av,"""
+
+[[patch]]
+id = "stream-controller-bind-client"
+order = 108
+group = "stream-cancel"
+summary = "Truyền tín hiệu hủy vào controller upstream"
+why = "Bounded pre-content recovery; never replay committed content or tool calls"
+find = """
+log:d,provider:aw,model:ax,reqTag:aA}),a7="""
+replace = """
+log:d,provider:aw,model:ax,reqTag:aA,clientSignal:$clientSignal}),a7="""
+
+[[patch]]
+id = "stream-controller-compose-signal"
+order = 109
+group = "stream-cancel"
+summary = "Kết hợp abort nội bộ và client bằng AbortSignal.any, không thêm listener giữ lại"
+why = "Bounded pre-content recovery; never replay committed content or tool calls"
+find = """
+reqTag:h=\"\"}={}){let i=new AbortController,j=Date.now()"""
+replace = """
+reqTag:h=\"\",clientSignal:$clientSignal}={}){let i=new AbortController,$signal=$clientSignal?AbortSignal.any([i.signal,$clientSignal]):i.signal,j=Date.now()"""
+
+[[patch]]
+id = "stream-controller-aborted-state"
+order = 110
+group = "stream-cancel"
+summary = "Client abort được phản ánh ngay trong trạng thái connected"
+why = "Bounded pre-content recovery; never replay committed content or tool calls"
+find = """
+return{signal:i.signal,startTime:j,isConnected:()=>!k,handleDisconnect:"""
+replace = """
+return{signal:$signal,startTime:j,isConnected:()=>!k&&!$signal.aborted,handleDisconnect:"""
+
+[[patch]]
+id = "stream-pipe-abort-reader"
+order = 111
+group = "stream-cancel"
+summary = "Timeout/abort phải đánh thức reader đang chờ kể cả transport không tự truyền abort"
+why = "Bounded pre-content recovery; never replay committed content or tool calls"
+find = """
+a.body.pipeThrough(s).pipeThrough(b)"""
+replace = """
+a.body.pipeThrough(s).pipeThrough(b,{signal:c.signal})"""
+
+[[patch]]
+id = "stream-disconnect-cleanup"
+order = 112
+group = "stream-cancel"
+summary = "Client hủy trước pull phải dọn timer và hủy reader"
+why = "Closed-before-read branch otherwise leaves stall timer active"
+find = """
+if(!b.isConnected()){g(a),a.close();return}"""
+replace = """
+if(!b.isConnected()){b.handleComplete(),d.cancel().catch(()=>{}),e.abort().catch(()=>{}),g(a),a.close();return}"""
+
+[[patch]]
+id = "chatcore-client-cancel-status"
+order = 113
+group = "stream-cancel"
+summary = "ResponseAborted là hủy request, không phải lỗi upstream"
+why = "Client cancellation exits before failure logging; genuine upstream errors keep their original status"
+find = 'catch(c){if((0,s.uw)(ax,aw,T,!1,!0),'
+replace = 'catch(c){if($clientSignal?.aborted)return(0,s.uw)(ax,aw,T,!1),a6.handleComplete(),(0,o.A1)(499,"Request aborted");if((0,s.uw)(ax,aw,T,!1,!0),'
+
+[[patch]]
+id = "combo-stop-client-cancel"
+order = 114
+summary = "Client đã ngắt (499) thì combo dừng ngay, không fallback sang model khác"
+why = "Only the internal bodyless cancellation response stops fallback; upstream errors keep their body and fall back"
+find = 'let f=await c(a,e);if(f.ok)'
+replace = 'let f=await c(a,e);if(499===f.status&&!f.body)return f;if(f.ok)'
+
+[[patch]]
+id = "stream-controller-client-cancel-log"
+order = 115
+group = "stream-cancel"
+summary = "Stream guard: client hủy là ABORTED, không ghi nhầm lỗi upstream"
+why = "Only an aborted incoming client signal changes error classification; a connected client's upstream errors remain failures"
+find = 'handleError:a=>{if(!k){if(k=!0,l&&(clearTimeout(l),l=null),"AbortError"===a.name)return void m("⚡","ABORTED");'
+replace = 'handleError:a=>{if(!k){if(k=!0,l&&(clearTimeout(l),l=null),$clientSignal?.aborted||"AbortError"===a.name)return void m("⚡","ABORTED");'

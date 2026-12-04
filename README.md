@@ -80,16 +80,16 @@ dry-run gate reports `dead-anchor`. Before editing `patches.toml`, ask the engin
 code went in the new build:
 
 ```bash
-python -m engine locate attempt-total-deadline --build path/to/app/.next-cli-build
+python -m engine locate upstream-claude-sse-passthrough --build path/to/app/.next-cli-build
 ```
 
 Output is one block per dead patch:
 
 ```text
-attempt-total-deadline: rename-likely  server/chunks/8895.js:26589
-  probes khớp: 5/5  (setTimeout, "stream stall timeout", sinceLast, Date.now, c.handleError)
+upstream-claude-sse-passthrough: rename-likely  server/chunks/2380.js:0
+  probes khớp: 4/4  (function, "object", d.streamToolCallIds, toolNameMap)
   ---
-  q=()=>{p(),i=setTimeout(()=>{i=null,m="stream stall timeout" ... sinceLast=${Date.now()-z}ms ...
+  function at(a,b,c,d){if(b===a)return d&&c&&"object"==typeof c&&(d.streamToolCallIds||(d.streamToolCallIds=new Map),(0,o.RW)(c,d.streamToolCallIds)),[(0,j.HR)((0,i.F5)(c,d?.toolNameMap),d?.toolNameMap)];
   ---
 ```
 
@@ -155,7 +155,6 @@ Conventions that keep this sane on minified bundles:
 | 10–11 | nonstream-sse-retry (group) | retry stream:false requests that receive garbage SSE and aggregate the answer instead of 502 |
 | 12 | claude-system-hoist | hoist `role:"system"` messages out of `messages[]` to top-level `system` (strict backend validators) |
 | 13 | service-error-fast-recover | `400 service_error` / `upstream non-SSE` → fallback now, 5s lock instead of 30s |
-| 14 | reasoning-effort-body-cap | bodies > 448 KB with `xhigh/max` reasoning → cap to `high` (huge compact payloads) |
 | 15 | attempt-total-deadline | per-attempt total deadline, default 240s, cuts slow-drip streams the stall timer can't see |
 | 16 | empty-stream-fallback | a stream that ends with zero content becomes a 502 → key/model fallback, instead of a silent empty "success" |
 | 17 | errbody-read-timeout | bound error-body reads to 8s (some providers hang chunked error bodies) |

@@ -138,7 +138,7 @@ def test_load_patches_real_file(patches):
     #   stream thinking-only bị giữ 45s/combo lớp)
     # P85/P86 usage-fresh-prompt added 2026-11-08 (claude→openai SSE converter đếm đôi cache_read)
     # count parity with enc blob loader (test_engine_enc) — bump BOTH when adding a patch
-    assert len(patches) == 96
+    assert len(patches) == 108
     assert [p.order for p in patches] == sorted(p.order for p in patches)
     assert patches[0].id == "connect-timeout-180s"
     # P62/P63 use the 2.2.25-compatible User-Agent on AgentRouter.
@@ -163,7 +163,7 @@ def test_load_patches_real_file(patches):
     ]
     grouped = groups(patches)
     # The WorkBuddy refresh handler and dispatcher form one additional atomic group.
-    assert len(grouped) == 87
+    assert len(grouped) == 92
     assert [p.id for p in grouped["workbuddy-refresh"]] == ["workbuddy-refresh", "workbuddy-refresh-fn"]
     assert [p.id for p in grouped["workbuddy-tool-choice-string"]] == [
         "workbuddy-tool-choice-string", "workbuddy-named-tool-choice",
@@ -639,6 +639,9 @@ def test_claude_tool_prefix_strip_renames_only_when_matching_tools(patches, tmp_
     # Build thật có thể đang applied (find là prefix của replace nên cả hai cùng
     # match) → normalize về clean trước, roundtrip mới deterministic.
     t_clean = t.replace(p.replace, p.find)
+    normalized = {"copied-build": t_clean}
+    engine._migrate_texts(normalized, patches)
+    t_clean = normalized["copied-build"]
     assert p.find in t_clean and p.replace not in t_clean
     (tmp_path / "build").mkdir()
     write(tmp_path / "build", "8895.js", t_clean)
@@ -1279,7 +1282,9 @@ def test_empty_stream_fallback_real_build_exactly_one_state(patches):
     f = build / "server" / "chunks" / "8895.js"
     if not f.is_file():
         pytest.skip("8895.js not in this build")
-    t = read(f)
+    texts = {f: read(f)}
+    engine._migrate_texts(texts, patches)
+    t = texts[f]
     p16 = by_id(patches, "empty-stream-fallback")
     assert (p16.find in t) != (p16.replace in t)
 
@@ -1301,9 +1306,8 @@ def test_errbody_read_timeout_real_build_states(patches):
 
 
 def test_empty_stream_peek_live_or_502(patches):
-    """Node unit: stream rỗng (kể cả thinking-only) → {success:!1,status:502}; có evidence
-    (anthropic text_delta tách giữa frame / openai delta.content) → stream live nguyên vẹn
-    kèm headers; read() throw phải propagate."""
+    """Empty streams fail; nonempty thinking, text and zero-argument tools stay live.
+    Fragmented text preserves headers and bytes; reader failures propagate."""
     if not any(x.id == "empty-stream-fallback" for x in patches):
         pytest.skip("p16 suspended")
     p16 = by_id(patches, "empty-stream-fallback")
@@ -1404,73 +1408,69 @@ const f = new Function("a", 'return (async()=>{let c="";try{' + inner + '}catch{
     assert r.returncode == 0 and "RACE-OK" in r.stdout, f"node failed: {r.stderr or r.stdout}"
 
 
-# ---------- p15: attempt-total-deadline ----------
-# LỊCH SỬ 2026-09-19: replace chèn `Date.now()-x` nhưng closure g() khai báo `i,j,k,l,m,n,o,p`
-# — không có `x`. 0.5.81 re-minify đổi tên biến (find đã theo, replace thì không), nên
-# `node --check` vẫn pass (chỉ là identifier) còn timer nổ runtime ReferenceError. Không có
-# `uncaughtException` handler nào trong build → process chết, đúng log
-# `⨯ uncaughtException: ReferenceError: x is not defined at Timeout._onTimeout`.
+# ---------- total attempt deadline and native stall timeout ----------
 
-def test_attempt_deadline_fires_and_reports_elapsed(patches):
-    """Timer $td chạy được trong closure g() (không ReferenceError) và báo đúng số ms.
-    `node --check` không bắt được lớp lỗi này: identifier sai vẫn hợp lệ cú pháp."""
+def test_catalog_has_total_attempt_deadline(patches):
     p15 = by_id(patches, "attempt-total-deadline")
-    injected = p15.replace
-    script = """
-process.env["9R_ATTEMPT_DEADLINE_MS"] = "20";
-let fired = 0, seen = "";
-function g(){
-  const h=5000;
-  let i=null,j=0,k=0,l=Date.now(),m="upstream connection lost",n=Date.now(),o="STREAM",p=()=>{i&&(clearTimeout(i),i=null)};
-  const c={handleError:()=>{},abort:()=>{}};
-  const e={s:(tag,msg)=>{ fired++; seen = msg; }};
-  let %s r=0;
-  q();  // upstream gọi q() ngay sau khi dựng r, đây là lúc arm stall timer -> i != null
-  return { $tot, $td };
-}
-const r = g();
-setTimeout(() => {
-  if (fired !== 1) { console.error("timer chay " + fired + " lan"); process.exit(1); }
-  if (!/total=\\d+ms/.test(seen)) { console.error("msg thieu so ms: " + seen); process.exit(1); }
-  console.log("DEADLINE-OK");
-}, 90);
-""" % injected
+    assert p15.order == 15
+    assert 'process.env["9R_ATTEMPT_DEADLINE_MS"]||240000' in p15.replace
+
+
+def test_catalog_attempt_deadline_preserves_terminal_and_stall_cleanup(patches, tmp_path):
+    """P15 bounds active attempts without aborting closed streams or disabling idle cleanup."""
     if shutil.which("node") is None:
         pytest.skip("node not installed")
-    r = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
-    assert r.returncode == 0 and "DEADLINE-OK" in r.stdout, f"node failed: {r.stderr or r.stdout}"
-
-
-def test_attempt_deadline_is_inert_after_stream_ends(patches):
-    """$td không được clearTimeout ở đâu cả, nên timer của request đã xong vẫn nổ sau đó 240s.
-    Guard `!i` phải làm nó thành no-op: nếu không, handleError()/abort() bắn lên attempt đã
-    đóng → combo fallback + log lỗi ma cho một request thành công."""
-    p15 = by_id(patches, "attempt-total-deadline")
-    injected = p15.replace
     script = """
-process.env["9R_ATTEMPT_DEADLINE_MS"] = "20";
-let fired = 0, killed = 0;
-function g(){
-  const h=5000;
-  let i=null,j=0,k=0,l=Date.now(),m="upstream connection lost",n=Date.now(),o="STREAM",p=()=>{i&&(clearTimeout(i),i=null)};
-  const c={handleError:()=>{killed++},abort:()=>{killed++}};
-  const e={s:(tag,msg)=>{ fired++; }};
-  let %s r=0;
-  q();  // stream bắt đầu -> i != null
-  p();  // terminal (complete/error/disconnect/abort) -> i = null
-  return { $tot, $td };
+const assert = require("node:assert/strict");
+const {mock} = require("node:test");
+mock.timers.enable({apis:["setTimeout", "Date"], now:0});
+delete process.env["9R_ATTEMPT_DEADLINE_MS"];
+function watch(){
+  const h=360000, errors=[];
+  let aborts=0, i=null,j=0,k=0,l=Date.now(),m="upstream connection lost",n=Date.now(),o="STREAM",
+      p=()=>{i&&(clearTimeout(i),i=null)};
+  const c={handleError:error=>errors.push(error.message),abort:()=>{aborts++}};
+  const e={s:()=>{}};
+  let q=()=>{p(),i=setTimeout(()=>{i=null,m="stream stall timeout",(0,e.s)(o,`STALL TIMEOUT ${h}ms | chunks=${j} | bytes=${k} | sinceLast=${Date.now()-l}ms`),c.handleError?.(Error("stream stall timeout")),c.abort?.()},h)}, r=0;
+  q();
+  return {chunk(){j++;k++;l=Date.now();q()}, close:p, state:()=>({errors,aborts})};
 }
-const r = g();
-setTimeout(() => {
-  if (fired !== 0) { console.error("timer van bao " + fired + " lan sau terminal"); process.exit(1); }
-  if (killed !== 0) { console.error("da goi handleError/abort " + killed + " lan len attempt da dong"); process.exit(1); }
-  console.log("INERT-OK");
-}, 90);
-""" % injected
-    if shutil.which("node") is None:
-        pytest.skip("node not installed")
-    r = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
-    assert r.returncode == 0 and "INERT-OK" in r.stdout, f"node failed: {r.stderr or r.stdout}"
+const active = watch();
+for(let elapsed=30000;elapsed<=210000;elapsed+=30000){
+  mock.timers.tick(30000);
+  active.chunk();
+  assert.deepEqual(active.state(), {errors:[],aborts:0}, `active stream at ${elapsed}ms`);
+}
+mock.timers.tick(29999);
+assert.deepEqual(active.state(), {errors:[],aborts:0}, "deadline must not fire early");
+mock.timers.tick(1);
+assert.deepEqual(active.state(), {errors:["attempt deadline exceeded 240000ms"],aborts:1});
+active.close();
+const completed = watch();
+completed.close();
+mock.timers.tick(240000);
+assert.deepEqual(completed.state(), {errors:[],aborts:0}, "completed stream stays closed");
+process.env["9R_ATTEMPT_DEADLINE_MS"] = "1000";
+const custom = watch();
+mock.timers.tick(999);
+assert.deepEqual(custom.state(), {errors:[],aborts:0}, "custom deadline must not fire early");
+mock.timers.tick(1);
+assert.deepEqual(custom.state(), {errors:["attempt deadline exceeded 1000ms"],aborts:1});
+custom.close();
+process.env["9R_ATTEMPT_DEADLINE_MS"] = "-1";
+const idle = watch();
+mock.timers.tick(359999);
+assert.deepEqual(idle.state(), {errors:[],aborts:0}, "idle timeout must not fire early");
+mock.timers.tick(1);
+assert.deepEqual(idle.state(), {errors:["stream stall timeout"],aborts:1});
+assert.deepEqual(completed.state(), {errors:[],aborts:0}, "closed attempt stays inert");
+mock.timers.reset();
+console.log("STREAM-POLICY-OK");
+"""
+    path = write(tmp_path, "server/chunks/watcher.js", script)
+    apply(tmp_path, [p for p in patches if p.find in script])
+    r = subprocess.run(["node", str(path)], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0 and "STREAM-POLICY-OK" in r.stdout, r.stderr or r.stdout
 
 
 # ---------- log-render-improve group (p21-p24, cosmetic console format) ----------
@@ -1484,7 +1484,7 @@ def test_log_done_format_split_new_cache_ctx(patches):
     rep = _patch_replace(patches, "log-done-format")
     script = """
 const assert = require('node:assert/strict');
-const f = {_6: raw => raw.normalized};
+const f = {_6: raw => raw};
 %s
 for (const [total, read, created, expected] of [
   [45789, 0, 0, '[NEW 45789]'],
@@ -1493,7 +1493,7 @@ for (const [total, read, created, expected] of [
   [20, 0, 8, '[NEW 12] · CACHE +8 · CTX 20'],
   [70, 80, 0, '[NEW 0] · CACHE ↻80 · CTX 70']]) {
   const normalized = {prompt_tokens:total, completion_tokens:91, cached_tokens:read, cache_creation_input_tokens:created};
-  const line = k({usage:{normalized}, latency:{ttft:5182,total:6269}});
+  const line = k({usage:normalized, latency:{ttft:5182,total:6269}});
   assert.equal(line, `DONE 6269ms · TTFT 5182ms · ${expected} · OUT 91`);
 }
 console.log("DONE-FORMAT-OK");
@@ -2582,14 +2582,39 @@ for(const dest of ['https://agentrouter.org.example/v1','http://agentrouter.org/
 const tracing={...base,'X-Conversation-ID':'session.123','X-Conversation-Request-ID':'req-1','X-Conversation-Message-ID':'msg_2'};
 assert.deepEqual(headers('workbuddy',wb,input),tracing);
 assert.deepEqual(headers('workbuddy',wb,new Headers(input)),tracing);
-assert.deepEqual(headers('workbuddy',wb,{}),base);
-assert.deepEqual(headers('workbuddy',wb,{'X-Conversation-ID':'bad\nvalue'}),base);
+const generated=headers('workbuddy',wb,{});
+for(const name of ['X-Conversation-ID','X-Conversation-Request-ID','X-Conversation-Message-ID'])
+  assert.match(generated[name],/^[0-9a-f-]{16,128}$/i,`${name} missing or malformed`);
+assert.notEqual(generated['X-Conversation-ID'],generated['X-Conversation-Request-ID']);
+assert.notEqual(generated['X-Conversation-Request-ID'],generated['X-Conversation-Message-ID']);
+const repaired=headers('workbuddy',wb,{'X-Conversation-ID':'bad\nvalue'});
+assert.match(repaired['X-Conversation-ID'],/^[0-9a-f-]{16,128}$/i);
+assert.match(repaired['X-Conversation-Request-ID'],/^[0-9a-f-]{16,128}$/i);
+assert.match(repaired['X-Conversation-Message-ID'],/^[0-9a-f-]{16,128}$/i);
 assert.deepEqual(headers('workbuddy','https://other.invalid/',input,wb),base);
 assert.deepEqual(headers('another-provider',wb,input),base);
 '''
     probe = write(tmp_path, "headers.cjs", script % (insertion(ua), insertion(conv)))
     subprocess.run(["node", str(probe)], check=True, timeout=15)
 
+
+
+def test_workbuddy_conversation_headers_migrates_prior_revision(patches, tmp_path):
+    p = by_id(patches, "workbuddy-conversation-headers")
+    old_clause = 'if(typeof $value==="string"&&$value.trim()&&$value.length<=128&&!/[^\\x20-\\x7e]/.test($value)){for(let $k of Object.keys(h))if($k.toLowerCase()===$key)delete h[$k];h[$name]=$value}'
+    new_clause = 'if(typeof $value!=="string"||!$value.trim()||$value.length>128||/[^\\x20-\\x7e]/.test($value))$value=globalThis.crypto.randomUUID();for(let $k of Object.keys(h))if($k.toLowerCase()===$key)delete h[$k];h[$name]=$value'
+    assert new_clause in p.replace
+    old_replace = p.replace.replace(new_clause, old_clause)
+    build = tmp_path / "build"
+    build.mkdir()
+    prefix = 'class C{buildHeaders(a,b,c){let h={};'
+    suffix = 'return null}}'
+    chunk = write(build, "server/chunks/7373.js", prefix + old_replace + suffix)
+    assert engine.apply(build, [p], ids=[p.id])
+    assert p.replace in read(chunk)
+    assert engine.apply(build, [p], ids=[p.id]) == []
+    engine.revert(build, [p], p.group)
+    assert read(chunk) == prefix + p.find + suffix
 
 
 def test_workbuddy_provider_patches_exist(patches):

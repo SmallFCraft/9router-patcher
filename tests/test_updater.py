@@ -1351,23 +1351,22 @@ def test_dryrun_dead_anchor_includes_locate_diagnosis(monkeypatch, tmp_path):
     """Gate đỏ phải kèm chẩn đoán: file + verdict cho từng anchor chết, để người dùng biết
     ngay là remap hay xoá patch — không phải tự bung tarball.
 
-    Dùng `attempt-total-deadline` (5 probe tokens: setTimeout, "stream stall timeout", ...)
-    để verdict đạt `rename-likely`. Một patch chỉ có 1 token (như `connect-timeout-180s`) sẽ
+    Dùng `upstream-claude-sse-passthrough` với đủ probe tokens để verdict đạt
+    `rename-likely`. Một patch chỉ có 1 token (như `connect-timeout-180s`) sẽ
     trả `unknown`, không kiểm thử được phân loại."""
     def fake_fetch(dest):
         root = Path(dest) / "package" / "app" / ".next-cli-build" / "server" / "chunks"
         root.mkdir(parents=True, exist_ok=True)
         from engine import load_patches as _lp
-        p = next(x for x in _lp() if x.id == "attempt-total-deadline")
-        # Write only the tokens in a slightly perturbed sequence so find does not match,
-        # but the cluster of probe tokens survives -> dead anchor + rename-likely
-        (root / "8895.js").write_text(p.find.replace("Date.now()-l", "Date.now()-z"),
+        p = next(x for x in _lp() if x.id == "upstream-claude-sse-passthrough")
+        # Preserve probe tokens but rename the function so the exact anchor no longer matches.
+        (root / "2380.js").write_text(p.find.replace("function as(", "function at("),
                                       encoding="utf-8")
         return engine.target_version(), Path(dest) / "package" / "app" / ".next-cli-build"
     monkeypatch.setattr(updater, "fetch_latest_build", fake_fetch)
     s = updater.dryrun_anchors()
     assert s.ok is False
-    assert "attempt-total-deadline" in s.log and "KHÔNG chạy npm" in s.log
+    assert "upstream-claude-sse-passthrough" in s.log and "KHÔNG chạy npm" in s.log
     assert "rename-likely" in s.log
 
 
