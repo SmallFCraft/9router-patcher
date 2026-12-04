@@ -138,7 +138,7 @@ def test_load_patches_real_file(patches):
     #   stream thinking-only bị giữ 45s/combo lớp)
     # P85/P86 usage-fresh-prompt added 2026-11-08 (claude→openai SSE converter đếm đôi cache_read)
     # count parity with enc blob loader (test_engine_enc) — bump BOTH when adding a patch
-    assert len(patches) == 108
+    assert len(patches) == 113
     assert [p.order for p in patches] == sorted(p.order for p in patches)
     assert patches[0].id == "connect-timeout-180s"
     # P62/P63 use the 2.2.25-compatible User-Agent on AgentRouter.
@@ -163,7 +163,7 @@ def test_load_patches_real_file(patches):
     ]
     grouped = groups(patches)
     # The WorkBuddy refresh handler and dispatcher form one additional atomic group.
-    assert len(grouped) == 92
+    assert len(grouped) == 93
     assert [p.id for p in grouped["workbuddy-refresh"]] == ["workbuddy-refresh", "workbuddy-refresh-fn"]
     assert [p.id for p in grouped["workbuddy-tool-choice-string"]] == [
         "workbuddy-tool-choice-string", "workbuddy-named-tool-choice",

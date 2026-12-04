@@ -1275,3 +1275,48 @@ summary = "Stream guard: client hủy là ABORTED, không ghi nhầm lỗi upstr
 why = "Only an aborted incoming client signal changes error classification; a connected client's upstream errors remain failures"
 find = 'handleError:a=>{if(!k){if(k=!0,l&&(clearTimeout(l),l=null),"AbortError"===a.name)return void m("⚡","ABORTED");'
 replace = 'handleError:a=>{if(!k){if(k=!0,l&&(clearTimeout(l),l=null),$clientSignal?.aborted||"AbortError"===a.name)return void m("⚡","ABORTED");'
+
+[[patch]]
+id = "responses-read-signal"
+order = 116
+group = "responses-read"
+summary = "Chuyển tín hiệu hủy của client vào converter Responses"
+why = "Responses non-stream phải kết thúc độc lập với việc socket đóng"
+find = "(0,w.I)({...a9,providerResponse:as"
+replace = "(0,w.I)({...a9,clientSignal:typeof $clientSignal===\"undefined\"?void 0:$clientSignal,providerResponse:as"
+
+[[patch]]
+id = "responses-read-input"
+order = 117
+group = "responses-read"
+summary = "Nhận tín hiệu hủy trong converter"
+why = "Responses non-stream phải kết thúc độc lập với việc socket đóng"
+find = "appendLog:E,reqTag:F,log:G}){let H=a.headers"
+replace = "appendLog:E,reqTag:F,log:G,clientSignal:$client}){let H=a.headers"
+
+[[patch]]
+id = "responses-read-reader"
+order = 118
+group = "responses-read"
+summary = "Dừng reader ở terminal frame, client cancel hoặc hết hạn"
+why = "Responses non-stream phải kết thúc độc lập với việc socket đóng"
+find = "output:h,usage:g.usage}}var g=c(60210)"
+replace = "output:h,usage:g.usage}}async function $readResponses($body,$client){\nconst $reader=$body.getReader(),$decoder=new TextDecoder(),$state={responseId:\"\",created:Math.floor(Date.now()/1e3),status:\"in_progress\",usage:{...e},items:new Map};\nlet $buf=\"\",$timed=false,$ms=Number(process.env[\"9R_ATTEMPT_DEADLINE_MS\"]??240000);\nif(!Number.isFinite($ms))$ms=240000;\nconst $stop=()=>$reader.cancel().catch(()=>{}),$timer=$ms>0?setTimeout(()=>{$timed=true;$stop()},$ms):null;\ntry{$client?.addEventListener(\"abort\",$stop,{once:true});for(;;){\n$client?.throwIfAborted();const {done:$done,value:$bytes}=await $reader.read();$client?.throwIfAborted();\nif($timed)throw Object.assign(Error(\"Responses SSE read deadline exceeded\"),{code:\"9R_RESPONSES_DEADLINE\"});\nconst $frames=($buf+=$decoder.decode($bytes,{stream:!$done})).split(/\\r?\\n\\r?\\n/);$buf=$done?\"\":$frames.pop();\nfor(const $frame of $frames){const $lines=$frame.split(/\\r?\\n/),$data=$lines.filter($l=>$l.startsWith(\"data:\")).map($l=>$l.slice(5).trimStart()).join(\"\\n\");if(!$data||$data===\"[DONE]\")continue;\nconst $obj=JSON.parse($data),$type=$lines.find($l=>$l.startsWith(\"event:\"))?.slice(6).trim()||$obj.type;\nif([\"response.failed\",\"response.incomplete\",\"error\"].includes($type))throw Error($obj.response?.error?.message||$obj.error?.message||$type);\nd(\"event: \"+$type+\"\\ndata: \"+JSON.stringify($obj),$state);\nif($type===\"response.completed\"||$type===\"response.done\"){const $r=$obj.response||{};return {...$r,id:$r.id||$state.responseId||`resp_${Date.now()}`,created_at:$r.created_at??$state.created,object:\"response\",status:\"completed\",output:$r.output??Array.from($state.items.entries()).sort(([$a],[$b])=>$a-$b).map(([, $item])=>$item),usage:$r.usage??$state.usage}}}\nif($done)throw Error(\"Responses SSE ended before completion\")}}\nfinally{clearTimeout($timer);$client?.removeEventListener(\"abort\",$stop);$stop();$reader.releaseLock()}}var g=c(60210)"
+
+[[patch]]
+id = "responses-read-read"
+order = 119
+group = "responses-read"
+summary = "Ràng buộc reader với request hiện tại"
+why = "Responses non-stream phải kết thúc độc lập với việc socket đóng"
+find = "let c,h=await f(a.body);"
+replace = "let c,h=await $readResponses(a.body,$client);"
+
+[[patch]]
+id = "responses-read-classify"
+order = 120
+group = "responses-read"
+summary = "Phân biệt client cancel, timeout và lỗi upstream"
+why = "Responses non-stream phải kết thúc độc lập với việc socket đóng"
+find = "catch(a){return console.error(\"[ChatCore] Responses API SSE→JSON failed:\",a)"
+replace = "catch(a){if($client?.aborted)return(0,h.A1)(499,\"Request aborted\");if(a?.code===\"9R_RESPONSES_DEADLINE\")return(0,h.A1)(504,a.message);return console.error(\"[ChatCore] Responses API SSE→JSON failed:\",a)"
