@@ -7,7 +7,9 @@ This repo does **not** contain the proxy itself. It manages a locally installed 
 - **`main.py`** — FastAPI dashboard (binds `127.0.0.1:20129`): provider/key/combo overview, live usage stats, patch apply/revert buttons, and an update job with an SSE console.
 - **`updater.py`** — update pipeline: version probe → lock probe → dry-run anchor gate → stop stack → `npm install` → re-apply patches → restart. Owns the port-based lifecycle of the managed stack (router `:20128`, headroom `:8787`).
 - **`engine.py`** — the patch engine: loads `patches.toml`, scans the installed build, applies/reverts find-and-replace patches atomically with per-operation backups, `node --check` verification and automatic rollback. Pure data + filesystem — no HTTP.
-- **`patches.toml`** — the single source of truth for all patches (currently 36), each measured byte-exact against a specific build of `9router`.
+- **`patches.toml`** — the single source of truth for all patches (currently 119), each measured byte-exact against a specific build of `9router`.
+
+`assets/patches.enc` is the encrypted copy embedded in the standalone exe; regenerate it with `python tools\make_patches_blob.py` (also done automatically as build step 1).
 
 ```
 ┌──────────────┐   manages    ┌─────────────────────────────┐
@@ -27,19 +29,19 @@ This repo does **not** contain the proxy itself. It manages a locally installed 
 - **Windows** (lifecycle uses `taskkill /T /F`, drive-letter paths; other platforms untested)
 - **Python 3.11+** (developed on 3.14)
 - **Node.js + npm** with the target package installed globally: `npm install -g 9router`
-- Python packages: `fastapi`, `uvicorn`, `jinja2`
+- Python dependencies listed in `requirements.txt`, including `cryptography` for the encrypted catalog
 
 ## Installation
 
-```bat
+```powershell
 git clone <this-repo> 9router
 cd 9router
-pip install fastapi uvicorn jinja2
+pip install -r requirements.txt
 ```
 
 The engine auto-detects the global npm install directory. If the target package is not installed yet:
 
-```bat
+```powershell
 npm install -g 9router
 ```
 
@@ -47,7 +49,7 @@ npm install -g 9router
 
 ### Dashboard
 
-```bat
+```powershell
 python main.py
 ```
 
@@ -55,17 +57,18 @@ Then open `http://127.0.0.1:20129`. The dashboard is local-only: it refuses any 
 
 From the UI you can:
 
-- inspect the installed build, patch states (applied / clean / dead-anchor) and the diff of every patch
+- inspect the installed build, patch states (applied / clean / dead-anchor) and group summaries (payloads and internal file paths are not rendered)
 - apply or revert patches — individually or as atomic groups
 - run the update job (`version probe → lock → stop → npm install → re-apply → restart`) while watching the live SSE console
-- toggle **Khởi động cùng Windows** on the `/update` page — persists an `HKCU\…\Run` entry that boots the app with `--tray` straight into the system tray without opening the browser (exe build only)
+- toggle **Khởi động cùng Windows** on the `/update` page — writes `9router-patch.vbs` into the user's Startup folder (`shell:startup`), which launches the exe hidden via `wscript.exe` (exe build only; the Run key is not used)
+- export a version-pinned ZIP of the patched build for Node.js panels: `python tools\export_patches.py` writes `dist/nodaroo-9router-<version>.zip`
 - watch boot step `[1/5]` download a new exe through `console_ui.download_run` — live braille spinner + progress bar (`%` + MB) instead of a frozen console
 
 ### Applying patches from the CLI
 
 ```python
 import engine
-patches = engine.load_patches()          # parses patches.toml
+patches = engine.load_patches(engine.PATCHES_FILE)  # source TOML explicitly
 engine.scan(engine.build_dir(), patches) # per-patch state against the installed build
 engine.apply(engine.build_dir(), patches, ids=["empty-stream-fallback"])
 engine.revert(engine.build_dir(), patches, group="sse-hang")
@@ -73,13 +76,15 @@ engine.revert(engine.build_dir(), patches, group="sse-hang")
 
 `ids` accepts patch ids or group names and always expands to whole groups. Every operation: preflight (no dead/partial anchors, group must live in one file) → snapshot to the backup root → write all files → `node --check` every written file → roll **every** file back on any failure.
 
+The installed build is usually already patched with an earlier payload revision. `engine._MIGRATIONS` rewrites those previous byte runs to the current payload in place before preflight, so `apply` upgrades an older patched build instead of failing with `dead-anchor`.
+
 ### Diagnosing a dead anchor (CLI)
 
 When an upstream build renames things, a patch's `find` stops matching and the update job's
 dry-run gate reports `dead-anchor`. Before editing `patches.toml`, ask the engine where that
 code went in the new build:
 
-```bash
+```powershell
 python -m engine locate upstream-claude-sse-passthrough --build path/to/app/.next-cli-build
 ```
 
@@ -144,7 +149,7 @@ Conventions that keep this sane on minified bundles:
 - When the upstream package updates, identifier remaps must change `find` and `replace` **together** — a remapped `find` with an old `replace` passes `node --check` and still breaks at runtime.
 - Patch state is version-locked: measurements taken on one build are re-verified by the test suite against the live install.
 
-## Current patch set (36)
+## Current patch set (119 patches / 98 groups)
 
 | # | id | what it does |
 |---|----|--------------|
@@ -155,8 +160,8 @@ Conventions that keep this sane on minified bundles:
 | 10–11 | nonstream-sse-retry (group) | retry stream:false requests that receive garbage SSE and aggregate the answer instead of 502 |
 | 12 | claude-system-hoist | hoist `role:"system"` messages out of `messages[]` to top-level `system` (strict backend validators) |
 | 13 | service-error-fast-recover | `400 service_error` / `upstream non-SSE` → fallback now, 5s lock instead of 30s |
-| 15 | attempt-total-deadline | per-attempt total deadline, default 240s, cuts slow-drip streams the stall timer can't see |
-| 16 | empty-stream-fallback | a stream that ends with zero content becomes a 502 → key/model fallback, instead of a silent empty "success" |
+| 15 | attempt-total-deadline | cap the gap between upstream chunks at 240s by default, not the total stream duration |
+| 16 | empty-stream-fallback | require first semantic output within 30s, then allow 240s semantic idle and a 5s terminal drain |
 | 17 | errbody-read-timeout | bound error-body reads to 8s (some providers hang chunked error bodies) |
 | 18 | non-sse-failure-metadata | non-SSE 200 blocker now carries status+error → lock classifier takes the 5s transient branch instead of the 30s default |
 | 19 | claude-tool-result-canonicalize | merge tool_result blocks a client split across consecutive user messages into one, matching Anthropic adjacency (stops flaky 400 tool_use-without-tool_result) |
@@ -175,36 +180,63 @@ Conventions that keep this sane on minified bundles:
 | 38 | 4xx-rotate-instead-of-abort | the classifier's last branch treated every 4xx (bar 401/402/403/429) as fatal → combo loop aborted the whole request with a raw 400; now the model rotates |
 | 39 | claude-tool-prefix-strip | strip a namespace prefix (`default.Grep` → `Grep`) from `tool_use.name` in history when the bare name exists in `tools[]` — Bedrock validates `tool_use.name ∈ tools[]` and rejects the whole request otherwise |
 
+### Additional patch families
+
+The table above lists the original patch families, not the entire catalog. The current catalog also includes:
+
+- Relay header filtering, deployment metadata, remote teardown and credential redaction for proxy pools.
+- Kilo free-model discovery and deduplication; provider-specific CLI User-Agent handling restricted by destination.
+- WorkBuddy provider registration, device consent, token refresh, quota and tool-choice handling.
+- Thinking/reasoning preservation, fresh-token usage accounting, image tool results and tool-name aliases.
+- Pre-content retry, client cancellation propagation and bounded Responses readers.
+- First-content combo fallback, tunnel registration error handling, destination-scoped reasoning cleanup and HTTP 413 handling without account locking.
+
+See `patches.toml` for all 119 patch IDs and 98 groups. Apply order values are not patch counts.
+
+### Stream recovery in 2.2.26.12
+
+Before commit, meaningful thinking, text or tool output must arrive within 30s by default. Heartbeats and empty deltas do not count. After commit, the 240s semantic idle budget resets on meaningful output, not total generation time: a progressing stream may run longer.
+
+OpenAI `finish_reason`, Claude `message_delta.stop_reason`, Responses terminal events and `[DONE]` start a fixed 5s drain window for usage and transport close. A tool call alone is not completion. Committed output is never replayed through combo fallback. First-event logs record kind, elapsed time and provider/model, not prompt or thinking text.
+
+Encrypted-reasoning rejection permits at most one cleaned retry on the same account. It removes encrypted reasoning and dependent function-call IDs while preserving plain reasoning, tool-call data and the caller's original body. An unfixable or repeated rejection returns directly without account locking/rotation.
+
+After CLI apply/revert, use `updater.restart_router_stack_if_up()` to reload the build in a running router; this leaves headroom alone and verifies the router PID changed. The dashboard already performs this restart.
+
 ## Environment variables
 
 | variable | default | effect |
 |----------|---------|--------|
-| `9R_ATTEMPT_DEADLINE_MS` | `240000` | total wall-clock budget for one upstream attempt (`<=0` disables) |
+| `9R_ATTEMPT_DEADLINE_MS` | `240000` | streaming: max idle gap between upstream chunks; non-stream Responses conversion: total read budget. `<=0` disables this cap, not the stall/progress watchdogs. |
+| `9R_FIRST_CONTENT_TIMEOUT_MS` | `30000` | first meaningful output deadline; timeout returns 504 and advances combo model, not accounts. `<=0` disables this gate. |
+| `9R_STREAM_PROGRESS_TIMEOUT_MS` | `240000` | post-commit semantic idle budget; heartbeat/empty deltas do not reset it. `<=0` disables this budget, not the fixed 5s terminal drain or raw-chunk stall guard. |
 | `9R_ERRBODY_TIMEOUT_MS` | `8000` | max time spent reading a non-2xx response body |
 | `FETCH_CONNECT_TIMEOUT_MS` | `180000` | (patched) upstream connect timeout |
 
 ## Testing
 
-```bat
-python -m pytest tests/ -q
+```powershell
+python -X utf8 -m pytest tests/ -q -s
 ```
 
-408 passed, 5 skipped; full suite includes updater pipeline, dashboard routes, encrypted loader, and path abstraction. Some cases skip by design: the end-to-end binary test needs port `20129` free, engine measurements are version-locked to the build they were taken on, and `test_tray` no-ops off Windows.
+Verified 2026-12-05: **558 passed, 5 skipped** (Python 3.14.3, Nuitka 4.4, installed 9router 0.5.123). Always use `-s` on Windows to avoid fd-capture subprocess handle failures; UTF-8 mode avoids CP1252 decoding warnings. Skips cover the busy dashboard port, legacy engine measurements/chunk and non-Windows tray paths. The suite covers stream/retry/cancel behavior, migrations, ZIP export, updater, dashboard and encrypted loader.
 
 ## Distribution (Standalone Executable)
 
 You can build a single `.exe` to share with others so they do not need Python, pip, or git:
 
-```bat
+```powershell
 pip install -r requirements.txt
 python build_app.py
 ```
 
-The output is written to `dist/9router-patch.exe` (~15–25 MB):
+The local executable is `dist/9router-patch.exe`. Upload `dist/9router-patch-v2.2.26.12.exe` and `dist/version.json` side by side at the configured update hosting root, not a `files/` subdirectory. **Upload the exe first, verify HTTP 200, then upload the manifest.** The manifest includes version, URL, SHA-256 and changelog. Use `python build_app.py --fast` for development builds.
+
+Runtime behavior:
 
 - **Zero install for recipients**: double-click the `.exe` → boots FastAPI on `127.0.0.1:20129` and opens the default browser automatically.
-- **Requirements on target machine**: Node.js + `npm i -g 9router` + `headroom` must already be installed. The `.exe` manages the stack; it does not bundle Node or 9router itself.
-- **Source protection**: all 36 patches from `patches.toml` are AES-256-GCM encrypted into the binary at build time and decrypted in RAM only. Plaintext `patches.toml` is never unpacked to `%TEMP%`.
+- **Requirements on target machine**: Node.js and the supported global 9router package are required. Headroom is optional and starts in the background without blocking boot on its cold start. The `.exe` manages the stack; it does not bundle Node or 9router itself.
+- **Source protection**: all 119 patches from `patches.toml` are AES-256-GCM encrypted into the binary at build time and decrypted in RAM only. Plaintext `patches.toml` is never unpacked to `%TEMP%`.
 - **Runtime storage**: logs and stack state resolve to `%APPDATA%\9router-patch\logs\` when running from the binary; backups sit in `9router-backups\` alongside the folder containing the `.exe`.
 - **SmartScreen**: because the binary is not code-signed, Windows SmartScreen may show an unknown publisher warning on first launch (click *More info* → *Run anyway*).
 
@@ -217,10 +249,11 @@ app_paths.py    path abstraction (repo dev vs %APPDATA% frozen)
 main.py         FastAPI dashboard (127.0.0.1:20129)
 updater.py      update pipeline + stack lifecycle (ports 20128 / 8787)
 engine.py       patch engine: scan / apply / revert, backups, node --check
-patches.toml    the 36 patches (single source of truth)
+patches.toml    119 patches / 98 groups (single source of truth)
 templates/      dashboard pages (Jinja2, 8-bit cartoon theme)
 tests/          pytest suite
-tools/          make_patches_blob.py (AES-256-GCM encrypter)
+tools/          make_patches_blob.py (encrypter), export_patches.py (Node panel ZIP)
+version.py      application version and update changelog
 ```
 
 Backups live **outside** the repository (default `<repo-parent>/9router-backups/`): they are byte-exact snapshots used for rollback, never executed, and kept out of the tree so repo-wide security scanners don't flag them.

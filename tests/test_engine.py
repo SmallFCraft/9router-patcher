@@ -138,7 +138,7 @@ def test_load_patches_real_file(patches):
     #   stream thinking-only bị giữ 45s/combo lớp)
     # P85/P86 usage-fresh-prompt added 2026-11-08 (claude→openai SSE converter đếm đôi cache_read)
     # count parity with enc blob loader (test_engine_enc) — bump BOTH when adding a patch
-    assert len(patches) == 113
+    assert len(patches) == 119
     assert [p.order for p in patches] == sorted(p.order for p in patches)
     assert patches[0].id == "connect-timeout-180s"
     # P62/P63 use the 2.2.25-compatible User-Agent on AgentRouter.
@@ -163,7 +163,7 @@ def test_load_patches_real_file(patches):
     ]
     grouped = groups(patches)
     # The WorkBuddy refresh handler and dispatcher form one additional atomic group.
-    assert len(grouped) == 93
+    assert len(grouped) == 98
     assert [p.id for p in grouped["workbuddy-refresh"]] == ["workbuddy-refresh", "workbuddy-refresh-fn"]
     assert [p.id for p in grouped["workbuddy-tool-choice-string"]] == [
         "workbuddy-tool-choice-string", "workbuddy-named-tool-choice",
@@ -294,6 +294,30 @@ def test_apply_migrates_previous_payload_revision_in_place(patches, tmp_path):
     t2 = read(b2 / "wb.js")
     assert t2.count('"workbuddy":{flowType') == 1
     assert "platform=workbuddy-ai" in t2 and "expires_in:300" in t2
+
+
+@pytest.mark.parametrize("revision", [0, 1])
+def test_precontent_retry_payload_migrates_and_keeps_first_content_tail(patches, tmp_path, revision):
+    """The live build carries the previous retry payload right before first-content-next-model.
+    apply must rewrite it in place (never splice), leave that neighbour intact, and revert
+    back to the clean anchor; a pristine build gets the current payload directly."""
+    p = by_id(patches, "precontent-retry-once")
+    tail = by_id(patches, "first-content-next-model").replace
+    old = [o for pid, o, _ in engine._MIGRATIONS if pid == p.id]
+    old = old[revision]
+    assert old != p.replace
+    b = tmp_path / "deployed"
+    b.mkdir()
+    chunk = write(b, "server/chunks/9489.js", "async function D(){let u;" + old + tail + "}")
+    assert apply(b, patches, ids=[p.id], check=ok_check()) == ["server/chunks/9489.js"]
+    t = read(chunk)
+    assert t.count(p.replace) == 1 and old not in t and "$strip" in t and tail in t
+    assert state_for(scan(b, patches), p.id).state == "applied"
+    assert apply(b, patches, ids=[p.id], check=ok_check()) == []     # idempotent
+    assert revert(b, patches, p.group, check=ok_check()) == ["server/chunks/9489.js"]
+    assert read(chunk) == "async function D(){let u;" + p.find + tail + "}"
+    assert apply(b, patches, ids=[p.id], check=ok_check())           # re-apply from clean
+    assert read(chunk).count(p.replace) == 1
 
 
 def test_apply_scan_applied_and_idempotent(patches, tmp_path):
@@ -1408,7 +1432,7 @@ const f = new Function("a", 'return (async()=>{let c="";try{' + inner + '}catch{
     assert r.returncode == 0 and "RACE-OK" in r.stdout, f"node failed: {r.stderr or r.stdout}"
 
 
-# ---------- total attempt deadline and native stall timeout ----------
+# ---------- upstream chunk-gap limit ----------
 
 def test_catalog_has_total_attempt_deadline(patches):
     p15 = by_id(patches, "attempt-total-deadline")
@@ -1417,7 +1441,7 @@ def test_catalog_has_total_attempt_deadline(patches):
 
 
 def test_catalog_attempt_deadline_preserves_terminal_and_stall_cleanup(patches, tmp_path):
-    """P15 bounds active attempts without aborting closed streams or disabling idle cleanup."""
+    """The limit measures time since the last chunk, not since the attempt started."""
     if shutil.which("node") is None:
         pytest.skip("node not installed")
     script = """
@@ -1425,8 +1449,8 @@ const assert = require("node:assert/strict");
 const {mock} = require("node:test");
 mock.timers.enable({apis:["setTimeout", "Date"], now:0});
 delete process.env["9R_ATTEMPT_DEADLINE_MS"];
-function watch(){
-  const h=360000, errors=[];
+function watch(h=360000){
+  const errors=[];
   let aborts=0, i=null,j=0,k=0,l=Date.now(),m="upstream connection lost",n=Date.now(),o="STREAM",
       p=()=>{i&&(clearTimeout(i),i=null)};
   const c={handleError:error=>errors.push(error.message),abort:()=>{aborts++}};
@@ -1436,39 +1460,34 @@ function watch(){
   return {chunk(){j++;k++;l=Date.now();q()}, close:p, state:()=>({errors,aborts})};
 }
 const active = watch();
-for(let elapsed=30000;elapsed<=210000;elapsed+=30000){
-  mock.timers.tick(30000);
-  active.chunk();
+for(let elapsed=20000;elapsed<=480000;elapsed+=20000){
+  mock.timers.tick(20000);
   assert.deepEqual(active.state(), {errors:[],aborts:0}, `active stream at ${elapsed}ms`);
+  active.chunk();
 }
-mock.timers.tick(29999);
-assert.deepEqual(active.state(), {errors:[],aborts:0}, "deadline must not fire early");
+mock.timers.tick(239999);
+assert.deepEqual(active.state(), {errors:[],aborts:0}, "idle limit must not fire early");
 mock.timers.tick(1);
-assert.deepEqual(active.state(), {errors:["attempt deadline exceeded 240000ms"],aborts:1});
-active.close();
+assert.deepEqual(active.state(), {errors:["stream stall timeout"],aborts:1});
 const completed = watch();
+completed.chunk();
 completed.close();
-mock.timers.tick(240000);
+mock.timers.tick(360000);
 assert.deepEqual(completed.state(), {errors:[],aborts:0}, "completed stream stays closed");
-process.env["9R_ATTEMPT_DEADLINE_MS"] = "1000";
-const custom = watch();
-mock.timers.tick(999);
-assert.deepEqual(custom.state(), {errors:[],aborts:0}, "custom deadline must not fire early");
-mock.timers.tick(1);
-assert.deepEqual(custom.state(), {errors:["attempt deadline exceeded 1000ms"],aborts:1});
-custom.close();
-process.env["9R_ATTEMPT_DEADLINE_MS"] = "-1";
-const idle = watch();
-mock.timers.tick(359999);
-assert.deepEqual(idle.state(), {errors:[],aborts:0}, "idle timeout must not fire early");
-mock.timers.tick(1);
-assert.deepEqual(idle.state(), {errors:["stream stall timeout"],aborts:1});
-assert.deepEqual(completed.state(), {errors:[],aborts:0}, "closed attempt stays inert");
+for(const [env, native, limit] of [["1000",360000,1000],["1000",500,500],["0",360000,360000],["-1",360000,360000],["invalid",360000,240000],["2147483648",360000,240000]]){
+  process.env["9R_ATTEMPT_DEADLINE_MS"] = env;
+  const idle = watch(native);
+  mock.timers.tick(limit-1);
+  assert.deepEqual(idle.state(), {errors:[],aborts:0}, `no early abort for ${env}/${native}`);
+  mock.timers.tick(1);
+  assert.deepEqual(idle.state(), {errors:["stream stall timeout"],aborts:1});
+}
 mock.timers.reset();
 console.log("STREAM-POLICY-OK");
 """
     path = write(tmp_path, "server/chunks/watcher.js", script)
-    apply(tmp_path, [p for p in patches if p.find in script])
+    p15 = by_id(patches, "attempt-total-deadline")
+    assert apply(tmp_path, [p15]) == ["server/chunks/watcher.js"]
     r = subprocess.run(["node", str(path)], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0 and "STREAM-POLICY-OK" in r.stdout, r.stderr or r.stdout
 

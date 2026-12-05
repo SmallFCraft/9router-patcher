@@ -86,10 +86,117 @@ async function run(sequence,count=1,abort=false){
 ''')
 
 
+def test_unverifiable_reasoning_is_dropped_on_retry(catalog, tmp_path):
+    source = json.loads(FIXTURE.read_text(encoding="utf-8"))["account"]
+    for patch in catalog.values():
+        if patch.group in {"precontent-retry", "stream-cancel"} and patch.find in source:
+            source = source.replace(patch.find, patch.replace)
+    peek = catalog["empty-stream-fallback"].replace.split("let $pk=", 1)[1].rsplit(";return await $pk(", 1)[0]
+    run_js(tmp_path, "const peek=" + peek + ";" + source + r'''
+let calls,bodies,locks,results,controller,firstDuration=0,elapsed=0;
+const now=Date.now;Date.now=()=>now()+elapsed;
+const setTimeout=(fn,ms)=>{queueMicrotask(fn);return 1},clearTimeout=()=>{};
+const i={mA:async()=>({provider:'fixture',model:'model'})};
+const f={c1:async(provider,excluded)=>['account0','account1'].filter(id=>!excluded.has(id))
+    .map(connectionId=>({connectionId,connectionName:'fixture'}))[0]||null,
+  vk:async(id,status)=>{locks.push(status);return {shouldFallback:true}},Pt:async()=>{}};
+const w={checkAndRefreshToken:async(provider,account)=>account};
+const h={mt:async()=>({})},g={},k={},l={},m={},o={d:()=>({})},t={t:()=>null};
+const n={yj:(status,message)=>new Response(message,{status})};
+const s={gx:{NOT_FOUND:404,SERVICE_UNAVAILABLE:503}};
+const v={info:()=>{},warn:()=>{}};
+const encrypted='gAAA'+'A'.repeat(256);
+const plainReasoning={type:'reasoning',id:'rs_plain',summary:[{type:'summary_text',text:'visible context'}]};
+const otherCall={type:'function_call',id:'fc_other',call_id:'call_other',name:'list_files',arguments:'{}'};
+const body={stream:true,input:[
+  {type:'message',role:'user',content:[{type:'input_text',text:'list the files'}]},
+  {type:'reasoning',id:'rs_1',summary:[],encrypted_content:encrypted},
+  {type:'function_call',id:'fc_1',call_id:'call_1',name:'list_files',arguments:'{"path":"."}'},
+  {type:'function_call',id:'fc_2',call_id:'call_2',name:'read_file',arguments:'{"path":"a.txt"}'},
+  {type:'function_call_output',call_id:'call_1',output:'a.txt'},
+  {type:'function_call_output',call_id:'call_2',output:'contents'},
+  {type:'message',role:'user',content:[{type:'input_text',text:'thanks, continue'}]},
+  {type:'reasoning',id:'rs_2',summary:[],encrypted_content:encrypted},
+  plainReasoning,otherCall,{type:'function_call_output',call_id:'call_other',output:'b.txt'}]};
+const before=JSON.stringify(body);
+const message=`upstream stream failed: The encrypted content '${encrypted}' could not be verified.`;
+const failure=(error=message,status=502,code)=>({success:false,status,code,error,response:new Response(JSON.stringify({error:{code,message:error}}),{status})});
+const success=()=>({success:true,response:new Response('data: {"type":"response.output_text.delta","delta":"OK"}\n\n',
+  {headers:{'content-type':'text/event-stream'}})});
+const j={wk:async options=>{
+  calls.push(options.connectionId);bodies.push(JSON.stringify({...options.body,model:undefined}));
+  assert.ok(calls.length<=2,'encrypted-content failure must not rotate accounts');
+  if(calls.length===1)elapsed+=firstDuration;
+  return results.shift()||failure();
+}};
+function run(request,sequence,duration=0){
+  calls=[];bodies=[];locks=[];results=sequence;controller=new AbortController();
+  firstDuration=duration;elapsed=0;
+  return D(request,'fixture/model',null,{headers:new Headers(),signal:controller.signal});
+}
+(async()=>{
+  const response=await run(body,[failure(),success()]);
+  assert.equal(response.status,200,'cleaned retry must complete the request');
+  assert.deepEqual(calls,['account0','account0']);
+  assert.equal(bodies[0],before);
+  const sent=JSON.parse(bodies[1]).input;
+  const [prompt,,{id:firstID,...firstCall},{id:secondID,...secondCall},firstOutput,secondOutput,nextPrompt,,,,otherOutput]=body.input;
+  assert.deepEqual(sent,[prompt,firstCall,secondCall,firstOutput,secondOutput,nextPrompt,plainReasoning,otherCall,otherOutput]);
+  assert.equal(JSON.stringify(body),before,'caller history must not change');
+
+  const plain={stream:true,input:[body.input[0]]};
+  const unfixable=await run(plain,[failure(),success()]);
+  assert.equal(unfixable.status,502,'do not retry an identical rejected body');
+  assert.match(await unfixable.text(),/could not be verified/);
+  assert.deepEqual(calls,['account0']);assert.deepEqual(locks,[]);
+
+  const late=await run(body,[failure(),success()],31000);
+  assert.equal(late.status,502,'keep the existing time limit for retry');
+  assert.deepEqual(calls,['account0']);assert.deepEqual(locks,[]);
+
+  const stuck=await run(body,[failure(),failure('bad request',400,'invalid_encrypted_content')]);
+  assert.equal(stuck.status,400,'surface the final rejection');
+  assert.deepEqual(calls,['account0','account0']);assert.deepEqual(locks,[]);
+
+  const codeOnly=await run(body,[failure('upstream stream failed: Invalid request',502,'invalid_encrypted_content'),success()]);
+  assert.equal(codeOnly.status,200,'the provider error code survives a generic message');
+  assert.equal(JSON.parse(bodies[1]).input.filter(item=>item.type==='reasoning').length,1,'only plain reasoning may remain');
+  assert.deepEqual(calls,['account0','account0']);
+
+  const plainStuck=await run(plain,[failure('upstream stream failed: Invalid request',502,'invalid_encrypted_content'),success()]);
+  assert.equal(plainStuck.status,502,'an unfixable rejected body is not replayed under the same account');
+  assert.deepEqual(calls,['account0']);assert.deepEqual(locks,[]);
+
+  const unrelated=await run(body,[failure("upstream stream failed: Unknown parameter: 'invalid_encrypted_content'"),success()]);
+  assert.equal(unrelated.status,200,'a parameter word alone must not trigger a cleaned retry');
+  assert.equal(bodies[1],bodies[0]);assert.deepEqual(locks,[]);
+
+  const truncated='upstream stream failed: The encrypted content \''+'A'.repeat(240)+' could not be verified.';
+  const lateWindow=await run(body,[failure(truncated),success()]);
+  assert.equal(lateWindow.status,200,'the phrase must match even when the message is cut at 200 chars');
+  assert.notEqual(bodies[1],bodies[0]);
+  process.env['9R_FIRST_CONTENT_TIMEOUT_MS']='0';
+  for(const error of [
+    {code:'invalid_encrypted_content',message:'Invalid request'},
+    {message:"The encrypted content '"+encrypted+"' could not be verified."}
+  ]){
+    const parsed=await peek(new Response('data: '+JSON.stringify({type:'response.failed',response:{error}})+'\n\n').body,{});
+    const recovered=await run(body,[parsed,success()]);
+    assert.equal(recovered.status,200);assert.deepEqual(JSON.parse(bodies[1]).input,sent);
+    assert.deepEqual(calls,['account0','account0']);assert.deepEqual(locks,[]);
+    const rejected=await peek(new Response('data: '+JSON.stringify({error})+'\n\n').body,{});
+    assert.equal((await run(plain,[rejected,success()])).status,502);
+    assert.deepEqual(calls,['account0']);assert.deepEqual(locks,[]);
+  }
+
+})().catch(error=>{console.error(error);process.exit(1)});
+''')
+
+
 def test_stream_abort_unblocks_pending_reader(catalog, tmp_path):
     source = json.loads(FIXTURE.read_text(encoding="utf-8"))["guard"]
     for patch in catalog.values():
-        if patch.group in {"precontent-retry", "stream-cancel"} and patch.find in source:
+        if (patch.group in {"precontent-retry", "stream-cancel"} or patch.id == "attempt-total-deadline") and patch.find in source:
             source = source.replace(patch.find, patch.replace)
     run_js(tmp_path, "const d={xM:360000},e={s:()=>{},T:false};\n" + source + r'''
 const enc=new TextEncoder(),log={line:()=>{},errorLine:()=>{}};
@@ -103,8 +210,8 @@ const timeout=ms=>new Promise(resolve=>setTimeout(()=>resolve({timeout:true}),ms
       message=>enc.encode('[Error] '+message));
     const reader=stream.getReader();
     const first=await Promise.race([reader.read(),timeout(500)]);
-    assert.equal(first.timeout,undefined,'total deadline must wake pending reader');
-    assert.match(new TextDecoder().decode(first.value),/\[Error\]/);
+    assert.equal(first.timeout,undefined,'stall timeout must wake pending reader');
+    assert.match(new TextDecoder().decode(first.value),/\[Error\] stream stall timeout/);
     assert.equal((await reader.read()).done,true);assert.equal(controller.signal.aborted,true);
   }
   process.env['9R_ATTEMPT_DEADLINE_MS']='-1';

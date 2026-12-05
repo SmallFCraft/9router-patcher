@@ -139,7 +139,7 @@ assert.match(k({usage:{prompt_tokens:100,completion_tokens:2,cached_tokens:60,ca
 ''')
 
 
-@pytest.mark.parametrize("starting_state", ["clean", "prior-release", "interim", "interim-crlf"])
+@pytest.mark.parametrize("starting_state", ["clean", "prior-release", "interim", "interim-crlf", "previous", "first_content", "progress"])
 def test_stream_payload_upgrade_is_idempotent_and_reversible(catalog, tmp_path, monkeypatch, starting_state):
     previous = json.loads((Path(__file__).parent / "fixtures" / "streaming_05123.json").read_text(encoding="utf-8"))
     patches = [catalog[pid] for pid in ("empty-stream-fallback", "log-done-format", "peek-evidence-thinking-content-block-start")]
@@ -147,6 +147,8 @@ def test_stream_payload_upgrade_is_idempotent_and_reversible(catalog, tmp_path, 
     for key, patch in zip(("peek", "usage", "thinking"), patches):
         if starting_state == "prior-release":
             value = previous[key]
+        elif starting_state in ("previous", "first_content", "progress"):
+            value = previous["peek_" + starting_state] if key == "peek" else patch.replace
         elif starting_state == "interim":
             value = previous["peek_interim"] if key == "peek" else patch.replace
         else:
