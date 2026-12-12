@@ -4,4 +4,7 @@ jinja2>=3.1.6
 cryptography>=43.0.0
 python-multipart>=0.0.18
 # Keep the PEP 649 annotation fix introduced in 4.3.1; do not use 4.3.0.
-nuitka==4.4
+# 4.4.1 adds another annotate-function fix for Python 3.14, 4.4.2 a Windows
+# standard-handle fix for subprocesses; 4.4.3 only touches super() in the
+# outermost iterable of a comprehension on Python < 3.12.
+nuitka==4.4.3

@@ -287,7 +287,7 @@ python -X utf8 -m pytest tests/ -q -s
 
 Always pass `-s`: pytest's fd-capture on Windows clashes with subprocess handles, and without it more than 20 tests that spawn `node` or a subprocess fail with a spurious `WinError 6`. `-X utf8` avoids CP1252 decoding warnings.
 
-Verified 2026-12-12: **619 passed, 4 skipped** in about 1.5 minutes (Python 3.14.3, Nuitka 4.4, installed 9router 0.5.123; `tests/test_e2e_binary.py` was left out with `--ignore` because the executable in `dist/` had been built from an older catalogue — collected, it adds one skip when port `20129` is in use). Skips are environment-dependent — for example measurements pinned to another 9router build, or a chunk that is absent from the installed build.
+Verified 2026-12-12: **619 passed, 4 skipped** in about 1.5 minutes (Python 3.14.3, Nuitka 4.4.3, installed 9router 0.5.123; `tests/test_e2e_binary.py` was left out with `--ignore` because the executable in `dist/` had been built from an older catalogue — collected, it adds one skip when port `20129` is in use). Skips are environment-dependent — for example measurements pinned to another 9router build, or a chunk that is absent from the installed build.
 
 The suite covers stream / retry / cancel behaviour, migrations, the encrypted loader, ZIP export, the updater, the dashboard, the build pipeline and the client-identity patches. `tests/test_e2e_binary.py` boots `dist/9router-patch.exe`; it is skipped when port `20129` is already in use.
 

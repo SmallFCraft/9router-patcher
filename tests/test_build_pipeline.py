@@ -23,7 +23,7 @@ def test_requirements_file_exists_and_contains_deps():
                   "python-multipart"):  # Form() routes chết khi boot nếu thiếu (đo 2026-09-22)
         assert dep in text.lower()
     # Keep the compiler pin explicit; 4.3.0 had a PEP 649 annotation boot crash.
-    assert "nuitka==4.4" in text, "requirements.txt must pin Nuitka 4.4"
+    assert "nuitka==4.4.3" in text, "requirements.txt must pin Nuitka 4.4.3"
 
 
 
