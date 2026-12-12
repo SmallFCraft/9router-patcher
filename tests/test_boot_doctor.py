@@ -2,10 +2,11 @@
 import pytest
 from pathlib import Path
 from unittest.mock import patch, MagicMock
+import app_paths
 import boot_doctor
 
 def test_check_node_present(monkeypatch):
-    monkeypatch.setattr("shutil.which", lambda cmd: "C:\\Program Files\\nodejs\\node.exe" if "node" in cmd else "C:\\Program Files\\nodejs\\npm.cmd")
+    monkeypatch.setattr(app_paths, "which_on_path", lambda cmd: "C:\\Program Files\\nodejs\\node.exe" if "node" in cmd else "C:\\Program Files\\nodejs\\npm.cmd")
     with patch("subprocess.run") as mock_run:
         mock_run.return_value = MagicMock(returncode=0, stdout="v22.14.0\n")
         ok, msg = boot_doctor.check_node()
@@ -13,7 +14,7 @@ def test_check_node_present(monkeypatch):
         assert "v22.14.0" in msg
 
 def test_check_node_missing(monkeypatch):
-    monkeypatch.setattr("shutil.which", lambda cmd: None)
+    monkeypatch.setattr(app_paths, "which_on_path", lambda cmd: None)
     ok, msg = boot_doctor.check_node()
     assert ok is False
     assert "nodejs.org" in msg
@@ -60,7 +61,7 @@ def test_check_and_apply_patches_skips_when_router_older_than_target(monkeypatch
 def test_install_9router_builds_versioned_cmd_and_runs_it(monkeypatch):
     """install_9router ghim đúng 9router@<target>, không @latest."""
     import boot_doctor, engine, updater
-    monkeypatch.setattr(boot_doctor.shutil, "which", lambda *a, **k: "npm")
+    monkeypatch.setattr(app_paths, "which_on_path", lambda *a, **k: "npm")
     monkeypatch.setattr(updater, "pid_on_port", lambda port: None)
     cmds = []
 
@@ -80,7 +81,7 @@ def test_install_9router_builds_versioned_cmd_and_runs_it(monkeypatch):
 def test_install_9router_reports_tail_on_npm_failure(monkeypatch):
     """npm exit != 0 → msg chứa 3 dòng cuối (không còn mã exit trần trụi như 4294963214)."""
     import boot_doctor, updater
-    monkeypatch.setattr(boot_doctor.shutil, "which", lambda *a, **k: "npm")
+    monkeypatch.setattr(app_paths, "which_on_path", lambda *a, **k: "npm")
     monkeypatch.setattr(updater, "pid_on_port", lambda port: None)
     out = ["npm error code EBUSY\n", "npm error syscall rename\n", "npm error path E:\\x\n"]
 
@@ -112,7 +113,7 @@ def test_install_9router_stops_stack_first_and_restarts_after(monkeypatch):
     """EBUSY 2026-09-22: npm rename app/ fail khi router còn nghe port.
     install_9router phải tắt stack trước npm và bật lại sau (kể cả npm fail)."""
     import boot_doctor, updater
-    monkeypatch.setattr(boot_doctor.shutil, "which", lambda *a, **k: "npm")
+    monkeypatch.setattr(app_paths, "which_on_path", lambda *a, **k: "npm")
     monkeypatch.setattr(updater, "pid_on_port", lambda port: 1234 if port == 20128 else None)
     calls = []
     monkeypatch.setattr(updater, "stop_router_stack",
@@ -142,7 +143,7 @@ def test_install_9router_stops_stack_first_and_restarts_after(monkeypatch):
 def test_install_9router_skips_stack_when_nothing_listening(monkeypatch):
     """Không ai nghe port → không đụng stack."""
     import boot_doctor, updater
-    monkeypatch.setattr(boot_doctor.shutil, "which", lambda *a, **k: "npm")
+    monkeypatch.setattr(app_paths, "which_on_path", lambda *a, **k: "npm")
     monkeypatch.setattr(updater, "pid_on_port", lambda port: None)
     calls = []
     monkeypatch.setattr(updater, "stop_router_stack",

@@ -137,8 +137,13 @@ def test_load_patches_real_file(patches):
     # P82a-d peek-evidence-thinking added 2026-10-31 (structured peek chỉ tính text/tool,
     #   stream thinking-only bị giữ 45s/combo lớp)
     # P85/P86 usage-fresh-prompt added 2026-11-08 (claude→openai SSE converter đếm đôi cache_read)
+    # tools-cap-patchbay added 2026-12-12 (PatchBay: tối đa 32 tool, 400 invalid_tools)
+    # response-header-timeout + response-header-timeout-no-retry added 2026-12-12 (hai file,
+    #   nên là hai patch rời: engine cấm một nhóm nằm trên hai file)
+    # turn-window-xingchi added 2026-12-12 (Xingchi: tối đa 80 lượt model trong toàn bộ lịch sử,
+    #   400 session_turn_limit_exceeded; payload r1 -> r2 có entry trong engine._MIGRATIONS)
     # count parity with enc blob loader (test_engine_enc) — bump BOTH when adding a patch
-    assert len(patches) == 119
+    assert len(patches) == 129
     assert [p.order for p in patches] == sorted(p.order for p in patches)
     assert patches[0].id == "connect-timeout-180s"
     # P62/P63 use the 2.2.25-compatible User-Agent on AgentRouter.
@@ -148,6 +153,16 @@ def test_load_patches_real_file(patches):
     assert 'agentrouter.org' in by_id(patches, "openai-compatible-agentrouter-ua-executor").replace
     assert 'claude-cli/2.1.92 (external, cli)' in by_id(patches, "openai-compatible-agentrouter-ua-executor").replace
     assert 'https://api.xingchiapi.com' in by_id(patches, "openai-compatible-agentrouter-ua-executor").replace
+    # r2: Xingchi serves the same API on its apex and www origins too (exact-origin match).
+    xingchi_origins = ('https://api.xingchiapi.com', 'https://xingchiapi.com', 'https://www.xingchiapi.com')
+    for pid in ("openai-compatible-agentrouter-ua-executor", "transport-cli-ua-for-blocking-origins",
+                "transport-cli-ua-legacy-copy", "anthropic-compatible-xingchi-ua-executor"):
+        assert all(origin in by_id(patches, pid).replace for origin in xingchi_origins), pid
+    # r3: both transport copies stamp the WorkBuddy desktop client identity (one block each).
+    for pid in ("transport-cli-ua-for-blocking-origins", "transport-cli-ua-legacy-copy"):
+        replace = by_id(patches, pid).replace
+        assert replace.count('new URL(a).origin==="https://www.workbuddy.ai"') == 1, pid
+        assert '"User-Agent":"WorkBuddy/"+$v+" workbuddy-ai/"+$v+" CLI/"+$w' in replace, pid
     # P53 anchor lands on 0.5.104 build (8895.js ak max_tokens guard), 1 file, 1 occurrence
     assert by_id(patches, "openai-content-text-blocks-flatten").order == 53
     for a in ("id", "order", "group", "summary", "why", "find", "replace"):
@@ -162,8 +177,11 @@ def test_load_patches_real_file(patches):
         "sse-close-translate", "sse-close-passthrough", "gauge-guard", "gauge-flush-route",
     ]
     grouped = groups(patches)
-    # The WorkBuddy refresh handler and dispatcher form one additional atomic group.
-    assert len(grouped) == 98
+    # The WorkBuddy refresh handler and dispatcher form one additional atomic group;
+    # tools-cap-patchbay (2026-12-12) is its own standalone group, and so are the two
+    # response-header-timeout patches (anchor of a group must sit in one file) and
+    # turn-window-xingchi (two copies of the base executor, one standalone patch).
+    assert len(grouped) == 103
     assert [p.id for p in grouped["workbuddy-refresh"]] == ["workbuddy-refresh", "workbuddy-refresh-fn"]
     assert [p.id for p in grouped["workbuddy-tool-choice-string"]] == [
         "workbuddy-tool-choice-string", "workbuddy-named-tool-choice",
@@ -294,6 +312,223 @@ def test_apply_migrates_previous_payload_revision_in_place(patches, tmp_path):
     t2 = read(b2 / "wb.js")
     assert t2.count('"workbuddy":{flowType') == 1
     assert "platform=workbuddy-ai" in t2 and "expires_in:300" in t2
+
+
+def test_cli_ua_origin_list_migrates_already_patched_build(patches, tmp_path, monkeypatch):
+    """CLI-UA r2 widens the exact-origin list to Xingchi's apex and www origins. A build
+    patched with r1 carries the two-origin literal in both executors and every transport
+    copy. These are prefix inserts, so without the migration scan reads all four as
+    `clean` again and apply splices the new statement in front of the old one."""
+    ua = [by_id(patches, pid) for pid in (
+        "openai-compatible-agentrouter-ua-executor", "transport-cli-ua-for-blocking-origins",
+        "transport-cli-ua-legacy-copy", "anthropic-compatible-xingchi-ua-executor")]
+    [(old, new)] = [(o, n) for pid, o, n in engine._MIGRATIONS
+                    if pid == "transport-cli-ua-for-blocking-origins" and "xingchiapi.com" in n]
+    assert all(new in p.replace and old not in p.replace for p in ua)
+
+    def r1_build(name):
+        # r1-patched build: each patch's current payload with the two-origin literal
+        b = tmp_path / name
+        b.mkdir()
+        write(b, "executors.js", "\n".join(p.replace.replace(new, old) for p in (ua[0], ua[3])))
+        write(b, "transport_a.js", ua[1].replace.replace(new, old))
+        write(b, "transport_b.js", ua[2].replace.replace(new, old))
+        return b
+
+    ids = [p.id for p in ua]
+    b = r1_build("r1")
+    assert {state_for(scan(b, patches), p.id).state for p in ua} == {"clean"}
+    changed = apply(b, patches, ids=ids, check=ok_check())
+    assert set(changed) == {"executors.js", "transport_a.js", "transport_b.js"}
+    for name, hits in (("executors.js", 2), ("transport_a.js", 1), ("transport_b.js", 1)):
+        t = read(b / name)
+        assert old not in t and t.count(new) == hits, name      # rewritten, never duplicated
+    assert {state_for(scan(b, patches), p.id).state for p in ua} == {"applied"}
+    assert apply(b, patches, ids=ids, check=ok_check()) == []   # idempotent
+    # the same apply without the migration entry: both literals survive, stale r1 first
+    b2 = r1_build("r1_nomigration")
+    with monkeypatch.context() as mp:
+        mp.setattr(engine, "_MIGRATIONS", [m for m in engine._MIGRATIONS if m[0] != ids[1]])
+        apply(b2, patches, ids=ids, check=ok_check())
+    t = read(b2 / "transport_a.js")
+    assert t.count(old) == 1 and t.count(new) == 1
+
+
+def test_workbuddy_identity_block_migrates_already_patched_transport(patches, tmp_path, monkeypatch):
+    """The transport patches gained a WorkBuddy identity block between their AgentRouter/Xingchi
+    block and the anchor. A build patched before that still carries <first block><anchor>, which
+    reads as `clean`; without the seam rewrite apply splices a second copy of both blocks."""
+    transport = [by_id(patches, pid) for pid in ("transport-cli-ua-for-blocking-origins",
+                                                 "transport-cli-ua-legacy-copy")]
+    seam = {pid: (o, n) for pid, o, n in engine._MIGRATIONS
+            if 'new URL(a).origin==="https://www.workbuddy.ai"' in n}
+    [(xing_old, xing_new)] = [(o, n) for pid, o, n in engine._MIGRATIONS
+                              if pid == transport[0].id and "xingchiapi.com" in n]
+    assert set(seam) == {p.id for p in transport}
+    for p in transport:
+        assert seam[p.id][1] in p.replace, "seam migration drifted from the catalog"
+
+    def released_build(name):
+        # what machines patched by an earlier release carry: two-origin literal, no WorkBuddy block
+        b = tmp_path / name
+        b.mkdir()
+        for i, p in enumerate(transport):
+            o, n = seam[p.id]
+            write(b, f"t{i}.js", p.replace.replace(n, o).replace(xing_new, xing_old))
+        return b
+
+    ids = [p.id for p in transport]
+    b = released_build("upgrade")
+    assert {state_for(scan(b, patches), i).state for i in ids} == {"clean"}
+    assert set(apply(b, patches, ids=ids, check=ok_check())) == {"t0.js", "t1.js"}
+    for i, p in enumerate(transport):
+        assert read(b / f"t{i}.js") == p.replace          # exactly what a pristine apply writes
+        assert state_for(scan(b, patches), p.id).state == "applied"
+    assert apply(b, patches, ids=ids, check=ok_check()) == []   # idempotent
+    # the same apply without the seam migrations: both statements are spliced in a second time
+    b2 = released_build("no_seam_migration")
+    with monkeypatch.context() as mp:
+        mp.setattr(engine, "_MIGRATIONS", [m for m in engine._MIGRATIONS
+                                           if 'new URL(a).origin==="https://www.workbuddy.ai"' not in m[2]])
+        apply(b2, patches, ids=ids, check=ok_check())
+    t = read(b2 / "t0.js")
+    assert t.count('claude-cli/2.1.92 (external, cli)') == 2 and t.count("workbuddy.ai") == 1
+
+
+def test_request_shape_no_lock_migrates_already_patched_build(patches, tmp_path, monkeypatch):
+    """The 413 early return (order 126) also covers PatchBay's 400 invalid_tools /
+    too_many_messages (2026-12-12 10:10:59: 61 TOOL, key locked 5s, "all 1 accounts locked").
+    A build patched with r1 carries the old `if(413...)` in front of the anchor, which reads
+    as `clean`; without the rewrite apply splices the new statement in front of the stale one."""
+    p = by_id(patches, "payload-too-large-no-lock")
+    [(old, new)] = [(o, n) for pid, o, n in engine._MIGRATIONS if pid == p.id]
+    assert new in p.replace and old not in p.replace and p.replace.endswith(p.find)
+    assert "invalid_tools" in new and "too_many_messages" in new
+
+    def r1_build(name):
+        # what machines patched by an earlier release carry: the 413-only statement + anchor
+        b = tmp_path / name
+        b.mkdir()
+        write(b, "vk.js", "async function m(a,b,c,e=null){\n" + old + p.find + "\n}")
+        return b
+
+    b = r1_build("upgrade")
+    assert state_for(scan(b, patches), p.id).state == "clean"
+    assert apply(b, patches, ids=[p.id], check=ok_check()) == ["vk.js"]
+    assert read(b / "vk.js") == "async function m(a,b,c,e=null){\n" + p.replace + "\n}"   # exactly a pristine apply
+    assert state_for(scan(b, patches), p.id).state == "applied"
+    assert apply(b, patches, ids=[p.id], check=ok_check()) == []   # idempotent
+    # the same apply without the migration entry: the stale r1 statement stays in front
+    b2 = r1_build("no_migration")
+    with monkeypatch.context() as mp:
+        mp.setattr(engine, "_MIGRATIONS", [m for m in engine._MIGRATIONS if m[0] != p.id])
+        apply(b2, patches, ids=[p.id], check=ok_check())
+    t = read(b2 / "vk.js")
+    assert t.count("if(413===Number(b))return{shouldFallback:!1,cooldownMs:0};") == 1
+    assert t.count("/invalid_tools|too_many_messages/") == 1
+    # pristine build: apply inserts the current payload, the migration is a no-op
+    b3 = tmp_path / "pristine"
+    b3.mkdir()
+    write(b3, "vk.js", "async function m(a,b,c,e=null){\n" + p.find + "\n}")
+    assert apply(b3, patches, ids=[p.id], check=ok_check()) == ["vk.js"]
+    assert read(b3 / "vk.js") == read(b / "vk.js")
+
+
+def test_every_migration_still_targets_its_patch_payload(patches):
+    """_migrate_texts skips an entry whose `new` is no longer part of the patch payload —
+    silently. Machines patched by that earlier release would then read `dead anchor`."""
+    by = {p.id: p for p in patches}
+    for pid, old, new in engine._MIGRATIONS:
+        assert pid in by, pid
+        assert new in by[pid].replace, pid
+        assert old != new, pid
+
+
+def test_patchbay_cap_migrates_already_patched_build(patches, tmp_path, monkeypatch):
+    """r1 of tools-cap-patchbay only capped tools; r2 also slides the message window
+    (2026-12-12 14:26:08: 102 MSG -> 400 too_many_messages). A build patched with r1 carries
+    the old IIFE at the anchor, which is neither the new `replace` nor `find`: without the
+    rewrite it reads `dead anchor` and nothing can be applied."""
+    p = by_id(patches, "tools-cap-patchbay")
+    [(old, new)] = [(o, n) for pid, o, n in engine._MIGRATIONS if pid == p.id]
+    assert new == p.replace and '$m.slice(0,$s)' in new and '$m.slice(0,$s)' not in old
+    head = "(0,m.Z)({provider:this.provider,model:a,body:"
+    assert old.startswith(head) and new.startswith(head)     # rewritten in place at the anchor
+
+    def r1_build(name):
+        b = tmp_path / name
+        b.mkdir()
+        write(b, "server/chunks/7373.js", "async transformRequest(a,b,c,d){return x(this.provider,a,(0,n.c)(this.provider,a,e))," + old + "}")
+        return b
+
+    b = r1_build("upgrade")
+    assert state_for(scan(b, patches), p.id).state == "dead-anchor"
+    with monkeypatch.context() as mp:          # without the entry nothing is written
+        mp.setattr(engine, "_MIGRATIONS", [m for m in engine._MIGRATIONS if m[0] != p.id])
+        with pytest.raises(engine.PatchError, match="dead anchor"):
+            apply(b, patches, ids=[p.id], check=ok_check())
+    assert old in read(b / "server/chunks/7373.js")
+    assert apply(b, patches, ids=[p.id], check=ok_check()) == ["server/chunks/7373.js"]
+    assert read(b / "server/chunks/7373.js") == "async transformRequest(a,b,c,d){return x(this.provider,a,(0,n.c)(this.provider,a,e))," + p.replace + "}"
+    assert state_for(scan(b, patches), p.id).state == "applied"
+    assert apply(b, patches, ids=[p.id], check=ok_check()) == []   # idempotent
+    # pristine build: apply inserts the current payload, the migration is a no-op
+    b3 = tmp_path / "pristine"
+    b3.mkdir()
+    write(b3, "server/chunks/7373.js", "async transformRequest(a,b,c,d){return x(this.provider,a,(0,n.c)(this.provider,a,e))," + p.find + "}")
+    assert apply(b3, patches, ids=[p.id], check=ok_check()) == ["server/chunks/7373.js"]
+    assert read(b3 / "server/chunks/7373.js") == read(b / "server/chunks/7373.js")
+
+
+def test_soft_commit_migrates_every_earlier_watchdog_payload(patches, tmp_path, monkeypatch):
+    """empty-stream-fallback changed its payload again on 2026-12-12 (soft commit). A build
+    carrying ANY earlier revision is neither the new `replace` nor `find`, so every
+    _MIGRATIONS entry of this patch has to land on the current payload; otherwise such a
+    machine reads `dead anchor` and nothing can be applied. Five entries carry the five
+    rewritten fragments (the revision this machine ran until now), six carry whole payloads."""
+    p = by_id(patches, "empty-stream-fallback")
+    entries = [(o, n) for pid, o, n in engine._MIGRATIONS if pid == p.id]
+    fragments = [(o, n) for o, n in entries if len(n) < 500]
+    assert len(fragments) == 5 and len(entries) - len(fragments) == 6
+    assert all(n in p.replace for _, n in entries)
+    # list order matters: an older revision contains the old fragments too, so its
+    # whole-payload entry must run first or it never matches again
+    order = [len(n) < 500 for pid, _, n in engine._MIGRATIONS if pid == p.id]
+    assert order == [False] * 6 + [True] * 5
+    previous = p.replace
+    for old, new in fragments:                       # undo the change: the payload of 2.2.26.15
+        assert previous.count(new) == 1
+        previous = previous.replace(new, old)
+    assert previous != p.replace and "$need" not in previous
+
+    def build(name, payload):
+        b = tmp_path / name
+        b.mkdir()
+        write(b, "server/chunks/8895.js", "let a=1;" + payload + ";let b=2;")
+        return b
+
+    b = build("previous", previous)
+    assert state_for(scan(b, patches), p.id).state == "dead-anchor"
+    with monkeypatch.context() as mp:          # without the entries nothing is written
+        mp.setattr(engine, "_MIGRATIONS", [])
+        with pytest.raises(PatchError, match="dead anchor"):
+            apply(b, patches, ids=[p.id], check=ok_check())
+    assert previous in read(b / "server/chunks/8895.js")
+    assert apply(b, patches, ids=[p.id], check=ok_check()) == ["server/chunks/8895.js"]
+    assert state_for(scan(b, patches), p.id).state == "applied"
+    assert apply(b, patches, ids=[p.id], check=ok_check()) == []   # idempotent
+    # pristine build: apply inserts the current payload, the migrations are no-ops
+    fresh = build("pristine", p.find)
+    assert apply(fresh, patches, ids=[p.id], check=ok_check()) == ["server/chunks/8895.js"]
+    assert read(fresh / "server/chunks/8895.js") == read(b / "server/chunks/8895.js")
+    # every older whole-payload revision ends at the same bytes
+    for old, _ in (e for e in entries if len(e[0]) >= 500):
+        texts = {"x": "let a=1;" + old + ";let b=2;"}
+        assert engine._migrate_texts(texts, patches) == 1
+        assert texts["x"] == read(b / "server/chunks/8895.js")
+    # and the group still reverts to the clean anchor
+    assert revert(b, patches, p.id, ok_check()) == ["server/chunks/8895.js"]
+    assert read(b / "server/chunks/8895.js") == "let a=1;" + p.find + ";let b=2;"
 
 
 @pytest.mark.parametrize("revision", [0, 1])

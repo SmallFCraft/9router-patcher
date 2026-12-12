@@ -21,13 +21,15 @@ function headers(baseUrl, rawHeaders) {
   return h;
 }
 const cli = 'claude-cli/2.1.92 (external, cli)';
-for (const origin of ['https://agentrouter.org', 'https://api.xingchiapi.com']) {
+for (const origin of ['https://agentrouter.org', 'https://api.xingchiapi.com',
+                     'https://xingchiapi.com', 'https://www.xingchiapi.com']) {
   for (const ua of [undefined, 'node', 'actual-client/1.0']) {
     const raw = ua ? {'User-Agent': ua} : {};
     assert.equal(headers(origin + '/v1', raw)['User-Agent'], cli);
   }
 }
-for (const host of ['other.example', 'api.xingchiapi.com.evil.example', 'evil.example/api.xingchiapi.com'])
+for (const host of ['other.example', 'api.xingchiapi.com.evil.example', 'evil.example/api.xingchiapi.com',
+                    'xingchiapi.com.evil.example'])
   assert.equal(headers('https://' + host + '/v1', {'user-agent': 'actual-client/1.0'})['User-Agent'], undefined);
 """ % statement
     result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=15)
@@ -52,7 +54,8 @@ function run(provider, url, extra) {
   return h;
 }
 const uaKeys = h => Object.keys(h).filter(k => k.toLowerCase() === 'user-agent');
-for (const origin of ['https://agentrouter.org', 'https://api.xingchiapi.com']) {
+for (const origin of ['https://agentrouter.org', 'https://api.xingchiapi.com',
+                     'https://xingchiapi.com', 'https://www.xingchiapi.com']) {
   for (const extra of [{}, {'User-Agent': 'node'}, {'user-agent': 'actual-client/1.0'}]) {
     const h = run('anthropic-compatible-fixture', origin + '/v1/messages', extra);
     assert.deepEqual(uaKeys(h), ['User-Agent'], origin + ' ' + JSON.stringify(extra));
@@ -79,6 +82,7 @@ for (const provider of ['anthropic-compatible-fixture', 'openai-compatible-fixtu
                      'https://api.xingchiapi.com.evil.example/v1/messages',
                      'https://evil.example/api.xingchiapi.com/v1',
                      'http://api.xingchiapi.com/v1/messages',
+                     'http://xingchiapi.com/v1/messages',
                      'not-a-url'])
     assert.equal(run(provider, url, {'User-Agent': '9router'})['User-Agent'], '9router', url);
 """ % statement
@@ -160,7 +164,8 @@ const run = (url, init) => {
   %s
   return new Headers(b.headers);
 };
-for (const origin of ['https://agentrouter.org', 'https://api.xingchiapi.com']) {
+for (const origin of ['https://agentrouter.org', 'https://api.xingchiapi.com',
+                     'https://xingchiapi.com', 'https://www.xingchiapi.com']) {
   for (const url of [origin + '/v1/models', origin + '/v1/chat/completions', origin + '/v1/responses',
                      origin + '/v1/messages']) {
     for (const headers of [{}, {'User-Agent': '9router'}, {'user-agent': 'actual-client/1.0'}]) {
@@ -171,6 +176,7 @@ for (const origin of ['https://agentrouter.org', 'https://api.xingchiapi.com']) 
 const untouched = {'User-Agent': '9router'};
 assert.equal(run('https://other.example/v1/models', {headers: untouched}).get('user-agent'), '9router');
 assert.equal(run('https://api.xingchiapi.com.evil.example/v1/models', {headers: untouched}).get('user-agent'), '9router');
+assert.equal(run('https://xingchiapi.com.evil.example/v1/models', {headers: untouched}).get('user-agent'), '9router');
 assert.equal(run('https://evil.example/api.xingchiapi.com/v1', {headers: untouched}).get('user-agent'), '9router');
 assert.equal(run('not-a-url', {headers: untouched}).get('user-agent'), '9router');
 assert.deepEqual(untouched, {'User-Agent': '9router'}, 'init headers must not be mutated');
@@ -191,15 +197,73 @@ const run = (url, init) => {
   %s
   return new Headers(b.headers);
 };
-for (const origin of ['https://agentrouter.org', 'https://api.xingchiapi.com'])
+for (const origin of ['https://agentrouter.org', 'https://api.xingchiapi.com',
+                      'https://xingchiapi.com', 'https://www.xingchiapi.com'])
   for (const path of ['/v1/models', '/v1/chat/completions', '/v1/messages'])
     for (const headers of [{}, {'User-Agent': '9router'}])
       assert.equal(run(origin + path, {headers}).get('user-agent'), cli);
-for (const url of ['https://other.example/v1', 'https://api.xingchiapi.com.evil.example/v1'])
+for (const url of ['https://other.example/v1', 'https://api.xingchiapi.com.evil.example/v1',
+                   'https://xingchiapi.com.evil.example/v1'])
   assert.equal(run(url, {headers: {'User-Agent': '9router'}}).get('user-agent'), '9router');
 const orig = {'User-Agent': '9router'};
 run('https://agentrouter.org/v1', {headers: orig});
 assert.equal(orig['User-Agent'], '9router', 'caller headers must not be mutated');
+""" % statement
+    result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("patch_id", ["transport-cli-ua-for-blocking-origins",
+                                      "transport-cli-ua-legacy-copy"])
+def test_transport_stamps_workbuddy_client_identity_on_every_route(patch_id):
+    """WorkBuddy attributes usage to a client ("使用端") by UA / X-IDE-* / X-Product and
+    counts a request without them as no client at all. The router sends none of them, so
+    the transport stamps the international desktop client's identity on every request to
+    that one origin — chat, usage, token refresh and OAuth all pass through it."""
+    patch = next(p for p in engine.load_patches() if p.id == patch_id)
+    statement = patch.replace[:-len(patch.find)]
+    script = """
+const assert = require('node:assert/strict');
+const run = (url, init, ctx = null) => {
+  let a = url, b = init, c = ctx;
+  %s
+  return new Headers(b.headers);
+};
+const app = '5.11.7', cli = '2.176.0';
+const platform = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'darwin' : 'linux';
+const identity = {
+  'User-Agent': `WorkBuddy/${app} workbuddy-ai/${app} CLI/${cli}`,
+  'X-IDE-Type': 'WorkBuddy', 'X-IDE-Name': 'WorkBuddy', 'X-IDE-Version': app,
+  'X-Client-Version': app, 'X-Client-Platform': platform, 'X-Client-Product': 'workbuddy-ai',
+  'X-Product': 'SaaS'};
+const agent = {'X-Agent-Intent': 'craft', 'X-Agent-Purpose': 'conversation', 'X-Agent-Type': 'main'};
+// chat: the identity plus the conversation headers, on top of what the executor already set
+const chat = run('https://www.workbuddy.ai/v2/chat/completions',
+                 {headers: {Authorization: 'Bearer fixture', 'X-Conversation-ID': 'conv-1'}});
+for (const [name, value] of Object.entries({...identity, ...agent}))
+  assert.equal(chat.get(name), value, 'chat ' + name);
+assert.equal(chat.get('authorization'), 'Bearer fixture');
+assert.equal(chat.get('x-conversation-id'), 'conv-1');
+// the other routes on the same origin carry the identity only
+for (const path of ['/v2/billing/meter/get-user-resource', '/v2/plugin/auth/token/refresh',
+                    '/v2/plugin/auth/state?platform=workbuddy-ai']) {
+  const h = run('https://www.workbuddy.ai' + path, {headers: {'X-Refresh-Token': 'fixture'}});
+  for (const [name, value] of Object.entries(identity)) assert.equal(h.get(name), value, path + ' ' + name);
+  for (const name of Object.keys(agent)) assert.equal(h.get(name), null, path + ' must not carry ' + name);
+  assert.equal(h.get('x-refresh-token'), 'fixture');
+}
+// a header the operator configured for the provider is left alone
+const kept = run('https://www.workbuddy.ai/v2/chat/completions', {headers: {'User-Agent': 'override/1'}});
+assert.equal(kept.get('user-agent'), 'override/1');
+assert.equal(kept.get('x-ide-type'), 'WorkBuddy');
+// a relay hop, another origin and lookalike hosts stay untouched
+assert.equal(run('https://www.workbuddy.ai/v1/x', {headers: {}}, {vercelRelayUrl: 'https://relay'}).get('user-agent'), null);
+for (const url of ['https://www.workbuddy.ai.evil.example/v1', 'https://evil.example/www.workbuddy.ai',
+                   'http://www.workbuddy.ai/v1', 'not-a-url'])
+  assert.equal(run(url, {headers: {}}).get('user-agent'), null, url);
+// the AgentRouter / Xingchi rule in front of it is unchanged
+for (const origin of ['https://agentrouter.org', 'https://api.xingchiapi.com', 'https://xingchiapi.com'])
+  assert.equal(run(origin + '/v1/models', {headers: {}}).get('user-agent'), 'claude-cli/2.1.92 (external, cli)');
 """ % statement
     result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stderr

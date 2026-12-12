@@ -102,6 +102,19 @@ const run = async (status, body) => { writes.length = 0; warns.length = 0;
   assert.equal(big.writes.length, 0, '413: key must not be marked unavailable/locked: ' + JSON.stringify(big.writes));
   assert.equal(big.out.shouldFallback, false, '413: must not rotate to the next account');
   assert.equal(big.warns.length, 0, '413: no "locked" warning');
+  // --- PatchBay request-shape 400s (2026-12-12 10:10:59): every key is rejected alike
+  // ('tools' must be an array of at most 32 tools / at most 100 messages), yet the key was
+  // locked for 5s and the combo reported "all 1 accounts locked" before moving on
+  for (const [body, note] of [
+    ['{"error":{"message":"`tools` must be an array of at most 32 tools.","type":"invalid_request_error","code":"invalid_tools","param":"tools"}}', 'invalid_tools'],
+    ['{"error":{"message":"A request may contain at most 100 messages.","type":"invalid_request_error","code":"too_many_messages","param":"messages"}}', 'too_many_messages'],
+    ['[400]: {"error":{"code":"too_many_messages"}}', 'status-prefixed body'],
+    [{error: {code: 'invalid_tools'}}, 'error passed as an object']]) {
+    const r = await run(400, body);
+    assert.equal(r.writes.length, 0, note + ': key must not be marked unavailable/locked');
+    assert.equal(r.out.shouldFallback, false, note + ': must not rotate to the next account');
+    assert.equal(r.warns.length, 0, note + ': no "locked" warning');
+  }
   // --- every other status keeps its behaviour
   const rotate = async (status, body, note) => {
     const r = await run(status, body);
@@ -118,6 +131,12 @@ const run = async (status, body) => { writes.length = 0; warns.length = 0;
   await rotate(400, '{"error":{"code":"content-blocked"}}', '400 content-blocked');
   await rotate(500, 'internal error', '500');
   await rotate(503, 'upstream unavailable', '503');
+  // the two codes only short-circuit on a 400; neighbouring 400s still rotate
+  await rotate(500, '{"error":{"code":"invalid_tools"}}', '500 invalid_tools');
+  await rotate(503, '{"error":{"code":"too_many_messages"}}', '503 too_many_messages');
+  await rotate(400, '{"error":{"code":"invalid_request"}}', '400 invalid_request');
+  await rotate(400, '{"error":{"code":"context_length_exceeded"}}', '400 context_length_exceeded');
+  await rotate(400, 'invalid tools', '400 message without the code');
   // 402 on github is still a calendar-month lock
   assert.equal((await rotate(402, "you've reached your additional usage limit for your plan", '402')).out.shouldFallback, true);
   // --- no connection id / noauth: unchanged early return

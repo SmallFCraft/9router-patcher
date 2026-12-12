@@ -13,6 +13,7 @@ import http.client
 import ipaddress
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -35,8 +36,10 @@ if sys.platform == "win32":
     from ctypes import wintypes
 REGISTRY_HOST = "registry.npmjs.org"       # allowlist: the only outbound host this tool may use
 REGISTRY_PATH = "/9router/latest"
-NODE = shutil.which("node")
-NPM = shutil.which("npm.cmd") or shutil.which("npm")     # Windows: npm is a .cmd wrapper
+# PATH only, never the working directory (app_paths.which_on_path): exe double-click từ thư mục
+# tải về thì cwd = thư mục đó, một node.exe/npm.cmd bỏ chung chỗ làm patcher đọc nhầm `npm root -g`.
+NODE = app_paths.which_on_path("node")
+NPM = app_paths.which_on_path("npm.cmd") or app_paths.which_on_path("npm")     # Windows: npm is a .cmd wrapper
 # handle64.exe chỉ dùng khi có trên PATH hoặc file tồn tại thật; không hardcode đường dẫn chết.
 def _resolve_handle64() -> str | None:
     found = shutil.which("handle64") or shutil.which("handle")
@@ -529,8 +532,10 @@ def _default_router_cmd() -> str | None:
     if not NODE:
         return None
     server = engine.install_dir() / "app" / "custom-server.js"
-    return (f"{NODE} --dns-result-order=ipv4first --max-old-space-size=6144 "
-            f"{os.fspath(server)}")
+    # Nháy cả hai đường dẫn: chuỗi đi thẳng vào CreateProcess (shell=False), không ai bọc hộ.
+    # Dấu cách (C:\Program Files\nodejs, người dùng "DEll 7630") làm node nhầm script — chết
+    # MODULE_NOT_FOUND ngay (đo 2026-12-12).
+    return (f'"{NODE}" --dns-result-order=ipv4first --max-old-space-size=6144 "{server}"')
 
 
 def _real_pythonw() -> str | None:
@@ -643,9 +648,17 @@ def _kill_port(port: int, name: str, emit) -> bool:
         key = "router_cmd" if port == ROUTER_PORT else "headroom_cmd"
         stack[key] = cmdline
         _save_stack_cmdlines(stack)     # chụp TRƯỚC khi kill để Bật lại y nguyên
-    emit({"type": "line", "text": f"  taskkill /PID {pid} /T /F  ({name})"})
+    # Router bật qua `9router` CLI: cli.js là cha giám sát, con chết là nó spawn lại sau 1s.
+    # Phải tắt từ cha — taskkill /T cuốn luôn server con đang nghe cổng.
+    boss = _supervisor_pid(pid) if port == ROUTER_PORT else None
+    if boss:
+        emit({"type": "line",
+              "text": f"  9router chạy dưới cli.js giám sát (pid {boss}) — tắt cả cha, "
+                      f"không thì nó bật lại server sau 1s"})
+    target = boss or pid
+    emit({"type": "line", "text": f"  taskkill /PID {target} /T /F  ({name})"})
     try:
-        r = subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], shell=False,
+        r = subprocess.run(["taskkill", "/PID", str(target), "/T", "/F"], shell=False,
                            stdin=subprocess.DEVNULL, creationflags=SILENT_FLAGS,
                            capture_output=True, text=True, timeout=TASKKILL_TIMEOUT)
         emit({"type": "line",
@@ -684,6 +697,25 @@ def _launch_in_flight(port: int) -> bool:
     return True
 
 
+# Chữ ký lỗi fatal của Node/npm/cmd: dòng vị trí `<path>.js:<dòng>`, các loại Error, mã lỗi hệ thống.
+_FATAL_LINE = re.compile(
+    r"\.[cm]?js:\d+\s*$|\b\w*Error\b|Cannot find module|MODULE_NOT_FOUND|ERR_[A-Z0-9_]+"
+    r"|EADDRINUSE|EBUSY|EPERM|not recognized|không phải là lệnh")
+
+
+def _log_fatal_lines(logfile: Path, limit: int = 6) -> list[str]:
+    """Dòng lỗi cuối file log của process vừa spawn. "chưa nghe — xem log trong logs/" thì
+    không ai mở: đẩy nguyên nhân (SyntaxError, MODULE_NOT_FOUND, EADDRINUSE…) lên dashboard.
+    Chỉ lấy dòng khớp chữ ký lỗi — log đầy đủ có thể in cấu hình, URL kèm key."""
+    try:
+        tail = logfile.read_bytes()[-16384:]
+    except OSError:
+        return []
+    lines = (ln.strip() for ln in tail.decode("utf-8", "replace").splitlines())
+    hits = [ln for ln in lines if _FATAL_LINE.search(ln)]
+    return [ln[:220] for ln in hits[-limit:]]
+
+
 def _launch_port_cmd(kind: str, port: int, cmd: str, cwd: Path | None, emit,
                      wait: float = STACK_PORT_WAIT) -> bool:
     if pid_on_port(port) is not None:
@@ -696,6 +728,8 @@ def _launch_port_cmd(kind: str, port: int, cmd: str, cwd: Path | None, emit,
     emit({"type": "line", "text": f"  khởi động {kind} ở cổng {port}"})
     env = dict(os.environ)
     if kind == "router":
+        if cwd is not None:          # "nó tìm sai nguồn": nói ra patcher đang bật bản 9router ở đâu
+            emit({"type": "line", "text": f"  nguồn: {Path(cwd).parent}"})
         env = _build_router_env(env)
         emit({"type": "line", "text": f"  env PORT={ROUTER_PORT}"})
     try:
@@ -714,6 +748,9 @@ def _launch_port_cmd(kind: str, port: int, cmd: str, cwd: Path | None, emit,
     if up:
         with _LAUNCH_LOCK:
             _LAUNCHING.pop(port, None)
+    if not up:
+        for line in _log_fatal_lines(logfile):
+            emit({"type": "line", "text": f"  log: {line}"})
     emit({"type": "line",
           "text": f"  cổng {port}: {'ĐÃ LÊN' if up else 'chưa nghe — xem log trong logs/'}"})
     return up
@@ -723,11 +760,91 @@ def stop_router(emit) -> bool:
     return _kill_port(ROUTER_PORT, "9router", emit)
 
 
+def _split_cmdline(cmdline: str) -> list[str]:
+    """Tách command line theo đúng luật Windows (CommandLineToArgvW): token trong dấu nháy
+    giữ nguyên. `cmd.replace('"', " ").split()` băm gãy đường dẫn có dấu cách
+    (C:\\Users\\DEll 7630\\...) nên lệnh vừa chụp xong đã bị coi là bản cài cũ."""
+    if sys.platform != "win32":
+        return cmdline.split()
+    parse = ctypes.windll.shell32.CommandLineToArgvW
+    parse.restype = ctypes.POINTER(ctypes.c_wchar_p)
+    argc = ctypes.c_int()
+    argv = parse(cmdline, ctypes.byref(argc))
+    if not argv:
+        return cmdline.split()
+    try:
+        return [argv[i] for i in range(argc.value)]
+    finally:
+        ctypes.windll.kernel32.LocalFree(ctypes.cast(argv, ctypes.c_void_p))
+
+
+def _parent_pid(pid: int) -> int | None:
+    """PID của process cha, qua Toolhelp snapshot (native, không cần PowerShell). Số pid cha
+    là lúc process sinh ra, không cập nhật khi cha chết — caller phải kiểm lại command line
+    của nó trước khi tin."""
+    if sys.platform != "win32":
+        return None
+    pid = _valid_pid(pid)
+    if pid is None:
+        return None
+    from ctypes import wintypes
+
+    class _Entry(ctypes.Structure):                    # PROCESSENTRY32W
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+                    ("th32ProcessID", wintypes.DWORD), ("th32DefaultHeapID", ctypes.c_size_t),
+                    ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+                    ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", wintypes.LONG),
+                    ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260)]
+
+    k32 = ctypes.windll.kernel32
+    k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    k32.Process32FirstW.argtypes = k32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_Entry)]
+    snap = k32.CreateToolhelp32Snapshot(0x00000002, 0)            # TH32CS_SNAPPROCESS
+    if snap == wintypes.HANDLE(-1).value:                          # INVALID_HANDLE_VALUE
+        return None
+    try:
+        entry = _Entry()
+        entry.dwSize = ctypes.sizeof(_Entry)
+        parent, more = None, k32.Process32FirstW(snap, ctypes.byref(entry))
+        while more:
+            if entry.th32ProcessID == pid:
+                parent = entry.th32ParentProcessID or None
+                break
+            more = k32.Process32NextW(snap, ctypes.byref(entry))
+    finally:
+        k32.CloseHandle(snap)
+    return parent
+
+
+def _supervisor_pid(pid: int) -> int | None:
+    """PID của `cli.js` cha đang giám sát listener, None nếu không có.
+
+    Bật `9router` qua terminal hoặc tray thì cli.js là cha của server và tự spawn lại server
+    1s sau khi con chết != 0 (tryRestart của cli.js). Kill mỗi process nghe cổng = Tắt xong
+    nó hồi sinh liền. Chỉ tin khi command line của cha chạy một .js nằm TRONG install_dir —
+    ngoài đó không bao giờ đụng."""
+    parent = _parent_pid(pid)
+    if not parent or parent in (pid, os.getpid()):    # cha là chính patcher: không có giám sát
+        return None
+    cmdline = _process_cmdline(parent)
+    if not cmdline:
+        return None
+    for tok in _split_cmdline(cmdline):
+        if tok.lower().endswith(".js"):
+            script = Path(tok)
+            try:
+                script.relative_to(engine.install_dir())
+            except ValueError:
+                return None
+            return parent if script.name.lower() == "cli.js" else None
+    return None
+
+
 def _saved_router_cmd_stale(saved: str) -> bool:
     """Cmdline đã lưu chỉ dùng lại khi script .js của nó nằm TRONG install_dir hiện tại
     và tồn tại. Ngoài hai điều kiện đó = bản cài cũ (chưa patch) hoặc đã bị xóa —
     spawn nó thì bật bản cũ hoặc chết MODULE_NOT_FOUND (hồi quy 2026-11-08)."""
-    for tok in saved.replace('"', " ").split():
+    for tok in _split_cmdline(saved):
         if tok.lower().endswith(".js"):
             p = Path(tok)
             if not p.is_file():

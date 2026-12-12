@@ -100,6 +100,10 @@ def get_nuitka_cmd(output_dir: Path, fast: bool = False) -> list[str]:
         "yaml",           # chỉ cho starlette OpenAPI response
         "rich",           # pydantic lazy import in đẹp schema debug, app không dùng
         "pygments",       # rich kéo theo: 321 C source files (47% tổng khối lượng biên dịch!)
+        "email_validator",  # FastAPI import trần trong try/except cho EmailStr (app không dùng).
+                            # Máy nào cài email-validator + dnspython (thấy 2026-12-08) thì Nuitka
+                            # bám theo dns -> trio -> pytest -> numpy: 660/1465 module, exe phình
+                            # 18 -> 31 MB và build 8 -> 16 phút.
     ])
     # Máy 16 cores => cấp N-2 jobs để compile/check C files song song
     jobs = max(1, (os.cpu_count() or 4) - 2)

@@ -1,10 +1,10 @@
 """Offline behavior checks for the 0.5.123 catalog changes."""
 import json
-import shutil
 import subprocess
 
 import pytest
 
+import app_paths
 import engine
 
 
@@ -13,12 +13,21 @@ def catalog():
     return {p.id: p for p in engine.load_patches(engine.PATCHES_FILE)}
 
 
-def run_js(tmp_path, script):
-    node = shutil.which("node")
+def run_js(tmp_path, script, commit_bytes="0"):
+    """Run a CommonJS probe.
+
+    The catalogue hands nothing to the client until a stream has shown 16 KB of real
+    output (9R_STREAM_COMMIT_BYTES). The synthetic streams here are a few frames long
+    and were written for "commit on first content", so they pin that mode by default;
+    tests/test_soft_commit.py passes commit_bytes=None to exercise the real default."""
+    node = app_paths.which_on_path("node")
     if not node:
         pytest.skip("node not installed")
     probe = tmp_path / "probe.cjs"
-    probe.write_text('const assert=require("node:assert/strict");\n' + script, encoding="utf-8")
+    prelude = 'const assert=require("node:assert/strict");\n'
+    if commit_bytes is not None:
+        prelude += 'process.env["9R_STREAM_COMMIT_BYTES"] ??= %s;\n' % json.dumps(commit_bytes)
+    probe.write_text(prelude + script, encoding="utf-8")
     result = subprocess.run([node, str(probe)], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stderr or result.stdout
 

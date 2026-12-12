@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import collections
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -40,8 +39,8 @@ def clear_boot_logs() -> None:
     _BOOT_LOGS.clear()
 
 def check_node() -> tuple[bool, str]:
-    node = shutil.which("node")
-    npm = shutil.which("npm.cmd") or shutil.which("npm")
+    node = app_paths.which_on_path("node")
+    npm = app_paths.which_on_path("npm.cmd") or app_paths.which_on_path("npm")
     if not (node and npm):
         msg = "Thiếu Node.js hoặc npm. Vui lòng cài đặt bản LTS từ https://nodejs.org/"
         log_boot(f"ERROR: {msg}")
@@ -56,7 +55,7 @@ def check_node() -> tuple[bool, str]:
             log_boot(f"ERROR: {msg}")
             return False, msg
         msg = f"Node.js {ver} & npm sẵn sàng"
-        log_boot(f"OK: {msg}")
+        log_boot(f"OK: {msg} — {node}")     # hai bản Node trên một máy: boot.log phải gọi tên bản được dùng
         return True, msg
     except Exception as e:
         msg = f"Không kiểm tra được phiên bản Node.js: {e}"
@@ -102,7 +101,9 @@ def check_9router() -> tuple[bool, str]:
                     latest = ""
             if ver != "unknown" and latest and latest != ver:
                 msg += f" (npm có bản {latest} — vào Dashboard → cập nhật an toàn)"
-        log_boot(f"OK: {msg}")
+        # msg chỉ in tên thư mục ("9router") cho gọn UI; log ghi đủ đường dẫn để nhận ra
+        # patcher đang đọc nhầm bản cài (hai bản Node = hai `npm root -g`).
+        log_boot(f"OK: {msg} — {idir}")
         return True, msg
     except Exception:
         msg = "Chưa phát hiện gói 9router toàn cục"
@@ -176,7 +177,7 @@ def _stdin_is_tty() -> bool:
 
 
 def install_9router(on_output=None) -> tuple[bool, str]:
-    npm = shutil.which("npm.cmd") or shutil.which("npm")
+    npm = app_paths.which_on_path("npm.cmd") or app_paths.which_on_path("npm")
     if not npm:
         return False, "Không tìm thấy npm để cài đặt"
     target = getattr(engine, "target_version", lambda: "0.5.85")()

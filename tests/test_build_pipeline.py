@@ -50,14 +50,19 @@ def test_build_app_bundles_tray_icon_into_onefile():
 
 
 def test_build_app_skips_heavy_unused_deps():
-    """pygments (321 C files, 47% compile) + rich phải bị loại khỏi build."""
+    """pygments (321 C files, 47% compile) + rich phải bị loại khỏi build.
+
+    email_validator (2026-12-12): FastAPI chỉ import trong try/except cho EmailStr, app
+    không dùng. Máy có email-validator + dnspython thì Nuitka kéo theo dns -> trio ->
+    pytest -> numpy: 660/1465 module, exe 18 -> 31 MB, build 8 -> 16 phút."""
     cmd = build_app.get_nuitka_cmd(output_dir=Path("dist"))
     skip = next(a for a in cmd if a.startswith("--nofollow-import-to="))
     mods = skip.split("=", 1)[1].split(",")
-    for heavy in ("pygments", "rich"):
+    for heavy in ("pygments", "rich", "email_validator"):
         assert heavy in mods, f"{heavy} phải nằm trong nofollow để build không biên dịch nó"
-    for must_stay in ("click",):
-        assert must_stay not in mods, f"{must_stay} uvicorn import eager — loại là exe chết"
+    # the catalogue is decrypted in RAM at boot: cryptography must stay in the build
+    for must_stay in ("click", "cryptography", "orjson"):
+        assert must_stay not in mods, f"{must_stay} phải ở lại trong build — loại là exe chết"
 
 
 def test_build_app_fast_flag_disables_compression():

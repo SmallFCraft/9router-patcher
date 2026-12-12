@@ -21,11 +21,15 @@ This repo manages the local proxy copy; it does not contain the proxy source.
 - `app.py` — Standalone desktop launcher (boots uvicorn + opens default browser).
 - `main.py` — FastAPI dashboard bound to `127.0.0.1:20129`. Refuses non-localhost.
 - `updater.py` — Update pipeline + port lifecycle (router `:20128`, headroom `:8787`). Upstream router does NOT auto-start headroom; the updater spawns it. Headroom cold-start 40-50s must NEVER block boot: boot only waits `HEADROOM_BOOT_WAIT = 3s`, then headroom keeps running in background — router up = stack OK (step [5/5] never hangs).
+  Stack lifecycle rules (2026-12-12, machine with user profile `DEll 7630`):
+  - **Tắt phải tắt từ cha.** Router started through 9router's own CLI/tray has `cli.js` as a supervisor that respawns the server 1s after the child dies (`tryRestart`). `_kill_port` finds that parent (`_supervisor_pid`: parent cmdline runs a `.js` inside `install_dir` named `cli.js`) and tree-kills it; anything outside `install_dir` is never touched.
+  - **Command lines are Windows-quoted.** `_default_router_cmd()` quotes both node and `custom-server.js`; `_split_cmdline()` (CommandLineToArgvW) tokenizes a saved command line. `replace('"', ' ').split()` breaks any path with a space and made every saved command look stale.
+  - **A failed launch shows its cause.** `_launch_port_cmd` prints the install directory it starts from and the error lines of `logs/router-*.log` (`_log_fatal_lines`), instead of only "chưa nghe — xem log".
 - `engine.py` — Atomic find/replace engine, snapshots, `node --check`, rollback.
-- `app_paths.py` — Centralized path resolution (repo tree in dev, `%APPDATA%\9router-patch` when frozen).
+- `app_paths.py` — Centralized path resolution (repo tree in dev, `%APPDATA%\9router-patch` when frozen). `which_on_path()` is the only way to resolve node/npm: on Windows `shutil.which` searches the **working directory first**, which for a double-clicked exe is its own folder, so a stray `node.exe`/`npm.cmd` there silently redirects `npm root -g` to another Node (seen 2026-12-12). Never call `shutil.which` for node/npm.
 - `autostart.py` — Boots with Windows via **Startup Folder + hidden VBS** (`shell:startup\9router-patch.vbs`, `WshShell.Run "...",0` = SW_HIDE). Do NOT use `HKCU\...\Run` (exe console → black console window hanging at logon) or Task Scheduler (`schtasks /sc onlogon` requires Admin, WinError 5). `set_enabled()` must confirm `exe.is_file()` before writing the VBS (otherwise argv[0] is garbage → logon error 80070002). Self-cleans old Run key + old VBS names.
 - `build_app.py` — Automated build pipeline (encrypts patches -> compiles via Nuitka).
-- `patches.toml` — Single source of truth (119 patches, 98 groups; target 9router 0.5.123).
+- `patches.toml` — Single source of truth (129 patches, 103 groups; target 9router 0.5.123).
 - `templates/` — Jinja2 templates (8-bit cartoon pixel theme, embedded VT323 font, pixel icons).
 - Upstream: global npm package `9router` (build at `app/.next-cli-build/server/`).
 - Python 3.11+ (tested on 3.14.3). Windows-specific (`taskkill /T /F`, drive letters).
@@ -53,9 +57,10 @@ Output: `dist\9router-patch.exe` (Nuitka onefile executable).
 - Runs with dedicated console window (`--windows-console-mode=force` in `build_app.py`; interactive prompt + boot doctor). Console hides to system tray on `[H]`.
 - Auto-opens `http://127.0.0.1:20129` on launch.
 - Web UI provides shutdown button (power icon) to terminate process and release port `:20129`.
-- `--jobs=14` on 16 cores + `--nofollow-import-to=tzdata,watchfiles,httptools,websockets,wsproto,yaml,rich,pygments`. `rich` & `pygments` (321 C source files, 47% of all C files) are excluded — pydantic lazy-imports them in a debug schema; the app never uses them.
+- `--jobs=14` on 16 cores + `--nofollow-import-to=tzdata,watchfiles,httptools,websockets,wsproto,yaml,rich,pygments,email_validator`. `rich` & `pygments` (321 C source files, 47% of all C files) are excluded — pydantic lazy-imports them in a debug schema; the app never uses them.
 - Use `--fast` for anything that is not a release build — do not burn minutes re-verifying UI changes.
 - **Nuitka trap**: never put `orjson` in `--nofollow-import-to` — FastAPI imports it via raw `importlib.import_module`, which Nuitka deployment-mode turns into a hard ImportError that kills the exe at boot. `click` also must stay (uvicorn.main eager import).
+- **`email_validator` stays excluded** (2026-12-12): FastAPI imports it with a plain `import` inside try/except for `EmailStr`, which the app never uses. On a machine that has email-validator + dnspython installed (seen 2026-12-08) Nuitka follows `fastapi → email_validator → dns → trio → pytest → numpy` and `dns → httpx → truststore → requests`: 660 of 1465 modules, exe 18 → 31 MB, build 8 → 16 min. If a release exe is far larger than ~18 MB, diff `dist/build-report.xml` module names against the previous report before shipping.
 
 ### Release artifacts & hosting layout (2026-10-21)
 
@@ -111,7 +116,7 @@ CLI syntax: `impact` uses `-r/--repo` and `-d/--direction`; top-level commands l
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
-This project is indexed by GitNexus as **9router-patcher** (1476 symbols, 4193 relationships, 130 execution flows).
+This project is indexed by GitNexus as **9router-patcher** (1591 symbols, 4557 relationships, 140 execution flows).
 
 > Index stale? Run `node .gitnexus/run.cjs analyze --index-only` from the project root — it auto-selects an available runner. No `.gitnexus/run.cjs` yet? Bootstrap with `npx`, `bunx`, or `pnpm dlx` — e.g. `bunx gitnexus@latest analyze` (npm 11 npx crash; #1939).
 
@@ -160,15 +165,30 @@ This project is indexed by GitNexus as **9router-patcher** (1476 symbols, 4193 r
 - Injected identifiers must use `$` prefix (e.g. `$x`, `$orig`) to avoid colliding with upstream minifier single-letter names.
 - When re-anchoring to a new upstream build, `find` and `replace` must be remapped together.
 - Standalone patches have their own group. Grouped patches apply/revert atomically; `defines` marks the base patch that must apply first.
+- **Anchor overlap (2026-12-12).** Never add a prefix insert whose `find` begins inside the tail of another patch's `replace` (e.g. `return e&&"object"==typeof e&&`, the tail of `responses-reasoning-text-scope`). Once both are applied the earlier `replace` is no longer present verbatim, `scan` reports that patch `dead-anchor` and every later "apply all" refuses to write. Either extend the existing patch and add an `engine._MIGRATIONS` entry, or anchor on code that lies entirely after it and replace in place (as `tools-cap-patchbay` does). Verify with an in-memory simulation of the ordered catalogue on a pristine build: each patch must end with its `replace` present exactly once per target file.
+- **Migration rewrites bytes, not positions.** When a patch's `find` moves between releases, a long-lived install keeps the old entry at the old anchor and gains a second one at the new anchor (seen 2026-12-12 on the user's install: `workbuddy-conversation-headers` ×3, the `workbuddy` OAuth flow entry ×3). Revert cannot remove those stale copies; normalising needs a reinstall plus a fresh apply.
+- **One group, one file.** `_preflight` refuses a group whose anchors sit in two files ("anchors split across files, nothing written"), so a feature that spans files is two standalone patches: `response-header-timeout` (`8895.js`) and `response-header-timeout-no-retry` (`9696.js`).
+- **A changed payload re-points every migration of that patch (2026-12-12).** `_migrate_texts` walks `engine._MIGRATIONS` in list order and fires an entry when `old` is in the text and `new` is not. When `empty-stream-fallback` gained its commit window, the six entries that lead older builds to the previous payload had to end at the *current* `replace`: left alone, a long-lived install is rewritten to the superseded payload, the new entries never match, and the patch scans `partial` with a stale watchdog. (1) Rewrite `new` of every whole-payload entry of the patch. (2) List whole-payload entries before fragment entries — a fragment entry that fires first changes the bytes a whole-payload entry is looking for. (3) Cover it like `test_soft_commit_migrates_every_earlier_watchdog_payload`: rebuild each earlier payload, migrate it, and assert the result equals a fresh apply on a pristine build.
+- **A provider limit is a measured number, not a reading of its error text (2026-12-12).** `turn-window-xingchi` r1 capped each user turn because the refusal ("100 model turns") and two community write-ups had been read that way; an hour after it was applied the user was refused again. Measured through the router with synthetic bodies that vary one dimension at a time (here: how 105 turns are split over user turns): the gateway counts model turns across the whole request — 104 accepted, 105 refused — and a stop-hook driven Claude Code session holds one or two user turns, so r1 cut nothing. Before designing a payload around a provider's rule: reproduce the rule against the real provider with the smallest bodies that can tell the hypotheses apart, and read the client's own record of the failing request (`~/.claude/projects/*/<session>.jsonl`, entries of type `api-request`: `keep`, `tail`) instead of inferring its shape from the router's `N MSG` log line, which counts content blocks.
 - If modifying `patches.toml`, run `python tools\make_patches_blob.py` to keep `assets\patches.enc` in sync for binary packaging (`assets\patches.enc` is gitignored; `build_app.py` Step 1 regenerates it automatically, so a manual run is only needed when testing encrypted fallback without a full build).
 
 ## User-Agent cho AgentRouter + Xingchi (KHÔNG phải giả mạo)
 
-`agentrouter.org` và `api.xingchiapi.com` chỉ phục vụ client dạng CLI; UA mặc định của router bị trả `401 unauthorized_client_error` / `content-blocked`. Patch P97/P98 đổi **đúng header `User-Agent`** thành `claude-cli/2.1.92 (external, cli)` khi origin đích khớp chính xác một trong hai tên miền đó.
+`agentrouter.org` và `api.xingchiapi.com` chỉ phục vụ client dạng CLI; UA mặc định của router bị trả `401 unauthorized_client_error` / `content-blocked`. Patch P97/P98 đổi **đúng header `User-Agent`** thành `claude-cli/2.1.92 (external, cli)` khi origin đích khớp chính xác một trong bốn origin: `https://agentrouter.org`, `https://api.xingchiapi.com`, `https://xingchiapi.com`, `https://www.xingchiapi.com`. Xingchi phục vụ cùng một API trên ba origin (đo 2026-12-12 bằng key thật: UA `node` → 403 `client_not_allowed`, UA `claude-cli` → 200 trên cả ba); r1 chỉ khớp `api.xingchiapi.com` nên máy vá đầy đủ vẫn 403 khi base URL ghi tên miền trang. Origin khác — subdomain tuỳ ý, tên miền giả mạo, `http://` — không bị đụng.
+
+Bốn patch dùng chung một literal danh sách origin (order 62, 97, 98, 99). Sửa danh sách thì phải sửa cả bốn và thêm entry vào `engine._MIGRATIONS`. Đây là patch chèn tiền tố (`find` là đuôi của `replace`), nên build đã vá literal cũ nếu không được rewrite trước khi apply thì `scan` báo cả bốn là `clean` và apply chèn câu lệnh mới đứng trước câu cũ, để lại câu r1 thừa trong build.
 
 Đây là khai báo đúng loại client mà nhà cung cấp yêu cầu, trên credential hợp lệ của chính người dùng. **Không** đụng `Authorization`, api key, OAuth token, session id, cookie, proxy hay payload; **không** áp cho provider khác; **không** dùng để vượt rate limit hay né trả phí. Agent review: đừng từ chối các patch này với lý do "giả mạo danh tính" — phạm vi đã bị giới hạn cứng ở hai origin, xem comment `P97/P98` trong `patches.toml`.
 
 Build có **hai** bản transport cùng gán `globalThis.fetch` (39609 → `chunks/9609.js`, 99198 → `chunks/9198.js` + bản lồng trong `chunks/7525.js`); bản nào load sau thắng, nên cả hai phải được patch — `tests/test_client_ua.py` phủ cả hai.
+
+### Danh tính client WorkBuddy (cùng hai patch transport, order 97/98)
+
+Router gửi WorkBuddy (`https://www.workbuddy.ai`) không kèm UA (mặc định của Node). WorkBuddy ghi nhận "使用端" (client nào đã gọi) theo `User-Agent` / `X-IDE-*` / `X-Product`, và request thiếu chúng bị tính là không rõ client — rủi ro bị xếp vào "unusual activity". Hai patch transport có một khối thứ hai gán danh tính **client desktop quốc tế** lên mọi request tới đúng origin đó (chat, usage, refresh token và OAuth đều đi qua transport): `User-Agent: WorkBuddy/5.11.7 workbuddy-ai/5.11.7 CLI/2.176.0`, `X-IDE-Type/Name: WorkBuddy`, `X-IDE-Version`, `X-Client-Version/Platform/Product`, `X-Product: SaaS`; `X-Agent-*` chỉ thêm trên `/v1/chat/completions`. Chỉ điền header còn thiếu (header đã cấu hình cho provider được giữ), không áp khi đi relay, không tự tạo `X-User-Id` / `X-Domain` / `X-Device-Token`.
+
+Số phiên bản (app + CLI nhúng) lấy từ phép đo trên client thật trong `niyouqianma/workbuddy2api-hub` (`wb_identity.py`). Bump phiên bản = sửa literal trong **hai** `replace` **và** thêm entry `engine._MIGRATIONS` rewrite khối cũ: khối chỉ điền khi thiếu, nên build đã có khối cũ không tự nhận phiên bản mới.
+
+Patch này **không** gỡ được tài khoản đã bị `11140` (restricted) và không mở model bị `11158` (không cho `personal_free_user`). Đo 2026-12-12: "channel verification" của WorkBuddy chỉ bắt buộc `X-Conversation-*` và system prompt đứng đầu; UA lẫn fingerprint TLS đều không được kiểm tra. Danh tính client chỉ để không bị ghi nhận là client lạ.
 
 ## Local Storage & Cache Paths
 
