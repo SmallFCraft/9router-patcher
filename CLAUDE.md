@@ -29,7 +29,7 @@ This repo manages the local proxy copy; it does not contain the proxy source.
 - `app_paths.py` — Centralized path resolution (repo tree in dev, `%APPDATA%\9router-patch` when frozen). `which_on_path()` is the only way to resolve node/npm: on Windows `shutil.which` searches the **working directory first**, which for a double-clicked exe is its own folder, so a stray `node.exe`/`npm.cmd` there silently redirects `npm root -g` to another Node (seen 2026-12-12). Never call `shutil.which` for node/npm.
 - `autostart.py` — Boots with Windows via **Startup Folder + hidden VBS** (`shell:startup\9router-patch.vbs`, `WshShell.Run "...",0` = SW_HIDE). Do NOT use `HKCU\...\Run` (exe console → black console window hanging at logon) or Task Scheduler (`schtasks /sc onlogon` requires Admin, WinError 5). `set_enabled()` must confirm `exe.is_file()` before writing the VBS (otherwise argv[0] is garbage → logon error 80070002). Self-cleans old Run key + old VBS names.
 - `build_app.py` — Automated build pipeline (encrypts patches -> compiles via Nuitka).
-- `patches.toml` — Single source of truth (129 patches, 103 groups; target 9router 0.5.123).
+- `patches.toml` — Single source of truth (131 patches, 105 groups; target 9router 0.5.123).
 - `templates/` — Jinja2 templates (8-bit cartoon pixel theme, embedded VT323 font, pixel icons).
 - Upstream: global npm package `9router` (build at `app/.next-cli-build/server/`).
 - Python 3.11+ (tested on 3.14.3). Windows-specific (`taskkill /T /F`, drive letters).
@@ -116,7 +116,7 @@ CLI syntax: `impact` uses `-r/--repo` and `-d/--direction`; top-level commands l
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
-This project is indexed by GitNexus as **9router-patcher** (1591 symbols, 4557 relationships, 140 execution flows).
+This project is indexed by GitNexus as **9router-patcher** (1711 symbols, 4982 relationships, 150 execution flows).
 
 > Index stale? Run `node .gitnexus/run.cjs analyze --index-only` from the project root — it auto-selects an available runner. No `.gitnexus/run.cjs` yet? Bootstrap with `npx`, `bunx`, or `pnpm dlx` — e.g. `bunx gitnexus@latest analyze` (npm 11 npx crash; #1939).
 

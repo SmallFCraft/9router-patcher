@@ -4,19 +4,19 @@ Authoritative rules live in [CLAUDE.md](CLAUDE.md). Read it first; this file is 
 
 ## Quick Reference
 
-- **Test Suite**: `python -X utf8 -m pytest tests/ -q -s` (611 passed, 4 skipped — verified 2026-12-12 with `--ignore=tests/test_e2e_binary.py`; collected, that module adds one skip when port 20129 is busy). `tests/test_e2e_binary.py` only runs when port 20129 is free, and then boots `dist\9router-patch.exe` — its boot doctor applies pending patches to the real install and restarts the router, so never leave a freshly built exe in `dist/` with unapplied patches and then run the suite.
+- **Test Suite**: `python -X utf8 -m pytest tests/ -q -s` (619 passed, 4 skipped — verified 2026-12-12 with `--ignore=tests/test_e2e_binary.py`; collected, that module adds one skip when port 20129 is busy). `tests/test_e2e_binary.py` only runs when port 20129 is free, and then boots `dist\9router-patch.exe` — its boot doctor applies pending patches to the real install and restarts the router, so never leave a freshly built exe in `dist/` with unapplied patches and then run the suite.
 - **External executables**: resolve node/npm with `app_paths.which_on_path()`, never `shutil.which` (on Windows it searches the working directory first — the exe's own folder when double-clicked).
-- **Engine Tests**: `python -X utf8 -m pytest tests/test_engine.py -q -s` (138 passed, 2 skipped)
+- **Engine Tests**: `python -X utf8 -m pytest tests/test_engine.py -q -s` (139 passed, 2 skipped)
 - **Autostart**: `shell:startup\9router-patch.vbs` (wscript ẩn); không dùng Run key / schtasks (xem [CLAUDE.md](CLAUDE.md))
 - **Build Executable**: `python build_app.py` -> `dist\9router-patch.exe` (publish ~18 MB zstd; dev loop: add `--fast`)
 - **Dashboard Port**: `127.0.0.1:20129` (local-only, CSRF-guarded)
 - **GitNexus Repo**: `--repo 9router-patcher` on every call (16 repos indexed; bare tool names `impact`/`context`/`query`/`detect_changes` — never `gitnexus_*` prefix. CLI: prefer `npx gitnexus` / explicit `node E:\Apps\npm-global\node_modules\gitnexus\dist\cli\index.js`; PATH `gitnexus.CMD` is stale 1.6.4-rc.48)
-- **Patches**: `patches.toml` single source (129 patches, 103 groups); after edit run `python tools\make_patches_blob.py`
+- **Patches**: `patches.toml` single source (131 patches, 105 groups); after edit run `python tools\make_patches_blob.py`
 
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
-This project is indexed by GitNexus as **9router-patcher** (1591 symbols, 4557 relationships, 140 execution flows).
+This project is indexed by GitNexus as **9router-patcher** (1711 symbols, 4982 relationships, 150 execution flows).
 
 > Index stale? Run `node .gitnexus/run.cjs analyze --index-only` from the project root — it auto-selects an available runner. No `.gitnexus/run.cjs` yet? Bootstrap with `npx`, `bunx`, or `pnpm dlx` — e.g. `bunx gitnexus@latest analyze` (npm 11 npx crash; #1939).
 

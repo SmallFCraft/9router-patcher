@@ -28,13 +28,14 @@ This repository does **not** contain the proxy. It manages a locally installed c
 - **`main.py`** — FastAPI dashboard (binds `127.0.0.1:20129`): provider / key / combo overview, live usage stats, patch apply and revert, an update job with a live console.
 - **`updater.py`** — update pipeline and stack lifecycle: version probe → lock probe → dry-run anchor gate → stop stack → `npm install` → re-apply patches → restart. Owns the router (`:20128`) and Headroom (`:8787`) processes.
 - **`engine.py`** — the patch engine: loads `patches.toml`, scans the installed build, applies and reverses find-and-replace patches atomically with per-operation backups, `node --check` verification and automatic rollback. Pure data and filesystem — no HTTP.
-- **`patches.toml`** — the single source of truth for all patches (currently 129), each measured byte-exact against one specific build of `9router`.
+- **`patches.toml`** — the single source of truth for all patches (currently 131), each measured byte-exact against one specific build of `9router`.
 
 ## Features
 
 - **Dashboard** — providers, keys and combos at a glance, live usage, per-group patch state, logs, and a guided update job.
-- **Patch engine** — 129 byte-exact patches in 103 groups. Groups apply and revert atomically; a build that already carries an older payload revision is migrated in place.
+- **Patch engine** — 131 byte-exact patches in 105 groups. Groups apply and revert atomically; a build that already carries an older payload revision is migrated in place.
 - **Stream watchdog** — a first-content deadline, a semantic idle budget, a bounded terminal drain, client-cancel propagation and a bounded Responses reader. Nothing reaches the client until a stream has produced 16 KB of real output, so one that stalls or drops before that falls back to the next combo model instead of failing the session.
+- **JSON requests** — a non-stream answer is assembled from SSE, so a stream that breaks before it is complete has sent nothing: the request is retried once on the same account, and a key is no longer locked for 30 s over a dropped connection.
 - **Failover** — transient upstream errors fall back to the next account or combo model with a short lock, instead of aborting the request or locking a key.
 - **Provider request limits** — a request stays inside a provider's hard limits without touching the client's own history: PatchBay receives at most 32 tools and 100 messages, Xingchi at most the 80 newest model turns of the whole request.
 - **Provider compatibility** — WorkBuddy as a first-class provider (OAuth, token refresh, quota), CLI-only endpoints such as AgentRouter and Xingchi, and Responses / Anthropic format fixes.
@@ -204,11 +205,12 @@ Changing a patch whose `replace` was already released also needs an entry in `en
 
 ### Patch catalogue
 
-129 patches in 103 groups. The table lists the families; every patch has its own `summary` and `why` in [`patches.toml`](patches.toml).
+131 patches in 105 groups. The table lists the families; every patch has its own `summary` and `why` in [`patches.toml`](patches.toml).
 
 | Family | What it covers | Examples |
 |--------|----------------|----------|
 | Streaming reliability | Close SSE after terminal events, hold output until the stream has proven itself, retry an empty pre-content stream once, propagate client cancel, bound the Responses reader | `sse-close-translate`, `empty-stream-fallback`, `precontent-retry-once`, `stream-controller-bind-client`, `responses-read-reader` |
+| JSON requests | A non-stream request whose upstream stream breaks is retried once on the same account; a dropped connection locks the key for 5 s; `response.incomplete` goes back to the combo without locking a key or rotating accounts | `responses-read-classify`, `disconnect-fast-recover`, `responses-incomplete-no-rotate` |
 | Response header budget | A streaming request waits at most 120 s for response headers and then fails once, without retrying the same URL | `response-header-timeout`, `response-header-timeout-no-retry` |
 | Failover and error classification | Transient upstream errors fall back with a 5 s lock instead of aborting; `413` never locks a key | `service-error-*`, `4xx-rotate-instead-of-abort`, `payload-too-large-no-lock` |
 | Provider request limits | Keep a request inside a provider's hard limits: PatchBay receives at most the first 32 tools and at most 100 messages (system prompts plus the newest ones); Xingchi receives at most the 80 newest model turns of the whole request, whatever its user turns; a request the provider cannot accept never locks the key | `tools-cap-patchbay`, `turn-window-xingchi`, `payload-too-large-no-lock` |
@@ -231,6 +233,7 @@ Changing a patch whose `replace` was already released also needs an entry in `en
 - **Client cancel** — a disconnected client (`499`) stops the combo immediately and is logged as `ABORTED`, not as an upstream error.
 - **Idle diagnostics** — when the idle budget expires, one `STREAM_IDLE` line reports raw upstream chunks / bytes and converted output chunks / bytes for that request.
 - **Encrypted reasoning** — a rejected encrypted-reasoning item permits at most one cleaned retry on the same account. Encrypted reasoning and dependent function-call IDs are removed while plain reasoning, tool-call data and the caller's original body are preserved. An unfixable or repeated rejection returns directly without locking or rotating accounts.
+- **JSON requests** — the router asks the provider for SSE and assembles a non-stream answer itself, so nothing reaches the client before the whole response is read. When that read breaks (a reset connection, a stream that ends before completion, an upstream failure event) the request is retried once on the same account inside `9R_JSON_RETRY_BUDGET_MS`; a dropped connection then locks the key for 5 s instead of 30 s. A `response.incomplete` is a property of the request, not of the key: it is neither retried nor sent to the other accounts of the same model. The failure line carries the upstream's frame, byte and content counts.
 
 First-event logs record kind, elapsed time and provider / model, never prompt or thinking text.
 
@@ -246,6 +249,7 @@ All optional. They are read by the patched router process.
 | `9R_STREAM_COMMIT_BYTES` | `16384` | Text, thinking and tool frames a stream must produce before anything is forwarded to the client. Below it, a stall or a dropped connection falls back to the next combo model. `<=0` forwards from the first content; off when the progress budget is off. |
 | `9R_STREAM_PROGRESS_TIMEOUT_MS` | `240000` | Semantic idle budget, inside the commit window and again after commit; heartbeat and empty deltas do not reset it. `<=0` disables the budget and the commit window (output is forwarded from the first content), not the fixed 5 s terminal drain or the raw-chunk stall guard. |
 | `9R_ATTEMPT_DEADLINE_MS` | `240000` | Maximum idle gap between upstream chunks; for a non-stream Responses conversion, the total read budget. `<=0` disables this cap, not the stall or progress watchdogs. |
+| `9R_JSON_RETRY_BUDGET_MS` | `120000` | How long after its start a non-stream request may still be retried once on the same account after its upstream stream broke. Streaming requests keep their 30 s limit. `<=0` disables the retry. |
 | `9R_ERRBODY_TIMEOUT_MS` | `8000` | Maximum time spent reading a non-2xx response body. |
 | `9R_RESPONSE_HEADER_TIMEOUT_MS` | `120000` | Longest wait for the response headers of a streaming request. On expiry the request fails once and the combo moves on; the same URL is not retried. `<=0` disables it. |
 | `FETCH_CONNECT_TIMEOUT_MS` | `180000` | Executor timer that covers connect and response headers (raised from 60 s by `connect-timeout-180s`). When it fires, the same URL is tried three more times before the request fails. |
@@ -272,7 +276,7 @@ Upload both side by side to the hosting root (`https://phmyhu1710.dev/update/9ro
 Runtime properties of the executable:
 
 - **Zero install for recipients** — double-click, and it boots the dashboard on `127.0.0.1:20129` and opens the default browser.
-- **Source protection** — all 129 patches are AES-256-GCM encrypted into the binary at build time and decrypted in RAM only. Plaintext `patches.toml` is never unpacked to `%TEMP%`.
+- **Source protection** — all 131 patches are AES-256-GCM encrypted into the binary at build time and decrypted in RAM only. Plaintext `patches.toml` is never unpacked to `%TEMP%`.
 - **Headroom is optional** — boot waits at most 3 s for it and lets it finish starting in the background.
 
 ## Testing
@@ -283,7 +287,7 @@ python -X utf8 -m pytest tests/ -q -s
 
 Always pass `-s`: pytest's fd-capture on Windows clashes with subprocess handles, and without it more than 20 tests that spawn `node` or a subprocess fail with a spurious `WinError 6`. `-X utf8` avoids CP1252 decoding warnings.
 
-Verified 2026-12-12: **611 passed, 4 skipped** in about 1.5 minutes (Python 3.14.3, Nuitka 4.4, installed 9router 0.5.123; `tests/test_e2e_binary.py` was left out with `--ignore` because the executable in `dist/` had been built from an older catalogue — collected, it adds one skip when port `20129` is in use). Skips are environment-dependent — for example measurements pinned to another 9router build, or a chunk that is absent from the installed build.
+Verified 2026-12-12: **619 passed, 4 skipped** in about 1.5 minutes (Python 3.14.3, Nuitka 4.4, installed 9router 0.5.123; `tests/test_e2e_binary.py` was left out with `--ignore` because the executable in `dist/` had been built from an older catalogue — collected, it adds one skip when port `20129` is in use). Skips are environment-dependent — for example measurements pinned to another 9router build, or a chunk that is absent from the installed build.
 
 The suite covers stream / retry / cancel behaviour, migrations, the encrypted loader, ZIP export, the updater, the dashboard, the build pipeline and the client-identity patches. `tests/test_e2e_binary.py` boots `dist/9router-patch.exe`; it is skipped when port `20129` is already in use.
 
@@ -302,7 +306,7 @@ config.py          update host, target 9router version, intervals
 console_ui.py      console rendering (spinner, progress, status line)
 engine.py          patch engine: scan / apply / revert, backups, node --check, migrations
 main.py            FastAPI dashboard (127.0.0.1:20129)
-patches.toml       129 patches / 103 groups (single source of truth)
+patches.toml       131 patches / 105 groups (single source of truth)
 self_update.py     self-update from version.json
 tray.py            system tray icon and menu
 updater.py         update pipeline + stack lifecycle (ports 20128 / 8787)
@@ -317,6 +321,10 @@ tools/             make_patches_blob.py (encrypter), export_patches.py (Node pan
 Backups live **outside** the repository (default `<repo-parent>/9router-backups/`). They are byte-exact snapshots used for rollback, never executed, and are kept out of the tree so that repo-wide security scanners do not flag them.
 
 ## What's new
+
+### 2.2.26.19
+
+- **A JSON request whose upstream stream breaks is retried on the same account instead of locking the key for 30 s** — at 19:07:48 on 12 December the side call Claude Code issues after a turn (2 messages, `stream:false`) went to Xingchi, the upstream held the socket for 89 s and reset it. The router asks for SSE and assembles such an answer itself, so nothing had reached the client; still the converter replied one generic `502 Failed to convert streaming response to JSON`, the retry knew only errors that start with `upstream` and arrive within 30 s, the key was locked for 30 s and the combo moved to another model. The router logs of 5–12 December hold 20 such conversions on 5 connections: 11 × `response.incomplete`, 4 × `Upstream request failed`, two × `Upstream service temporarily unavailable`, `Upstream response stream was interrupted`, a capacity message and one reset. The reader now tags what broke and the converter returns a status, a code and the reason. A reset or a stream that ends early is retried once on the same account inside `9R_JSON_RETRY_BUDGET_MS` (120 s, because a JSON request can take a minute to fail) and locks the key for 5 s when it fails again. `response.incomplete` — reasoning that used up the output budget — is handed back to the combo before any key state is written, so the next model answers instead of the other accounts of the same one; on 10 December four accounts of one provider failed that way in a row, 22–53 s each. Streaming requests are unchanged. The failure line now reports how many frames, bytes and content events the upstream had sent before the break, which the non-stream path never recorded. A build patched by 2.2.26.18 is rewritten in place — three payloads in two files, then two new patches — and ends byte-identical to a fresh apply.
 
 ### 2.2.26.18
 

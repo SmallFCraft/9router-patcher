@@ -142,8 +142,10 @@ def test_load_patches_real_file(patches):
     #   nên là hai patch rời: engine cấm một nhóm nằm trên hai file)
     # turn-window-xingchi added 2026-12-12 (Xingchi: tối đa 80 lượt model trong toàn bộ lịch sử,
     #   400 session_turn_limit_exceeded; payload r1 -> r2 có entry trong engine._MIGRATIONS)
+    # disconnect-fast-recover + responses-incomplete-no-rotate added 2026-12-12 (request JSON:
+    #   mất kết nối thì khoá 5s, response.incomplete thì không xoay account)
     # count parity with enc blob loader (test_engine_enc) — bump BOTH when adding a patch
-    assert len(patches) == 129
+    assert len(patches) == 131
     assert [p.order for p in patches] == sorted(p.order for p in patches)
     assert patches[0].id == "connect-timeout-180s"
     # P62/P63 use the 2.2.25-compatible User-Agent on AgentRouter.
@@ -180,8 +182,9 @@ def test_load_patches_real_file(patches):
     # The WorkBuddy refresh handler and dispatcher form one additional atomic group;
     # tools-cap-patchbay (2026-12-12) is its own standalone group, and so are the two
     # response-header-timeout patches (anchor of a group must sit in one file) and
-    # turn-window-xingchi (two copies of the base executor, one standalone patch).
-    assert len(grouped) == 103
+    # turn-window-xingchi (two copies of the base executor, one standalone patch), and so are
+    # disconnect-fast-recover and responses-incomplete-no-rotate (request JSON failures).
+    assert len(grouped) == 105
     assert [p.id for p in grouped["workbuddy-refresh"]] == ["workbuddy-refresh", "workbuddy-refresh-fn"]
     assert [p.id for p in grouped["workbuddy-tool-choice-string"]] == [
         "workbuddy-tool-choice-string", "workbuddy-named-tool-choice",
@@ -531,9 +534,10 @@ def test_soft_commit_migrates_every_earlier_watchdog_payload(patches, tmp_path, 
     assert read(b / "server/chunks/8895.js") == "let a=1;" + p.find + ";let b=2;"
 
 
-@pytest.mark.parametrize("revision", [0, 1])
+@pytest.mark.parametrize("revision", [0, 1, 2])
 def test_precontent_retry_payload_migrates_and_keeps_first_content_tail(patches, tmp_path, revision):
-    """The live build carries the previous retry payload right before first-content-next-model.
+    """The live build carries the previous retry payload right before first-content-next-model
+    (revision 2 is 2.2.26.18, whose JSON requests had no retry).
     apply must rewrite it in place (never splice), leave that neighbour intact, and revert
     back to the clean anchor; a pristine build gets the current payload directly."""
     p = by_id(patches, "precontent-retry-once")
