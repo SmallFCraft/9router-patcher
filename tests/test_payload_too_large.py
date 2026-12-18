@@ -5,14 +5,26 @@ import subprocess
 import pytest
 
 import engine
+from test_catalog_05123 import require_target_build
 
 # 413 from the reported incident: {"error":{"message":"openai_error","type":"bad_response_status_code",...}}
 TOO_LARGE = '{"error":{"message":"openai_error","type":"bad_response_status_code","param":"","code":"bad_response_status_code"}}'
-_VK_HEAD = "async function m(a,b,c,e=null,i=null,k=null){"
+_CLASSIFIER_MODULE = "12557:(a,b,c)=>{"
+_COOLDOWN_MODULE = "3662:(a,b,c)=>{"
+_VK_HEAD = "async function r(a,b,c,d=null,f=null,i=null){"
+_VK_TAIL = "async function s(a,b,c=null){"
 
 
-def _installed_chunk(name: str) -> str:
-    return (engine.build_dir() / "server" / "chunks" / name).read_text(encoding="utf-8")
+def _installed_chunk(anchor: str) -> str:
+    """The first server chunk (sorted) that holds the anchor. Chunks are renamed and modules
+    are moved or inlined between builds (the classifier: 7187.js -> 11 callers on 0.6.1; the
+    lock function: 874.js -> 8271.js), so never a file name."""
+    require_target_build()
+    for f in sorted((engine.build_dir() / "server" / "chunks").glob("*.js")):
+        text = f.read_text(encoding="utf-8")
+        if anchor in text:
+            return text
+    raise AssertionError(f"no server chunk holds {anchor!r}")
 
 
 def _run_node(script: str, marker: str) -> None:
@@ -37,14 +49,15 @@ def _cut(source: str, start: str, end: str) -> str:
 
 def _classifier(source: str) -> str:
     """The installed status classifier hk (module 12557), verbatim."""
-    body = _cut(source, "function e(a=0){", 'function g(a){if(!a)return"";')
+    module = source[source.index(_CLASSIFIER_MODULE):]
+    body = _cut(module, "function e(a=0){", 'function g(a){if(!a)return"";')
     assert "function f(a,b,c=0,g=null){" in body and body.count("function ") == 2, body[:80]
     return body
 
 
 def _cooldown_table(source: str) -> str:
     """The installed cooldown/error declarations of module 3662 (d e f g h i=[...]), verbatim."""
-    module = source.index("3662:(a,b,c)=>{")
+    module = source.index(_COOLDOWN_MODULE)
     start = source.index("let d={400:{", module)
     array = source.index("i=[", start)
     depth, end = 0, None
@@ -63,7 +76,7 @@ def _cooldown_table(source: str) -> str:
 
 def _lock_fn(source: str) -> str:
     """The installed account-lock function vk (module 80238), verbatim."""
-    return _cut(source, _VK_HEAD, "async function n(a,b,c=null){")
+    return _cut(source, _VK_HEAD, _VK_TAIL)
 
 
 def test_payload_too_large_never_locks_or_rotates_accounts():
@@ -74,26 +87,25 @@ def test_payload_too_large_never_locks_or_rotates_accounts():
     413 la loi cua BODY, khong cua key: phai tra ketqua ve ngay, khong khoa key, de combo
     chuyen model ke tiep. Moi trang thai khac giu nguyen hanh vi (429/401/403/400/5xx)."""
     patches = {p.id: p for p in engine.load_patches(engine.PATCHES_FILE)}
-    classifier = _classifier(_applied(_installed_chunk("7187.js"), patches["4xx-rotate-instead-of-abort"]))
-    table = _cooldown_table(_installed_chunk("2840.js"))
-    lock = _lock_fn(_applied(_installed_chunk("874.js"), patches["payload-too-large-no-lock"]))
+    classifier = _classifier(_applied(_installed_chunk(_CLASSIFIER_MODULE), patches["4xx-rotate-instead-of-abort"]))
+    table = _cooldown_table(_installed_chunk(_COOLDOWN_MODULE))
+    lock = _lock_fn(_applied(_installed_chunk(_VK_HEAD), patches["payload-too-large-no-lock"]))
     script = r"""
 const assert = require('node:assert/strict');
 const TOO_LARGE = @@TOO_LARGE@@;
 // the installed cooldown/error table (module 3662), verbatim
 const d = eval(@@TABLE@@);
 const f = Function('d', @@CLASSIFIER@@ + ';return f')(d);
-const h = {rs: provider => provider};
+const j = {rs: provider => provider};
 const rows = [{id: 'key-1', name: 'Key 1', backoffLevel: 0}, {id: 'key-2', name: 'Key 2', backoffLevel: 0}];
 const writes = [], warns = [];
 const d0 = {
   getProviderConnections: async () => structuredClone(rows),
   updateProviderConnection: async (id, patch) => { writes.push({id, patch}); },
 };
-const j = {warn: (...a) => warns.push(a.join(' '))};
-const g = {fh: 3600000};
-const k = Promise.resolve();
-const vk = Function('d', 'f', 'g', 'h', 'j', 'k', 'const m = (' + @@LOCK@@ + ');return m')(d0, {hk: f, S5: (model, ms) => ({[model ? 'modelLock_' + model : 'modelLock___all']: new Date(Date.now() + ms).toISOString()}), Bl: () => false, Qo: () => '', kJ: () => null}, g, h, j, k);
+const n = {warn: (...a) => warns.push(a.join(' '))};
+const h = {fh: 3600000};
+const vk = Function('e', 'g', 'h', 'j', 'n', 'const r = (' + @@LOCK@@ + ');return r')(d0, {hk: f, S5: (model, ms) => ({[model ? 'modelLock_' + model : 'modelLock___all']: new Date(Date.now() + ms).toISOString()}), Bl: () => false, Qo: () => '', kJ: () => null}, h, j, n);
 const run = async (status, body) => { writes.length = 0; warns.length = 0;
   return {out: await vk('key-1', status, body, 'openai-compatible-chat-x', null, null), writes: [...writes], warns: [...warns]}; };
 (async () => {

@@ -15,17 +15,14 @@ same wrapper now slides the message window: leading system prompts plus the newe
 messages, at most 100 in total, opened on a user turn so no tool result is orphaned and
 no assistant(tool_calls) -> tool pair is split. payload-too-large-no-lock still returns
 at once for the codes the router cannot avoid (tested in tests/test_payload_too_large.py)."""
-from test_reasoning_scope import _JD, _applied, _executor_methods, _installed_chunk, _run_node
+from test_reasoning_scope import _JD, _TRANSFORM_HEAD, _applied, _executor_methods, _installed_chunk, _run_node
 
 import engine
 
 
 def test_tools_are_capped_to_32_only_for_patchbay():
     patches = {p.id: p for p in engine.load_patches(engine.PATCHES_FILE)}
-    # the installed chunk may still carry r1 of the cap: normalise it exactly like a real apply
-    texts = {"7373.js": _installed_chunk("7373.js")}
-    engine._migrate_texts(texts, list(patches.values()))
-    source = texts["7373.js"]
+    source = _installed_chunk(_TRANSFORM_HEAD)          # 5330.js on 0.6.1, found by its anchor
     source = _applied(source, patches["openai-compatible-agentrouter-ua-executor"])
     source = _applied(source, patches["responses-reasoning-text-scope"])      # same function, earlier order
     source = _applied(source, patches["tools-cap-patchbay"])
@@ -38,6 +35,7 @@ const h = {jD: Function('a', 'b', 'return (' + JD + ')(a, b)')};
 const n = {c: (provider, model, body) => body};
 const seen = [];
 const m = {Z: ({body}) => (seen.push(body), body)};   // 86724: what the transport hook receives
+const o = {_3: body => body};                          // 55399: claude-format quirk pass (0.6.1)
 class Stub {
   constructor(provider = 'openai-compatible-fixture') { this.provider = provider; this.config = {}; }
   applyNousAttribution(a, b) { return b; }

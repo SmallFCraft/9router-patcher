@@ -205,8 +205,8 @@ def test_stall_inside_the_window_moves_to_the_next_combo_model(catalog, tmp_path
         if patch.find in combo and patch.replace not in combo:
             combo = combo.replace(patch.find, patch.replace)
     run_js(tmp_path, "const peek=" + peek_source(catalog) + ";\nconst makeGuard=(()=>{const d={xM:1000},e={s:()=>{},T:false};" + guard + ";return {f,g}})();\n" + combo + r''';
-const n={Cf:100},i={JA:new Set()},k={},j={},B=new Map(),e={},v={};
-const d={hk:status=>({shouldFallback:status===504,cooldownMs:0})},g={Xh:model=>({provider:model.split('/')[0]})};
+const o={Cf:100},j={JA:new Set()},l={},k={},C=new Map(),f={},w={};
+const d={hk:status=>({shouldFallback:status===504,cooldownMs:0})},h={Xh:model=>({provider:model.split('/')[0]})};
 const enc=new TextEncoder(),frame=x=>'data: '+JSON.stringify(x)+'\n\n';
 const good=frame({choices:[{delta:{content:'OK'}}]})+'data: [DONE]\n\n';
 process.env['9R_STREAM_PROGRESS_TIMEOUT_MS']='150';
@@ -215,7 +215,7 @@ const stalled=()=>new ReadableStream({start(c){for(const t of ['Okay,','the user
 const watchdog=setTimeout(()=>{throw Error('combo never rotated')},4000);
 (async()=>{
   const calls=[];
-  const response=await G({body:{},models:['one/A','two/B','three/C'],comboStrategy:'fallback',autoSwitch:false,
+  const response=await H({body:{},models:['one/A','two/B','three/C'],comboStrategy:'fallback',autoSwitch:false,
     log:{info:()=>{},warn:()=>{}},handleSingleModel:async(_,model)=>{
       calls.push(model);
       const sse={'content-type':'text/event-stream'};

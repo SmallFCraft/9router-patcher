@@ -5,23 +5,26 @@ from pathlib import Path
 import pytest
 
 import engine
-from test_catalog_05123 import catalog, run_js
+from test_catalog_05123 import catalog, require_target_build, run_js
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def _pipeline_source(catalog):
+    require_target_build()
     guard = json.loads((FIXTURES / "retry_05123.json").read_text(encoding="utf-8"))["guard"]
     for patch in catalog.values():
         if patch.find in guard and patch.replace not in guard:
             guard = guard.replace(patch.find, patch.replace)
     peek = catalog["empty-stream-fallback"].replace.split("let $pk=", 1)[1].rsplit(";return await $pk(", 1)[0]
     chunks = engine.build_dir() / "server" / "chunks"
+    # The 0.6.3 stream registry (module 90332, 9777.js) keeps the 0.6.1 local names.
+    reg = "ar(f.h.OPENAI,f.h.CLAUDE,null,"
     source = (chunks / "9777.js").read_text(encoding="utf-8")
-    helpers = source[source.index('let ag="proxy_";'):source.index("aq(f.h.OPENAI,f.h.CLAUDE,null,")]
-    start = source.index("aq(f.h.OPENAI,f.h.CLAUDE,null,") + len("aq(f.h.OPENAI,f.h.CLAUDE,null,")
+    helpers = source[source.index('let ah="proxy_";'):source.index(reg)]
+    start = source.index(reg) + len(reg)
     claude = source[start:source.index("),c(32546)", start)]
-    registry = source[source.index("function as(a,b,c,d)"):source.index("function av(){}")]
+    registry = source[source.index("function at(a,b,c,d)"):source.index("function aw(){}")]
     return (
         "const ROOT=" + json.dumps(str(chunks)) + ";\nconst peek=" + peek
         + ";\nconst makeGuard=(()=>{const d={xM:360000},e={s(){},T:false};"
@@ -50,12 +53,12 @@ function req(id){
 }
 req.d=(exports,defs)=>{for(const key in defs)Object.defineProperty(exports,key,{get:defs[key],enumerable:true})};
 const registry=(()=>{
-  const f=req(14170),k=req(43698),g=req(17242),ae=req(44090),af=req(26922),
-    ad=req(44236),j=req(60210),i={},o=req(9024);
+  const f=req(14170),k=req(43698),g=req(17242),af=req(44090),ag=req(26922),
+    ae=req(44236),j=req(60210),i={},o=req(9024);
   let e=new Map;
-  function aq(a,b,request,stream){if(stream)e.set(`${a}:${b}`,stream)}
-''' + helpers + "\naq(f.h.OPENAI,f.h.CLAUDE,null," + claude + ");\n" + registry + r'''
-  return {Y8:as,Ws:au,kz:aq};
+  function ar(a,b,request,stream){if(stream)e.set(`${a}:${b}`,stream)}
+''' + helpers + "\n" + reg + claude + ");\n" + registry + r'''
+  return {Y8:at,Ws:av,kz:ar};
 })();
 external[90332]=registry;
 req(4845);

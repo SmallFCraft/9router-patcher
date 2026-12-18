@@ -25,9 +25,9 @@ assert.equal(f(404,'The requested model was not found.').cooldownMs,5000);
 def test_account_guard_precedes_plan_and_reset_overrides(catalog, tmp_path):
     p=catalog['service-error-account-guard']
     run_js(tmp_path, r'''
-const f={hk:()=>({shouldFallback:false})},h={rs:x=>x};
+const g={hk:()=>({shouldFallback:false})},j={rs:x=>x};
 let lookedUp=0;
-async function lock(){const p={backoffLevel:0},b=402,c="you've reached your additional usage limit for your plan",e='github',k=Date.now()+100000;
+async function lock(){const o={backoffLevel:0},b=402,c="you've reached your additional usage limit for your plan",d='github',i=Date.now()+100000;let k,l,m;
 let '''+p.replace+r'''
 lookedUp++;return {shouldFallback:true};}
 (async()=>{assert.equal((await lock()).shouldFallback,false);assert.equal(lookedUp,0)})();
@@ -38,10 +38,10 @@ def test_chat_refresh_workbuddy_uses_own_dispatcher(catalog, tmp_path):
     p=catalog['workbuddy-chat-refresh']
     run_js(tmp_path, r'''
 let legacy=0,workbuddy=0;
-const q={gx:{UNAUTHORIZED:401,FORBIDDEN:403}};
-const a4={noAuth:false,refreshCredentials:async()=>{legacy++;return {accessToken:'intl'}}};
-const k={qZ:fn=>fn(),$B:async(provider,credentials)=>{assert.equal(provider,'workbuddy');assert.equal(credentials.refreshToken,'fixture');workbuddy++;return {accessToken:'wb'}}};
-async function run(aw,status){const as={status},c={refreshToken:'fixture'},d=null;
+const r={gx:{UNAUTHORIZED:401,FORBIDDEN:403}};
+const a6={noAuth:false,refreshCredentials:async()=>{legacy++;return {accessToken:'intl'}}};
+const l={qZ:fn=>fn(),$B:async(provider,credentials)=>{assert.equal(provider,'workbuddy');assert.equal(credentials.refreshToken,'fixture');workbuddy++;return {accessToken:'wb'}}};
+async function run(ay,status){const au={status},c={refreshToken:'fixture'},d=null;
 '''+p.replace+r'''
 return a}catch(e){throw e}return null;}
 (async()=>{
@@ -62,9 +62,9 @@ const g={v_:()=>{},th:()=>{rewrites++;return {'User-Agent':'rewritten'}}},n=()=>
 '''+p.replace+r'''
 return b;}
 (async()=>{
-const b=await G('https://agentrouter.org/v1',{headers:{'User-Agent':'claude-cli/1.0.0'},$9rClientIdentity:true});
+const b=await H('https://agentrouter.org/v1',{headers:{'User-Agent':'claude-cli/1.0.0'},$9rClientIdentity:true});
 assert.equal(b.headers['User-Agent'],'claude-cli/1.0.0');assert.equal(rewrites,0);
-await G('https://other.invalid/',{headers:{'User-Agent':'claude-cli/1.0.0'}});assert.equal(rewrites,1);
+await H('https://other.invalid/',{headers:{'User-Agent':'claude-cli/1.0.0'}});assert.equal(rewrites,1);
 })();
 ''')
 
@@ -73,7 +73,7 @@ def test_compatible_executor_disallows_header_redirects(catalog,tmp_path):
     p=catalog['client-metadata-destination-guard']
     run_js(tmp_path,r'''
 const f={proxyAwareFetch:async(url,options)=>options};
-async function run(provider){const t='https://agentrouter.org/v1',v={'User-Agent':'fixture'},a='{}',z=null,c=null,l=null;
+async function run(provider){const t='https://agentrouter.org/v1',v={'User-Agent':'fixture'},c='{}',z=null,k=null,l=null;
 return await (async()=>{
 return await (function(){return '''+p.replace+r''';}).call({provider});
 }).call({provider})}
@@ -115,7 +115,7 @@ def test_non_sse_success_status_becomes_nonretryable_protocol_failure(catalog,tm
     p = catalog['non-sse-protocol-status']
     upstream = catalog['non-sse-failure-metadata']
     run_js(tmp_path, r'''
-async function run(status){const a={status},b='fixture',c='model',N='text/html',d='<html>Login</html>',f='Login required',G={handleError:()=>{}},L=null,K=null;
+async function run(status){const a={status},b='fixture',c='model',O='text/html',d='<html>Login</html>',f='Login required',G={handleError:()=>{}},M=null,K=null;
 let '''+p.replace+r'''K,'test'):null,G?.'''+upstream.replace+r'''}
 (async()=>{
 for(const status of [200,201,204]){const r=await run(status);assert.equal(r.response.ok,false);assert.equal(r.response.status,502);assert.equal(r.status,502);assert.match(r.error,/upstream_protocol_error/)}
@@ -127,7 +127,98 @@ assert.equal((await run(403)).response.status,403);
 def test_quota_reset_cannot_override_denied_classifier(catalog, tmp_path):
     patch = catalog['service-error-reset-classifier']
     run_js(tmp_path, r'''
-async function decide(y,allowed){const B='antigravity',b={connectionId:'fixture'},u={status:429,error:'fixture'},C='model',z=Date.now();let checks=0;
+async function decide(K,allowed){const C='antigravity',b={connectionId:'fixture'},B={status:429,error:'fixture'},D='model',L=Date.now();let checks=0;
 const f={vk:async()=>{checks++;return {shouldFallback:allowed}}};if('''+patch.replace+r'''return [true,checks]}return [false,checks]}
 (async()=>{assert.deepEqual(await decide(true,false),[false,1]);assert.deepEqual(await decide(true,true),[true,1])})();
+''')
+
+
+def test_workbuddy_quota_refresh_uses_workbuddy_dispatcher_for_normal_and_forced(catalog, tmp_path):
+    patch = catalog["workbuddy-quota-refresh-dispatch"]
+    assert "refreshCredentials(g,console,c)" in patch.find
+    run_js(tmp_path, r'''
+let legacy=0,workbuddy=0;
+const h={$B:async(provider,credentials,log)=>{assert.equal(provider,'workbuddy');assert.equal(credentials.refreshToken,'fixture-refresh');workbuddy++;return {accessToken:'wb'}}};
+const e={needsRefresh:()=>true,refreshCredentials:async()=>{legacy++;return {accessToken:'legacy'}}};
+async function refresh(a,b=false,c=null){const g={refreshToken:a.refreshToken};if(b||e.needsRefresh(g)){''' + patch.replace + r''';return j}return {connection:a,refreshed:false}}
+(async()=>{
+  assert.equal((await refresh({provider:'workbuddy',refreshToken:'fixture-refresh'})).accessToken,'wb');
+  assert.equal((await refresh({provider:'workbuddy',refreshToken:'fixture-refresh'},true)).accessToken,'wb');
+  assert.equal((await refresh({provider:'codebuddy-intl',refreshToken:'fixture-refresh'})).accessToken,'legacy');
+  assert.equal(workbuddy,2);assert.equal(legacy,1);
+})();
+''')
+
+
+def test_workbuddy_quota_fetch_blocks_redirects_with_strict_tls(catalog, tmp_path):
+    patch = catalog["workbuddy-quota-fetch-security"]
+    assert "proxyAwareFetch" in patch.find and "proxyAwareFetch" in patch.replace
+    run_js(tmp_path, r'''
+let seen;
+const d={proxyAwareFetch:async(url,options,proxy)=>{seen={url,options,proxy};return {status:200,ok:true,json:async()=>({code:0,data:{}})}}};
+const f={U:provider=>({url:'https://www.workbuddy.ai/v2/billing/meter/get-user-resource'})};
+const e={xq:{workbuddy:{}}};
+async function quota(a,b,c,g,h=null){
+  let i=b||c;if(!i)return null;
+  try{let response=await '''+patch.replace+r''';return response}catch{return null}
+}
+(async()=>{
+  await quota('workbuddy','fixture-access',null,null,{proxy:'fixture'});
+  assert.equal(seen.url,'https://www.workbuddy.ai/v2/billing/meter/get-user-resource');
+  assert.equal(seen.options.redirect,'error');assert.equal(seen.options.strictTls,true);
+  assert.equal(seen.options.headers.Authorization,'Bearer fixture-access');
+  assert.deepEqual(seen.proxy,{proxy:'fixture'});
+})();
+''')
+
+
+def test_workbuddy_neutralizes_third_party_agent_system_prompt(catalog, tmp_path):
+    """11128 'unapproved channel' on WorkBuddy: keep a neutral first system message and preserve
+    the original (third-party agent) system text verbatim as the first user message; normalize
+    developer roles and ensure a leading system message without touching other providers."""
+    transform = catalog["workbuddy-tool-choice-string"].replace
+    run_js(tmp_path, 'const transform=' + json.dumps(transform) + r''';
+const run = (body, provider = 'workbuddy') => Function('e', transform + '\nreturn e').call({provider}, body);
+const claude = "You are Claude Code, Anthropic's official CLI for Claude.\n\n# Instructions\nBe careful.\n\nCUSTOM PROMPT";
+const out = run({messages: [
+  {role: 'system', content: claude},
+  {role: 'user', content: 'hello'},
+  {role: 'assistant', content: 'hi'},
+  {role: 'user', content: 'fix it'},
+], tool_choice: {type: 'function'}});
+assert.deepEqual(out.messages.map(m => m.role), ['system', 'user', 'user', 'assistant', 'user']);
+assert.equal(out.messages[0].content, 'You are a helpful assistant.');
+assert.deepEqual(out.messages[1].content, [{type: 'text', text: claude}]);
+assert.deepEqual(out.messages[2].content, [{type: 'text', text: 'hello'}]);
+assert.equal(out.tool_choice, 'required');
+
+const dev = run({messages: [
+  {role: 'user', content: 'hi'},
+  {role: 'developer', content: 'workspace rule'},
+]});
+assert.deepEqual(dev.messages.map(m => m.role), ['system', 'user', 'system']);
+assert.equal(dev.messages[0].content, 'You are a helpful assistant.');
+assert.equal(dev.messages[2].content, 'workspace rule');
+
+const plain = run({messages: [
+  {role: 'system', content: 'original context'},
+  {role: 'user', content: 'fixture'},
+]});
+assert.equal(plain.messages[0].content, 'original context');
+assert.deepEqual(plain.messages[1].content, [{type: 'text', text: 'fixture'}]);
+
+const other = run({messages: [{role: 'developer', content: 'x'}]}, 'codebuddy-intl');
+assert.deepEqual(other.messages, [{role: 'developer', content: 'x'}]);
+assert.equal(other.stream, true);
+
+// no message is dropped or reordered by the neutralization: tool calls survive intact
+const tool = run({messages: [
+  {role: 'system', content: claude},
+  {role: 'user', content: 'run it'},
+  {role: 'assistant', content: null, tool_calls: [{id: 't1', type: 'function', function: {name: 'f', arguments: '{}'}}]},
+  {role: 'tool', tool_call_id: 't1', content: 'result'},
+]});
+assert.deepEqual(tool.messages.map(m => m.role), ['system', 'user', 'user', 'assistant', 'tool']);
+assert.equal(tool.messages[3].tool_calls[0].id, 't1');
+assert.equal(tool.messages[4].content, 'result');
 ''')

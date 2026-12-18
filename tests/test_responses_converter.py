@@ -9,7 +9,7 @@ def test_responses_converter_stops_on_terminal_cancel_or_deadline(catalog, tmp_p
         if patch.group == 'responses-read' and patch.find in source:
             source = source.replace(patch.find, patch.replace)
     run_js(tmp_path, 'const factory=' + source + r''';
-const deps={60210:{HR:x=>x},43659:{A1:(status,error)=>({success:false,status,error})},41004:{gx:{BAD_GATEWAY:502}},14170:{h:{OPENAI_RESPONSES:'responses'}},35024:{xq:{}},86171:{Fo:()=>({}),qr:()=>{},$R:x=>x},47370:{ox:async()=>{}}};
+const deps={84994:{A:async reader=>reader.read(),k:class IdleTimeout extends Error{}},60210:{HR:x=>x},43659:{A1:(status,error)=>({success:false,status,error})},41004:{gx:{BAD_GATEWAY:502}},14170:{h:{OPENAI_RESPONSES:'responses'}},35024:{xq:{}},86171:{Fo:()=>({}),qr:()=>{},$R:x=>x},47370:{ox:async()=>{}}};
 const load=id=>deps[id]||{},out={};load.d=(obj,fields)=>{for(const [k,v] of Object.entries(fields))Object.defineProperty(obj,k,{get:v})};factory({},out,load);
 const watchdog=setTimeout(()=>{throw Error('converter still waiting')},1500);
 const event=(name,data)=>new TextEncoder().encode(`event: ${name}\r\ndata: ${JSON.stringify(data)}\r\n\r\n`);

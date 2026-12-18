@@ -101,8 +101,9 @@ def test_tray_icon_really_creates_shell_icon():
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Win32 shell APIs")
-def test_hide_and_show_console_return_bool_on_windows():
-    """Không có console (pytest) thì phải trả False, không được raise."""
+def test_hide_and_show_console_return_bool_on_windows(monkeypatch):
+    """Without a console, return False without raising."""
+    monkeypatch.setattr(tray, "console_hwnd", lambda: 0)
     assert tray.hide_console() is False
     assert tray.show_console() is False
     assert tray.set_console_title("x") is False

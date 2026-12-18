@@ -1,8 +1,5 @@
 """Synthetic SSE regressions; no credentials or provider requests."""
-import json
 from pathlib import Path
-
-import pytest
 
 import engine
 from test_catalog_05123 import catalog, run_js
@@ -112,11 +109,71 @@ const guard=setTimeout(()=>{throw new Error('peek test timed out')},5000);
 ''')
 
 
+def test_buffered_error_wins_over_content_in_the_same_read(catalog, tmp_path):
+    peek = catalog["empty-stream-fallback"].replace.split("let $pk=", 1)[1].rsplit(";return await $pk(", 1)[0]
+    run_js(tmp_path, "const peek=" + peek + r''';
+const frame=value=>'data: '+JSON.stringify(value)+'\n\n',enc=new TextEncoder();
+const text=frame({choices:[{delta:{content:'buffered partial output'}}]});
+const failed=frame({type:'response.failed',response:{error:{message:'Upstream request failed'}}});
+const converted=frame({choices:[{delta:{content:'[Error] Upstream request failed'},finish_reason:'stop'}]});
+async function run(parts){let index=0,cancelled=false;
+  const result=await peek({getReader:()=>({read:async()=>index<parts.length?
+    {value:enc.encode(parts[index++]),done:false}:{done:true},cancel:async()=>{cancelled=true}})},{});
+  return {result,cancelled};
+}
+(async()=>{
+  for(const failure of [failed,converted])for(const parts of [[text,failure],[text+failure],[text+failure+'data: [DONE]\n\n']]){
+    const {result,cancelled}=await run(parts);
+    assert.equal(result.success,false,'buffered output followed by an error must never commit');
+    assert.equal(result.status,502);assert.equal(result.error,'upstream stream failed: Upstream request failed');
+    assert.equal(cancelled,true);
+  }
+  const stop=frame({choices:[{delta:{},finish_reason:'stop'}]});
+  for(const parts of [[text,stop],[text+stop]]){
+    const {result}=await run(parts);assert.equal(result.success,true);
+    assert.equal(await result.response.text(),parts.join(''));
+  }
+})().catch(error=>{console.error(error);process.exitCode=1});
+''', commit_bytes="16384")
+
+
+def test_responses_error_metadata_survives_conversion_and_peek(catalog, tmp_path):
+    converter = catalog["responses-incomplete-as-error"].replace
+    peek = catalog["empty-stream-fallback"].replace.split("let $pk=", 1)[1].rsplit(";return await $pk(", 1)[0]
+    run_js(tmp_path, "const peek=" + peek + ";function convert(c,d,b={}){"
+           "const f={k:(meta,delta,finish)=>({choices:[{delta,finish_reason:finish}]})},"
+           "j={rP:'fixture',bC:{STOP:'stop'}};" + converter + r'''return null;}
+const frame=value=>'data: '+JSON.stringify(value)+'\n\n';
+(async()=>{
+  for(const type of ['error','response.failed'])for(const [error,status,code,message] of [
+    [{message:'Upstream request failed',status:429,code:'rate_limit_exceeded'},429,'rate_limit_exceeded','Upstream request failed'],
+    [{message:'Invalid request',status_code:400,code:'invalid_encrypted_content'},400,'invalid_encrypted_content','Invalid request'],
+    [{message:'Upstream request failed',status:503,code:'server_error'},503,'server_error','Upstream request failed'],
+    [{message:'Upstream request failed'},502,undefined,'Upstream request failed'],
+    [{message:'Upstream request failed',status:200},502,undefined,'Upstream request failed'],
+    [{message:'',status:429,code:'rate_limit_exceeded'},429,'rate_limit_exceeded',null]
+  ]){
+    const value=convert(type,type==='error'?{error}:{response:{error}});
+    const result=await peek(new Response(frame(value)).body,{});
+    assert.equal(result.success,false);assert.equal(result.status,status,JSON.stringify(error));
+    assert.equal(result.code,code);
+    if(message)assert.equal(result.error,(code==='invalid_encrypted_content'?'upstream ':'upstream stream failed: ')+message);
+    else assert.match(result.error,/rate_limit_exceeded/,'message-less errors keep the JSON fallback');
+    assert.doesNotMatch(result.error,/\[9r-(?:status|code)=/,'internal tags are not user-facing');
+  }
+  const state={finishReasonSent:true};
+  assert.equal(convert('response.failed',{response:{error:{message:'ignored'}}},state),null);
+  const incomplete=convert('response.incomplete',{response:{incomplete_details:{reason:'max_output_tokens'}}});
+  assert.match(incomplete.choices[0].delta.content,/^\[Error\] upstream incomplete/);
+})().catch(error=>{console.error(error);process.exitCode=1});
+''', commit_bytes="16384")
+
+
 def test_combo_empty_thinking_start_is_not_content(catalog, tmp_path):
     patch = catalog["peek-evidence-thinking-content-block-start"]
     run_js(tmp_path, r'''
-const k={kz:{CONTENT_BLOCK_START:'content_block_start'}},j={R4:{TOOL_USE:'tool_use',TEXT:'text',THINKING:'thinking'}};
-const p=value=>typeof value==='string'&&value.length>0;
+const l={kz:{CONTENT_BLOCK_START:'content_block_start'}},k={R4:{TOOL_USE:'tool_use',TEXT:'text',THINKING:'thinking'}};
+const q=value=>typeof value==='string'&&value.length>0;
 function evidence(a){let b=false;if(false){}''' + patch.replace + r'''return b}
 assert.equal(evidence({type:'content_block_start',content_block:{type:'thinking',thinking:''}}),false);
 assert.equal(evidence({type:'content_block_start',content_block:{type:'thinking',thinking:'reasoning'}}),true);
@@ -139,20 +196,11 @@ assert.match(k({usage:{prompt_tokens:100,completion_tokens:2,cached_tokens:60,ca
 ''')
 
 
-@pytest.mark.parametrize("starting_state", ["clean", "prior-release", "interim", "interim-crlf", "previous", "first_content", "progress"])
-def test_stream_payload_upgrade_is_idempotent_and_reversible(catalog, tmp_path, monkeypatch, starting_state):
-    previous = json.loads((Path(__file__).parent / "fixtures" / "streaming_05123.json").read_text(encoding="utf-8"))
+def test_stream_payload_upgrade_is_idempotent_and_reversible(catalog, tmp_path, monkeypatch):
     patches = [catalog[pid] for pid in ("empty-stream-fallback", "log-done-format", "peek-evidence-thinking-content-block-start")]
     parts = []
     for key, patch in zip(("peek", "usage", "thinking"), patches):
-        if starting_state == "prior-release":
-            value = previous[key]
-        elif starting_state in ("previous", "first_content", "progress"):
-            value = previous["peek_" + starting_state] if key == "peek" else patch.replace
-        elif starting_state == "interim":
-            value = previous["peek_interim"] if key == "peek" else patch.replace
-        else:
-            value = patch.find
+        value = patch.find
         if key == "peek":
             value = "async function handler(){" + value + "}"
         elif key == "thinking":
@@ -166,14 +214,13 @@ def test_stream_payload_upgrade_is_idempotent_and_reversible(catalog, tmp_path, 
     monkeypatch.setattr(engine, "BACKUP_ROOT", tmp_path / "backups")
     engine.apply(build, patches)
     applied = chunk.read_text(encoding="utf-8")
+    assert applied != original
     assert all(state.state == "applied" for state in engine.scan(build, patches))
     assert engine.apply(build, patches) == []
     engine.revert(build, patches, None)
     assert all(state.state == "clean" for state in engine.scan(build, patches))
     engine.apply(build, patches)
     assert chunk.read_text(encoding="utf-8") == applied
-    if starting_state != "clean":
-        assert applied != original
 
 
 def test_combo_retries_only_before_content_and_logs_commit(catalog, tmp_path):
@@ -184,19 +231,20 @@ def test_combo_retries_only_before_content_and_logs_commit(catalog, tmp_path):
     replacement = catalog["empty-stream-fallback"].replace
     peek = replacement.split("let $pk=", 1)[1].rsplit(";return await $pk(", 1)[0]
     run_js(tmp_path, "const peek=" + peek + ";\n" + source + r'''
-const n={Cf:1000},i={JA:new Set()},k={},j={},B=new Map(),e={},v={};
+const o={Cf:1000},j={JA:new Set()},l={},k={},C=new Map(),f={},w={};
 const d={hk:status=>({shouldFallback:status===502,cooldownMs:0})};
-const g={Xh:model=>({provider:model.split('/')[0]})};
+const h={Xh:model=>({provider:model.split('/')[0]})};
 const frame=value=>'data: '+JSON.stringify(value)+'\n\n';
 const early=frame({choices:[{delta:{content:''}}]})+frame({choices:[{delta:{content:'[Error] Upstream HTTP/2 stream failed'}}]});
 const good=frame({choices:[{delta:{content:'OK'}}]})+'data: [DONE]\n\n';
 const late=frame({choices:[{delta:{content:'partial'}}]})+frame({error:{message:'late transport failure'}});
 async function run(streams){
   const calls=[],logs=[];
-  const response=await G({body:{},models:['one/first','two/second'],comboStrategy:'fallback',autoSwitch:false,
+  const response=await H({body:{},models:['one/first','two/second'],comboStrategy:'fallback',autoSwitch:false,
     log:{info:(scope,message)=>logs.push(message),warn:()=>{}},handleSingleModel:async(body,model)=>{
       calls.push(model);assert.ok(calls.length<=streams.length,'unexpected replay after content');
-      const reader=new Response(streams[calls.length-1]).body;
+      const parts=streams[calls.length-1];
+      const reader=Array.isArray(parts)?new ReadableStream({start(c){for(const part of parts)c.enqueue(new TextEncoder().encode(part));c.close()}}):new Response(parts).body;
       return (await peek(reader,{'content-type':'text/event-stream'})).response;
     }});
   return {response,calls,logs};
@@ -207,7 +255,7 @@ async function run(streams){
   assert.equal(await retried.response.text(),good);
   assert.ok(retried.logs.some(line=>line.includes('stream committed')),'first content is not success');
   assert.ok(!retried.logs.some(line=>line.includes('succeeded')));
-  const committed=await run([late]);
+  const committed=await run([[frame({choices:[{delta:{content:'partial'}}]}),frame({error:{message:'late transport failure'}})]]);
   assert.equal(await committed.response.text(),late);
   assert.deepEqual(committed.calls,['one/first']);
 })().catch(error=>{console.error(error);process.exitCode=1});

@@ -2,17 +2,14 @@
 import json
 from pathlib import Path
 
-import pytest
-
 import engine
 from test_catalog_05123 import catalog, run_js
 
 
-@pytest.mark.parametrize("starting_state", ["clean", "prior-release"])
-def test_combo_content_blocked_tries_next_candidate_without_rewriting(catalog, tmp_path, monkeypatch, starting_state):
+def test_combo_content_blocked_tries_next_candidate_without_rewriting(catalog, tmp_path, monkeypatch):
     fixtures = Path(__file__).parent / "fixtures"
-    original = json.loads((fixtures / "recover_05123.json").read_text(encoding="utf-8"))[starting_state]
-    build = tmp_path / starting_state
+    original = json.loads((fixtures / "recover_05123.json").read_text(encoding="utf-8"))["clean"]
+    build = tmp_path / "clean"
     build.mkdir()
     chunk = build / "classifier.js"
     chunk.write_text(original, encoding="utf-8")
@@ -21,14 +18,13 @@ def test_combo_content_blocked_tries_next_candidate_without_rewriting(catalog, t
     engine.apply(build, patches)
     classifier = chunk.read_text(encoding="utf-8")
     combo = (fixtures / "combo_05123.js").read_text(encoding="utf-8")
-    run_js(tmp_path, 'const classifierSource=' + json.dumps(classifier) + ';\n'
-           + 'const CLEAN=' + json.dumps(starting_state == "clean") + ';\n' + combo + r'''
-const n={Cf:500},i={JA:new Set()},k={},j={},B=new Map();
+    run_js(tmp_path, 'const classifierSource=' + json.dumps(classifier) + ';\n' + combo + r'''
+const o={Cf:500},j={JA:new Set()},l={},k={},C=new Map();
 const classify=Function('d','e',classifierSource+';return f')({t2:[],EQ:{maxLevel:15},wf:30000},()=>2000);
 const d={hk:classify};
 assert.deepEqual(classify(400,'content-blocked'),{shouldFallback:true,cooldownMs:5000});
-const g={Xh:model=>({provider:model.split('/')[0]})};
-const e={},v={},log={info:()=>{},warn:()=>{}};
+const h={Xh:model=>({provider:model.split('/')[0]})};
+const f={},w={},log={info:()=>{},warn:()=>{}};
 const body={messages:[{role:'user',content:'fixture question'},
   {role:'assistant',tool_calls:[{id:'call_1',type:'function',function:{name:'read_item',arguments:'{}'}}]},
   {role:'tool',tool_call_id:'call_1',content:'fixture result'}],
@@ -39,8 +35,8 @@ const failure=(status,message)=>new Response(JSON.stringify({error:{message}}),{
 const success=()=>new Response(JSON.stringify({choices:[{message:{role:'assistant',content:'OK'},finish_reason:'stop'}]}),{
   headers:{'Content-Type':'application/json'}});
 async function run(responses,models=['ar/first','other/second','third/last'],strategy='fallback'){
-  const calls=[];B.clear();
-  const response=await G({body,models,comboStrategy:strategy,comboStickyLimit:2,autoSwitch:false,
+  const calls=[];C.clear();
+  const response=await H({body,models,comboStrategy:strategy,comboStickyLimit:2,autoSwitch:false,
     comboName:'fixture-combo',sessionId:'fixture-session',log,handleSingleModel:async(payload,model)=>{
       assert.strictEqual(payload,body);
       assert.equal(JSON.stringify(payload),before);
@@ -69,15 +65,12 @@ async function run(responses,models=['ar/first','other/second','third/last'],str
   assert.deepEqual(exhausted.calls,['ar/first','other/second','third/last']);
   const single=await run([failure(400,'content-blocked')],['ar/only']);
   assert.equal(single.response.status,400);assert.equal(single.calls.length,1);
-  // prior-release giữ deny-list 2.2.26 (chặn 401/402/403 theo status); chỉ bản sạch có đủ ngữ nghĩa 2.2.25.
+  // 400/401/402/403 kèm content-blocked đều được phân loại theo message, không có deny-list theo status.
   for(const [status,message] of [[400,'invalid request'],[400,'authentication_error: content-blocked'],
     [401,'content-blocked'],[402,'content-blocked'],[403,'content-blocked']]){
     const result=await run([failure(status,message),failure(status,message),failure(status,message)]);
     assert.equal(result.response.status,status);
-    // prior-release còn deny-list 2.2.26 phía sau; chỉ 400 content-blocked lọt qua được.
-    const denied=!CLEAN&&!(status===400&&message.includes('content-blocked'));
-    const tried=denied?['ar/first']:['ar/first','other/second','third/last'];
-    assert.deepEqual(result.calls,tried);
+    assert.deepEqual(result.calls,['ar/first','other/second','third/last']);
   }
   const stream='data: {"choices":[{"delta":{"content":"partial"}}]}\n\n'+
     'data: {"error":{"code":"content-blocked","message":"content-blocked"}}\n\n';

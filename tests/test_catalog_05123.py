@@ -1,4 +1,5 @@
-"""Offline behavior checks for the 0.5.123 catalog changes."""
+"""Offline behavior checks for the catalogue (the fixture file names keep the 0.5.123 build
+they were first cut from; their text follows the build the catalogue targets)."""
 import json
 import subprocess
 
@@ -11,6 +12,19 @@ import engine
 @pytest.fixture(scope="module")
 def catalog():
     return {p.id: p for p in engine.load_patches(engine.PATCHES_FILE)}
+
+
+def require_target_build():
+    """Skip unless the installed 9router is the version the catalogue targets. The probes that
+    read its chunks would otherwise fail for the wrong reason on a machine that has not been
+    upgraded yet (or already runs a newer build)."""
+    import updater
+    try:
+        version = updater.current_version()
+    except Exception as exc:
+        pytest.skip(f"installed 9router not available: {exc}")
+    if version != engine.target_version():
+        pytest.skip(f"installed 9router is {version}, the catalogue targets {engine.target_version()}")
 
 
 def run_js(tmp_path, script, commit_bytes="0"):
@@ -284,9 +298,10 @@ const flow=Function('fetch','return ({'+p.oauth+'}).workbuddy')(async(url,opts)=
 
 
 def test_responses_tool_names_survive_image_history(catalog, tmp_path, monkeypatch):
-    source = ('function dispatch(ap,aB,aY,aq){let d,aw="fixture",ax="model",a5=ap.input?.length;'
-              'd?.debug?.("REQUEST",`${aw.toUpperCase()} | ${ax} | ${a5} msgs`);'
-              'return {body:ap,reverse:aq}}')
+    # Dispatch bindings from the pristine 0.6.3 build.
+    source = ('function dispatch(ar,aD,aL,as){let d,ay="fixture",az="model",a9=ar.input?.length;'
+              'd?.debug?.("REQUEST",`${ay.toUpperCase()} | ${az} | ${a9} msgs`);'
+              'return {body:ar,reverse:as}}')
     chunk = tmp_path / "dispatch.js"
     chunk.write_text(source, encoding="utf-8")
     monkeypatch.setattr(engine, "BACKUP_ROOT", tmp_path / "backups")

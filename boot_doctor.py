@@ -170,8 +170,28 @@ def _ask_yn(question: str, default: bool = False) -> bool:
 
 
 def _stdin_is_tty() -> bool:
+    """stdin có phải console thật (có người gõ được) không — cổng duy nhất của mọi prompt.
+
+    Hỏi `isatty()` là không đủ: trên Windows nó trả True cho mọi thiết bị ký tự, kể cả
+    NUL — stdin của process không có console (DEVNULL, detached, no-window). Đo
+    2026-12-13: boot exe với stdin=NUL → doctor coi là có người, hỏi "Nâng cấp lên
+    v0.6.1 ngay?", đọc EOF thành Enter → npm install -g + restart router vô chủ.
+    `GetConsoleMode` chỉ thành công với handle console thật (NUL và pipe: lỗi 6).
+    """
     try:
-        return bool(sys.stdin and sys.stdin.isatty())
+        if not (sys.stdin and sys.stdin.isatty()):
+            return False
+        if sys.platform != "win32":
+            return True
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.GetConsoleMode.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.GetConsoleMode.restype = wintypes.BOOL
+        mode = wintypes.DWORD()
+        handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+        return bool(kernel32.GetConsoleMode(handle, ctypes.byref(mode)))
     except Exception:
         return False
 
@@ -298,9 +318,11 @@ def run_doctor(interactive: bool = True,
     Chặn boot chỉ ở bước 1 (thiếu node) và bước 2 (thiếu 9router, non-interactive);
     các bước còn lại lỗi thì chỉ CẢNH BÁO — vào được dashboard hãy sửa sau.
 
-    Quy tắc prompt: câu hỏi đổi bản cài toàn cục chỉ hiện khi stdin là TTY.
-    stdin đóng (task scheduler, pipe, detached) → coi như non-interactive,
-    KHÔNG tự npm khi không có người xác nhận (đo 2026-09-23).
+    Quy tắc prompt: câu hỏi đổi bản cài toàn cục chỉ hiện khi stdin là TTY
+    (console thật — xem `_stdin_is_tty`; NUL của process không console không tính)
+    và mặc định trả lời No. stdin đóng (task scheduler, pipe, detached) → coi như
+    non-interactive, KHÔNG tự npm khi không có người xác nhận (đo 2026-09-23,
+    2026-12-13).
 
     `on_interactive_needed`: callback gọi một lần trước khi hỏi user (dùng khi chạy
     --tray mà console đang bị ẩn — hiện lại cửa sổ để user thấy câu hỏi).
@@ -378,7 +400,8 @@ def run_doctor(interactive: bool = True,
         local_v = compat.get("local", "cũ")
         console_ui.step_end("Cần cập nhật", "warn")
         console_ui.detail(g["warn"], f"Đã cài v{local_v}, bản hỗ trợ v{target} — patch chưa áp được.")
-        if _ask_yn(f"Nâng cấp lên v{target} ngay?", default=True):
+        # default No: nâng cấp = tắt router stack + npm install -g, chỉ "y" mới chạy.
+        if _ask_yn(f"Nâng cấp lên v{target} ngay?", default=False):
             console_ui.npm_run(target, install_9router, log_boot)
         else:
             console_ui.detail(g["skip"], f"Giữ v{local_v} — bỏ qua patch.")

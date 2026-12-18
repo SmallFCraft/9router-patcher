@@ -5,13 +5,21 @@ import subprocess
 import pytest
 
 import engine
+from test_catalog_05123 import require_target_build
 
 _TRANSFORM_HEAD = ("transformRequest(a,b,c,d){let e=this.applyJsonSchemaFallback("
                    "this.applyNousAttribution(a,b,c,d));")
+_ITEM_HEAD = 'let b=function(a){if(!a||"object"!=typeof a)return null;'
 
 
-def _installed_chunk(name: str) -> str:
-    return (engine.build_dir() / "server" / "chunks" / name).read_text(encoding="utf-8")
+def _installed_chunk(anchor: str) -> str:
+    """The one server chunk that holds the anchor. Chunks are renamed and moved between
+    builds (the compatible executor: 318.js -> 7373.js -> 5330.js), so never a file name."""
+    require_target_build()
+    hits = [f for f in sorted((engine.build_dir() / "server" / "chunks").glob("*.js"))
+            if anchor in f.read_text(encoding="utf-8")]
+    assert len(hits) == 1, [f.name for f in hits]
+    return hits[0].read_text(encoding="utf-8")
 
 
 def _run_node(script: str, marker: str) -> None:
@@ -35,7 +43,7 @@ def _cut(source: str, start: str, end: str) -> str:
 
 def _reasoning_item_fn(converter: str) -> str:
     """Return the openai->responses reasoning-item closure as source (installed 9777.js)."""
-    return _cut(converter, 'let b=function(a){if(!a||"object"!=typeof a)return null;', "}(a);b&&e.input.push(b)}")[len("let b="):] + "}"
+    return _cut(converter, _ITEM_HEAD, "}(a);b&&e.input.push(b)}")[len("let b="):] + "}"
 
 
 # module 57647: picks /responses vs /chat/completions from apiType or provider id
@@ -43,8 +51,9 @@ _JD = 'function k(a,b=null){let c=b?.providerSpecificData?.apiType;return"chat"=
 
 
 def _executor_methods(source: str) -> str:
-    """transformRequest + buildUrl of the installed compatible executor (module 96179)."""
-    module = source[source.index("96179:(a,b,c)=>{"):]
+    """transformRequest + buildUrl of the installed compatible executor (module 96179, 37888
+    since 0.6.1); both follow the first method of the class."""
+    module = source[source.index(_TRANSFORM_HEAD):]
     methods = _cut(module, _TRANSFORM_HEAD, "applyNousAttribution(a,b,c,d){")
     methods += _cut(module, "buildUrl(a,b,c=0,d=null){let e=d?.runtimeTransport;", "resolveAuthDescriptor(){")
     return methods
@@ -58,9 +67,9 @@ def test_reasoning_text_replay_is_scoped_to_origins_that_require_it():
     AgentRouter/deepseek đòi reasoning_text được gửi lại. freegg.app từ chối đúng trường đó.
     Sửa ở executor compatible: chỉ bỏ content khi URL đích là origin https://freegg.app."""
     patches = {p.id: p for p in engine.load_patches(engine.PATCHES_FILE)}
-    source = _applied(_installed_chunk("7373.js"), patches["openai-compatible-agentrouter-ua-executor"])
+    source = _applied(_installed_chunk(_TRANSFORM_HEAD), patches["openai-compatible-agentrouter-ua-executor"])
     source = _applied(source, patches["responses-reasoning-text-scope"])
-    item = _reasoning_item_fn(_applied(_installed_chunk("9777.js"), patches["responses-reasoning-text-replay"]))
+    item = _reasoning_item_fn(_applied(_installed_chunk(_ITEM_HEAD), patches["responses-reasoning-text-replay"]))
     script = r"""
 const assert = require('node:assert/strict');
 const g = {Du: {REASONING: 'reasoning', SUMMARY_TEXT: 'summary_text'}};
@@ -71,6 +80,8 @@ const item = Function('g', 'return (' + ITEM + ')')(g);
 const h = {jD: Function('a', 'b', 'return (' + JD + ')(a, b)')};
 const n = {c: (provider, model, body) => body};   // 74379: provider param quirks
 const m = {Z: ({body}) => body};                  // 86724: reasoning inject
+const o = {_3: body => body};                     // 55399: claude-format quirk pass (0.6.1); a
+                                                  // non-claude format comes back untouched
 class Stub {
   constructor() { this.provider = 'openai-compatible-fixture'; this.config = {}; }
   applyNousAttribution(a, b) { return b; }

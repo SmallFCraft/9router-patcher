@@ -68,15 +68,15 @@ def test_first_content_timeout_uses_existing_combo_order(catalog, tmp_path):
         if patch.find in combo and patch.replace not in combo:
             combo = combo.replace(patch.find, patch.replace)
     run_js(tmp_path, "const peek=" + peek_source(catalog) + ";\nconst makeGuard=(()=>{const d={xM:1000},e={s:()=>{},T:false};" + guard + ";return {f,g}})();\n" + combo + r'''
-const n={Cf:100},i={JA:new Set()},k={},j={},B=new Map(),e={},v={};
-const d={hk:status=>({shouldFallback:status===504,cooldownMs:0})},g={Xh:model=>({provider:model.split('/')[0]})};
+const o={Cf:100},j={JA:new Set()},l={},k={},C=new Map(),f={},w={};
+const d={hk:status=>({shouldFallback:status===504,cooldownMs:0})},h={Xh:model=>({provider:model.split('/')[0]})};
 const frame=x=>'data: '+JSON.stringify(x)+'\n\n',good=frame({choices:[{delta:{content:'OK'}}]})+'data: [DONE]\n\n';
 process.env['9R_FIRST_CONTENT_TIMEOUT_MS']='20';
 process.env['9R_ATTEMPT_DEADLINE_MS']='-1';
 const watchdog=setTimeout(()=>{throw Error('combo never rotated')},1200);
 async function run(allSilent){
   const calls=[],cancelled=[];
-  const response=await G({body:{},models:['one/A','two/B','three/C'],comboStrategy:'fallback',autoSwitch:false,
+  const response=await H({body:{},models:['one/A','two/B','three/C'],comboStrategy:'fallback',autoSwitch:false,
     log:{info:()=>{},warn:()=>{}},handleSingleModel:async(_,model)=>{
       calls.push(model);assert.ok(calls.length<=3,'must visit each candidate only once');
       const response=allSilent||calls.length===1?new Response(new ReadableStream({cancel(){cancelled.push(model);return new Promise(()=>{})}})):new Response(good);
@@ -164,11 +164,11 @@ def test_timeout_bypasses_same_model_account_rotation(catalog, tmp_path):
     run_js(tmp_path, account + r'''
 const calls=[],locks=[],controller=new AbortController();
 const i={mA:async()=>({provider:'fixture',model:'model'})},f={c1:async(_,excluded)=>['A','B','C'].filter(id=>!excluded.has(id)).map(connectionId=>({connectionId}))[0],vk:async id=>{locks.push(id);return{shouldFallback:true}}};
-const w={checkAndRefreshToken:async(_,account)=>account},h={mt:async()=>({})},g={},k={},l={},m={},o={d:()=>({})},t={t:()=>null};
-const n={yj:(status,message)=>new Response(message,{status})},s={gx:{NOT_FOUND:404,SERVICE_UNAVAILABLE:503}},v={info:()=>{},warn:()=>{}};
+const x={checkAndRefreshToken:async(_,account)=>account},h={mt:async()=>({})},g={},k={},l={},m={},p={d:()=>({})},u={t:()=>null};
+const n={yj:(status,message)=>new Response(message,{status})},t={gx:{NOT_FOUND:404,SERVICE_UNAVAILABLE:503}},w={info:()=>{},warn:()=>{}};
 const j={wk:async options=>{calls.push(options.connectionId);return{success:false,status:504,code:'9R_FIRST_CONTENT_TIMEOUT',error:'upstream first content timeout after 30000ms',response:new Response('{}',{status:504})}}};
 (async()=>{
-  const result=await D({stream:true,messages:[]},'fixture/model',null,{headers:new Headers(),signal:controller.signal});
+  const result=await G({stream:true,messages:[]},'fixture/model',null,{headers:new Headers(),signal:controller.signal});
   assert.equal(result.status,504);assert.deepEqual(calls,['A']);assert.deepEqual(locks,[]);
 })().catch(e=>{console.error(e);process.exitCode=1});
 ''')
@@ -319,7 +319,7 @@ const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 (async()=>{
  for(const end of ['data: [DONE]\n\n',frame({type:'message_stop'}),frame({type:'response.completed'}),frame({type:'response.incomplete'}),frame({type:'response.failed',response:{error:{message:'late failure'}}}),frame({error:{message:'late error'}})]){
   let cancelled=0,source;
-  const upstream=new ReadableStream({start(c){source=c;c.enqueue(enc.encode(first+end));setTimeout(()=>{c.enqueue(enc.encode(': tail\n\n'));c.close()},120)},cancel(){cancelled++}});
+  const upstream=new ReadableStream({start(c){source=c;c.enqueue(enc.encode(first));c.enqueue(enc.encode(end));setTimeout(()=>{c.enqueue(enc.encode(': tail\n\n'));c.close()},120)},cancel(){cancelled++}});
   const abort=new AbortController(),errors=[];
   const result=await peek(upstream,{}, {controller:{signal:abort.signal,abort:()=>abort.abort(),handleError:e=>errors.push(e)}});
   assert.equal(await result.response.text(),first+end+': tail\n\n');await delay(100);
@@ -422,14 +422,14 @@ def test_progress_watchdog_never_replays_a_committed_combo(catalog, tmp_path):
         if patch.find in source and patch.replace not in source:
             source = source.replace(patch.find, patch.replace)
     run_js(tmp_path, "const peek=" + peek_source(catalog) + ";\n" + source + r'''
-const n={Cf:100},i={JA:new Set()},k={},j={},B=new Map(),e={},v={};
-const d={hk:()=>({shouldFallback:true,cooldownMs:0})},g={Xh:model=>({provider:model.split('/')[0]})};
+const o={Cf:100},j={JA:new Set()},l={},k={},C=new Map(),f={},w={};
+const d={hk:()=>({shouldFallback:true,cooldownMs:0})},h={Xh:model=>({provider:model.split('/')[0]})};
 const watchdog=setTimeout(()=>{throw Error('postcommit combo did not stop')},1500);
 process.env['9R_STREAM_PROGRESS_TIMEOUT_MS']='50';
 (async()=>{
  for(const event of [{choices:[{delta:{content:'partial'}}]},{choices:[{delta:{tool_calls:[{function:{name:'tool',arguments:'{}'}}]}}]}]){
   const calls=[],payload='data: '+JSON.stringify(event)+'\n\n';
-  const response=await G({body:{},models:['one/A','two/B'],comboStrategy:'fallback',autoSwitch:false,log:{info(){},warn(){}},handleSingleModel:async(_,model)=>{
+  const response=await H({body:{},models:['one/A','two/B'],comboStrategy:'fallback',autoSwitch:false,log:{info(){},warn(){}},handleSingleModel:async(_,model)=>{
    calls.push(model);return(await peek(new ReadableStream({start(c){c.enqueue(new TextEncoder().encode(payload))}}),{'content-type':'text/event-stream'})).response;
   }});
   const reader=response.body.getReader();assert.equal(new TextDecoder().decode((await reader.read()).value),payload);

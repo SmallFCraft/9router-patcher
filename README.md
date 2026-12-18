@@ -28,12 +28,12 @@ This repository does **not** contain the proxy. It manages a locally installed c
 - **`main.py`** — FastAPI dashboard (binds `127.0.0.1:20129`): provider / key / combo overview, live usage stats, patch apply and revert, an update job with a live console.
 - **`updater.py`** — update pipeline and stack lifecycle: version probe → lock probe → dry-run anchor gate → stop stack → `npm install` → re-apply patches → restart. Owns the router (`:20128`) and Headroom (`:8787`) processes.
 - **`engine.py`** — the patch engine: loads `patches.toml`, scans the installed build, applies and reverses find-and-replace patches atomically with per-operation backups, `node --check` verification and automatic rollback. Pure data and filesystem — no HTTP.
-- **`patches.toml`** — the single source of truth for all patches (currently 131), each measured byte-exact against one specific build of `9router`.
+- **`patches.toml`** — the single source of truth for all 134 patches, each measured byte-exact against one specific build of `9router`.
 
 ## Features
 
 - **Dashboard** — providers, keys and combos at a glance, live usage, per-group patch state, logs, and a guided update job.
-- **Patch engine** — 131 byte-exact patches in 105 groups. Groups apply and revert atomically; a build that already carries an older payload revision is migrated in place.
+- **Patch engine** — 134 byte-exact patches in 110 groups. Groups apply and revert atomically, and payload revisions left by earlier manager releases on the same 9router build are migrated in place.
 - **Stream watchdog** — a first-content deadline, a semantic idle budget, a bounded terminal drain, client-cancel propagation and a bounded Responses reader. Nothing reaches the client until a stream has produced 16 KB of real output, so one that stalls or drops before that falls back to the next combo model instead of failing the session.
 - **JSON requests** — a non-stream answer is assembled from SSE, so a stream that breaks before it is complete has sent nothing: the request is retried once on the same account, and a key is no longer locked for 30 s over a dropped connection.
 - **Failover** — transient upstream errors fall back to the next account or combo model with a short lock, instead of aborting the request or locking a key.
@@ -47,18 +47,18 @@ This repository does **not** contain the proxy. It manages a locally installed c
 
 - **Windows** — the stack lifecycle uses `taskkill /T /F` and drive-letter paths; other platforms are untested.
 - **Node.js + npm** — the managed stack runs on Node.
-- **9router `0.5.123`** — the build every patch is measured against, pinned in [`config.py`](config.py) (`TARGET_9ROUTER_VERSION`) and [`patches.toml`](patches.toml) (`target_version`).
+- **9router `0.6.3`** — the target build pinned in [`config.py`](config.py) (`TARGET_9ROUTER_VERSION`) and [`patches.toml`](patches.toml) (`target_version`); catalogue: 134 patches in 110 groups.
 - **Python 3.11+** (developed on 3.14) — only when running from source or building. Dependencies are listed in [`requirements.txt`](requirements.txt).
 
 ## Quick start
 
 > [!IMPORTANT]
-> Install `9router@0.5.123` specifically. Plain `npm install -g 9router` resolves to `@latest`, and a newer build may no longer match the patch anchors. In that case the engine reports `dead-anchor` and refuses to write.
+> Install `9router@0.6.3` specifically. Plain `npm install -g 9router` resolves to `@latest`, and a newer build may no longer match the patch anchors. In that case the engine reports `dead-anchor` and refuses to write. A machine still on `0.5.123` has to be upgraded first: the anchors of this release do not match that build.
 
 ### Standalone executable (no Python needed)
 
 1. Download the executable named in [`version.json`](https://phmyhu1710.dev/update/9router-patcher/version.json) — `9router-patch-v<version>.exe`; the manifest also carries its SHA-256.
-2. Double-click it. The boot doctor checks Node.js and npm, offers to install `9router@0.5.123` if it is missing, applies the patches and starts the router stack.
+2. Double-click it. The boot doctor checks Node.js and npm, offers to install `9router@0.6.3` if it is missing, applies the patches and starts the router stack.
 3. The dashboard opens at `http://127.0.0.1:20129`.
 
 On later launches the same doctor runs again: it downloads a newer version of the manager if one is published, applies any patch that is missing, and restarts the router only when something actually changed.
@@ -74,7 +74,7 @@ On later launches the same doctor runs again: it downloads a newer version of th
 git clone https://github.com/SmallFCraft/9router-patcher.git
 cd 9router-patcher
 pip install -r requirements.txt
-npm install -g 9router@0.5.123
+npm install -g 9router@0.6.3
 python main.py
 ```
 
@@ -205,7 +205,7 @@ Changing a patch whose `replace` was already released also needs an entry in `en
 
 ### Patch catalogue
 
-131 patches in 105 groups. The table lists the families; every patch has its own `summary` and `why` in [`patches.toml`](patches.toml).
+134 patches in 110 groups, each measured against 9router 0.6.3. The table lists the families; every patch has its own `summary` and `why` in [`patches.toml`](patches.toml).
 
 | Family | What it covers | Examples |
 |--------|----------------|----------|
@@ -241,7 +241,7 @@ After a CLI apply or revert, call `updater.restart_router_stack_if_up()` to relo
 
 ### Environment variables
 
-All optional. They are read by the patched router process.
+All optional. They are read by the patched router process, on every request. To change one, set it for your Windows user (`setx 9R_UA_RESPONSES_ALL 0`), exit the patcher from the tray and start it again, then restart the router from the dashboard: the stack inherits the environment of the patcher that started it, and a running process keeps the environment it was started with. No build is needed.
 
 | Variable | Default | Effect |
 |----------|---------|--------|
@@ -253,8 +253,19 @@ All optional. They are read by the patched router process.
 | `9R_ERRBODY_TIMEOUT_MS` | `8000` | Maximum time spent reading a non-2xx response body. |
 | `9R_RESPONSE_HEADER_TIMEOUT_MS` | `120000` | Longest wait for the response headers of a streaming request. On expiry the request fails once and the combo moves on; the same URL is not retried. `<=0` disables it. |
 | `FETCH_CONNECT_TIMEOUT_MS` | `180000` | Executor timer that covers connect and response headers (raised from 60 s by `connect-timeout-180s`). When it fires, the same URL is tried three more times before the request fails. |
-| `9R_XINGCHI_TURN_WINDOW` | `80` | Model turns a Responses request to Xingchi may hold, counted across its whole history (the gateway accepts 104 and refuses 105, whatever the user turns). When there are more, the oldest turns and their tool results are not sent; the request's opening messages, its user messages and the newest turns stay. More than 80 user messages drops the oldest ones outside the opening and the newest turn. A request with at most 80 model turns is not touched. `<=1` disables the window. |
+| `9R_XINGCHI_TURN_WINDOW` | `80` | Model turns a Responses request to Xingchi or KeyRuo may hold, counted across its whole history (Xingchi accepts 104 and refuses 105, KeyRuo 99 and 100, whatever the user turns). When there are more, the oldest turns and their tool results are not sent; the request's opening messages, its user messages and the newest turns stay. More than 80 user messages drops the oldest ones outside the opening and the newest turn. A request with at most 80 model turns is not touched. `<=1` disables the window. |
 | `9R_XINGCHI_TURN_STEP` | `window/5` | How many turns the cut advances at a time. A fixed step keeps the prompt prefix identical across consecutive requests. Clamped to the window. |
+| `9R_TURN_WINDOW_ORIGINS` | four origins | Comma-separated origins to add to the turn window (`https://new.example`); `-https://api.keyruo.com` drops one. The defaults are the three Xingchi origins and KeyRuo. An origin is matched as an origin, so case, a trailing slash, a path or the default port do not matter; junk is ignored. |
+| `9R_TURN_WINDOW_BY_ORIGIN` | — | JSON `{origin: size}`: the window of one origin, over `9R_XINGCHI_TURN_WINDOW`. `1` or less switches the window off for that origin; a value that is not a number is ignored. |
+| `9R_UA_CODEX` | `codex_cli_rs/0.177.4 …` | User-Agent sent on `/responses` paths of `openai-compatible` connections. Blank keeps the default. |
+| `9R_UA_CLI` | `claude-cli/2.1.288 …` | User-Agent sent on every other route of the listed origins, and on every route of `anthropic-compatible` connections. Blank keeps the default. |
+| `9R_UA_ORIGINS` | five origins | Comma-separated origins to add to the list; `-https://agentrouter.org` drops one. The defaults are AgentRouter, the three Xingchi origins and KeyRuo. |
+| `9R_UA_SKIP` | — | Origins that are never touched, on any route. |
+| `9R_UA_MAP` | — | JSON `{origin: "UA"}` or `{origin: {"responses": "UA", "other": "UA"}}`: an identity of its own for one origin. |
+| `9R_UA_RESPONSES_ALL` | on | `0` keeps the Codex identity on `/responses` to the listed origins only. |
+| `9R_UA_OFF` | — | Any value other than `0`, `false`, `no`, `off` switches every User-Agent patch off. |
+
+Precedence of the `9R_UA_*` variables: `9R_UA_OFF`, then `9R_UA_SKIP`, then `9R_UA_MAP`, then the defaults. Keys and list entries are matched as origins; a broken value (invalid JSON, a blank, an unparsable origin) is ignored; the helper never throws, so a bad setting leaves the request as the router built it.
 
 ## Build from source
 
@@ -276,20 +287,26 @@ Upload both side by side to the hosting root (`https://phmyhu1710.dev/update/9ro
 Runtime properties of the executable:
 
 - **Zero install for recipients** — double-click, and it boots the dashboard on `127.0.0.1:20129` and opens the default browser.
-- **Source protection** — all 131 patches are AES-256-GCM encrypted into the binary at build time and decrypted in RAM only. Plaintext `patches.toml` is never unpacked to `%TEMP%`.
+- **Source protection** — all 134 patches are AES-256-GCM encrypted into the binary at build time and decrypted in RAM only. Plaintext `patches.toml` is never unpacked to `%TEMP%`.
 - **Headroom is optional** — boot waits at most 3 s for it and lets it finish starting in the background.
 
 ## Testing
 
+9router 0.6.3 scratch (2026-12-16, Patch Manager 2.2.28): **634 passed, 4 skipped, 1 deselected** with `n9r_scratch`, excluding `tests/test_e2e_binary.py`. The plugin replaces `engine.install_dir`, so the executable lookup test fails under it. Run `tests/test_launch_source.py` separately without the plugin: **15 passed**, including that test.
+
+Use a scratch installation and scratch backup directory. With the scratch plugin configured:
+
 ```powershell
-python -X utf8 -m pytest tests/ -q -s
+python -X utf8 -m pytest tests/ -q -s --ignore=tests/test_e2e_binary.py -p n9r_scratch -k "not test_node_and_npm_lookups_all_go_through_which_on_path"
+python -X utf8 -m pytest tests/test_launch_source.py -q -s
 ```
 
 Always pass `-s`: pytest's fd-capture on Windows clashes with subprocess handles, and without it more than 20 tests that spawn `node` or a subprocess fail with a spurious `WinError 6`. `-X utf8` avoids CP1252 decoding warnings.
 
-Verified 2026-12-12: **619 passed, 4 skipped** in about 1.5 minutes (Python 3.14.3, Nuitka 4.4.3, installed 9router 0.5.123; `tests/test_e2e_binary.py` was left out with `--ignore` because the executable in `dist/` had been built from an older catalogue — collected, it adds one skip when port `20129` is in use). Skips are environment-dependent — for example measurements pinned to another 9router build, or a chunk that is absent from the installed build.
+Historical verified baseline (2026-12-13, 9router 0.6.1; not a verification of the current 0.6.3 target): **628 passed, 4 skipped** in under two minutes (Python 3.14.3, `tests/test_e2e_binary.py` left out with `--ignore` — collected, it adds one skip when port `20129` is in use), measured on a scratch copy of 0.6.1 freshly patched with the then-current catalogue under the scratch plugin, plus the plugin's one known artifact, `test_node_and_npm_lookups_all_go_through_which_on_path`, which passes on a real install. The broader 630 passed / 4 skipped figure was inferred for an install carrying that catalogue, not independently measured. A copy of the installed build, rewritten by its migration entries, ended byte-identical to that scratch copy. Skips and failures depend on the installed build and whether its earlier payloads have been migrated; do not treat the 0.6.1 baseline as a current result.
 
-The suite covers stream / retry / cancel behaviour, migrations, the encrypted loader, ZIP export, the updater, the dashboard, the build pipeline and the client-identity patches. `tests/test_e2e_binary.py` boots `dist/9router-patch.exe`; it is skipped when port `20129` is already in use.
+The suite covers stream / retry / cancel behaviour, payload migrations, the encrypted loader, ZIP export, the updater, the dashboard, the build pipeline and the client-identity patches. `tests/test_e2e_binary.py` boots `dist/9router-patch.exe`; it is skipped when port `20129` is already in use.
+
 
 > [!WARNING]
 > Booting the executable runs the boot doctor, which applies pending patches to the local installation and restarts the router. Run the e2e test only when that is acceptable.
@@ -306,7 +323,7 @@ config.py          update host, target 9router version, intervals
 console_ui.py      console rendering (spinner, progress, status line)
 engine.py          patch engine: scan / apply / revert, backups, node --check, migrations
 main.py            FastAPI dashboard (127.0.0.1:20129)
-patches.toml       131 patches / 105 groups (single source of truth)
+patches.toml       134 patches / 110 groups (single source of truth)
 self_update.py     self-update from version.json
 tray.py            system tray icon and menu
 updater.py         update pipeline + stack lifecycle (ports 20128 / 8787)
@@ -321,6 +338,47 @@ tools/             make_patches_blob.py (encrypter), export_patches.py (Node pan
 Backups live **outside** the repository (default `<repo-parent>/9router-backups/`). They are byte-exact snapshots used for rollback, never executed, and are kept out of the tree so that repo-wide security scanners do not flag them.
 
 ## What's new
+
+### 2.2.28
+
+- **Target 9router 0.6.3** — remap the 131 existing patch anchors for the new upstream build; catalogue totals are 134 patches in 110 groups.
+- **Streaming and Responses errors** — a failed SSE event wins over buffered content whether reads are split or coalesced, and upstream HTTP status/code survive Responses conversion instead of becoming a retryable 502.
+- **WorkBuddy quota hardening** — quota refresh uses WorkBuddy's dedicated dispatcher, with redirects blocked and strict TLS verification retained.
+- **WorkBuddy chat profile** — the prior 5.11.7 / CLI 2.176.0 chat-only payload is restored. Missing conversation request IDs use UUIDs; runtime is forwarded only if supplied. OAuth, refresh, quota and model-list requests are unchanged. Offline checks do not establish whether WorkBuddy accepts the request.
+- **Live topology counts** — retain active request counts from usage events and pass them to topology, falling back to the initial stats snapshot only until live state exists.
+- **Verification status** — verified offline on a 0.6.3 scratch copy (see [Testing](#testing)); no live provider calls.
+
+### 2.2.27.3
+
+- **In-band stream failures keep their upstream status and code through Responses conversion** — a generic `Upstream request failed` message no longer turns a supplied 429 into a retryable 502. Internal metadata is removed from the error reported by the pre-commit gate.
+- **Buffered content followed by an error never commits just because both arrive in one chunk** — split and coalesced reads now take the same fallback path. Errors after commitment are still forwarded without replaying output or tool calls. Both fixes are included in the fresh 0.6.3 catalogue; verification uses synthetic streams and scratch builds, not live provider requests. This fixes router-side handling, not the upstream outage itself.
+
+### 2.2.27.2
+
+- **Client-identity and turn-window rules are read from the environment at request time** — twice on 13 December a gateway changed its client rule, and each change cost a release plus a migration. The four User-Agent statements (order 62, 97, 98, 99) now share one helper, byte-identical in each (`globalThis.$9rUa??=`), that reads `9R_UA_CODEX`, `9R_UA_CLI`, `9R_UA_ORIGINS`, `9R_UA_SKIP`, `9R_UA_MAP`, `9R_UA_OFF` and `9R_UA_RESPONSES_ALL` on every call; the turn window reads `9R_TURN_WINDOW_ORIGINS` and `9R_TURN_WINDOW_BY_ORIGIN` (table under *Environment variables*). A new client version, a provider to add or to drop, one provider with an identity of its own, the Responses rule narrowed to the list, everything switched off: each is a variable and a restart, not a release. Origins are matched as origins (case, trailing slash, path and default port do not matter), a broken value is ignored, and the helper never throws, so a bad setting leaves the request as the router built it.
+
+- **`/responses` means the Codex CLI User-Agent on every origin** — the Responses protocol is Codex's own, so a gateway with the same client gate as KeyRuo and Xingchi needs no entry in a list: the `openai-compatible` executor sends the Codex identity on any `/responses` path (a path segment: `/v1/responses`, a trailing slash, `/responses/compact`, a query string; not `/v1/myresponses`). The two transports and the `anthropic-compatible` executor stay with the origin list, because they sit in front of every request, built-in providers with a client identity of their own included. OpenMinds and freegg.app, both off the list and both on the Responses API, answered `200` to `undici`, Codex and Claude Code alike (measured). `9R_UA_RESPONSES_ALL=0` narrows the rule back to the listed origins.
+
+- **Verified with the network blocked** — through a scratch copy of 0.6.1 carrying this catalogue, with the real pipeline and a fake key: KeyRuo and Xingchi send the Codex identity on `/v1/responses` and Claude Code on `/v1/chat/completions`; OpenMinds sends Codex by default and `undici` with `9R_UA_RESPONSES_ALL=0`; each variable does what the table says; a 150-turn history leaves the router as 282 items and 70 model turns, 602 and 150 with KeyRuo dropped from the window, 154 and 38 with a window of 40. No provider was called for this release.
+
+- **A build patched by 2.2.27 or 2.2.27.1 is rewritten in place** — each of the five statements has two entries in `engine._MIGRATIONS`, one from the bytes 2.2.27 released and one from the bytes 2.2.27.1 wrote. On a copy of the installed build they change five files (`5330`, `7525`, `9198`, `9609`, `9696`) and end byte-identical to a fresh apply; without them the old statements survive next to the new ones and `apply` refuses to write (`dead anchor, nothing written: turn-window-xingchi`).
+
+- Three defects were caught before building, by the new tests and by syntax checks: a statement that closed its own block and left the last `}` of its patch unmatched, a caller's `user-agent` left beside the chosen one when it arrived in another case, and a `let a=…,let b=…` in the turn window that was not JavaScript.
+
+### 2.2.27.1
+
+- **KeyRuo is served again, and `/responses` on the five gated origins identifies as Codex CLI** — on 13 December `api.keyruo.com` switched `/v1/chat/completions` off (`400 chat_completions_disabled` for every User-Agent) and, like Xingchi, began refusing Claude Code on its OpenAI models. Replayed with the exact Responses bodies the router sends, `claude-cli/2.1.92 (external, cli)` gets `403 client_not_allowed` ("本站 OpenAI 模型仅支持最新交互式官方编程客户端使用（Codex Desktop/TUI/VSCode、Codex CLI >=0.150、OpenCode 1.x/2.x …）。不支持 Claude Code 跨协议调用、旧版 Codex CLI (<0.150)、无头批处理…") from both hosts, while `codex_cli_rs/0.177.4 (Windows 10.0.26300; x86_64) WindowsTerminal` gets `200` from both; an old Codex is refused by number (`0.101.0` → "请升级至 0.150.0 及以上"). KeyRuo joins the one origin list the four User-Agent patches share with AgentRouter and Xingchi, and on those five origins the identity now follows the route: a path ending in `/responses` carries the Codex CLI User-Agent, every other route (chat completions, the model list, the connection test) keeps `claude-cli/2.1.288 (external, cli)`, the Claude Code CLI installed here, in place of 2.1.92. AgentRouter accepts both identities on `/v1/responses` (measured), so nothing is lost there; the `anthropic-compatible` executor keeps Claude Code on every route. Measured end to end through a scratch copy of 0.6.1 carrying this catalogue: KeyRuo (`gpt-6.1-sol`) and Xingchi (`gpt-6.3-astra`) answer `200` on `/v1/responses` with the Codex identity, with a short history and with 150 tool turns. In 9router the KeyRuo node has to be set to the Responses API type: left on chat, each turn waited for the refusal before the combo moved on. `/v1/messages` on that host answers `403 This group does not allow /v1/messages dispatch` even with a client User-Agent, so an `anthropic-compatible` connection to it stays unusable on this key group.
+
+- **KeyRuo gets the Xingchi turn window** — its gateway refuses the 100th model turn of a request (`400 session_turn_limit_exceeded`; 99 accepted, measured), Xingchi the 105th, so the `turn-window-xingchi` guard now opens for the KeyRuo origin too. A 150-turn history leaves the router as 282 items, 70 model turns, 37 KB, and both hosts accept it.
+
+- **A build patched by 2.2.27 is rewritten in place** — five new entries in `engine._MIGRATIONS` carry the released bytes straight to this catalogue: the four User-Agent statements and the turn-window guard. On a copy of the installed build they change five files (`5330`, `7525`, `9198`, `9609`, `9696`) and end byte-identical to a fresh apply; without them the old statements survive next to the new ones, and for the turn window `apply` refuses to write (`dead anchor, nothing written: turn-window-xingchi`). Each entry has to cover the same span in its old and new bytes: one whose new bytes lacked the closing `;` its old bytes had was caught on the installed build — the statement was rewritten and then inserted a second time — and a test that rebuilds the old payload from the same entry could not see it. `tests/test_engine.py` now checks the shape of every entry and reads the installed build (read-only) to check the entries against it.
+
+### 2.2.27
+
+- **The catalogue now targets 9router 0.6.1** — upstream publishes 0.6.1, and on that build 52 of the 131 anchors no longer matched, so the patcher refused to apply anything. All 52 were re-measured on the pristine 0.6.1 tarball: 40 are pure renames (the minifier rotated its names; `find` and `replace` are remapped together), 12 sit on code upstream changed and were rewritten byte-exact. Nothing became unnecessary: every group was checked against the upstream changelog of 0.5.128–0.6.1 and against the pristine build. Upstream fixed only part of the compatible test-connection URL (a base URL that already ends in `/v1` still produces `/v1/v1/messages`, and `401`/`403` still report `valid: true`), and the new Responses JSON idle timeout (120 s, module 84994) covers less than the catalogue's own reader, which still returns a status for `response.failed`, `response.incomplete` and a stream that ends without `response.completed`. All 131 patches in 105 groups stay; applied to a copy of 0.6.1 they change 57 files, pass `node --check` and revert byte-exact. **Upgrade first**: install `9router@0.6.1` before this version, the anchors do not match a 0.5.123 build. The 31 payload migrations of the 2.2.26.x line are gone with the build they were written for; the first entry written for 0.6.1 is the WorkBuddy model list below. The test suite follows the build: its fixtures were re-cut from 0.6.1, the probes that read installed chunks now locate them by anchor instead of file name, and those tests skip on a machine whose installed 9router is not the target instead of failing.
+
+- **The boot doctor no longer upgrades 9router when nobody can answer** — on Windows `sys.stdin.isatty()` is true for every character device, `NUL` included, and `NUL` is what a process without a console gets for stdin. The doctor took that for a person at the keyboard, asked "Nâng cấp lên v0.6.1 ngay? [Y/n]", read end-of-file as Enter and ran `npm install -g`, stopping the router stack on the way; it happened on 13 December while this build was being smoke-tested on a machine still on 0.5.123. A prompt is now shown only when stdin is a real console handle (`GetConsoleMode` succeeds), and the upgrade question defaults to No — only a typed `y` runs it. The question about installing a missing 9router keeps its default of Yes.
+- **WorkBuddy: the model list follows what the service serves today** — the provider definition the patcher registers hard-codes its model list, and WorkBuddy had moved on: `hy4-preview`, `hy3` and `step-5-preview` answer `400 {"code":11102,"msg":"model [hy3] service info not found"}` (on 26 November `hy4-preview` still answered, with `14018` credits exhausted), while the next generation runs under new ids. One small request per id through the router on 13 December, on two `personal_free_user` accounts: `deepseek-v4.1-flash`, `glm-5.3-flash`, `glm-5.3`, `glm-5.2`, `minimax-m3.1-flash`, `kimi-k3`, `kimi-k2.6` and `kimi-k2.8-preview`, plus `hy4`, `hy4-flash`, `step-5`, `glm-5.4`, `glm-5.1`, `minimax-m4`, `minimax-m3`, `kimi-k2.7` and `kimi-k2.5`, answered 200. The list now names those 29 ids (it had 23). The twelve GPT, Grok and Gemini ids stay: they exist and answer `11158` "not allowed for user type [personal_free_user]" — a paid plan, not a missing model. `glm-5.0` (saturated, `14003`) and `glm-5v-turbo` (`11150`, reasoning effort not supported) were left out. The definition sits in four bundles and the patch is a prefix insert, so a build patched with the previous list reads `clean`; `engine._MIGRATIONS` rewrites the old array in place and the result is byte-identical to a fresh apply (checked on a copy of 0.6.1 with `node --check`). Applying it restarts the router once. On 18 December the list was re-synced to the WorkBuddy 5.12.5 remote config (34 models, 31 CLI ids): the 29-id list was replaced by those 31 ids (12 removed, 14 added, 17 kept) and `engine._MIGRATIONS` rewrites the old array in place.
 
 ### 2.2.26.19
 
@@ -356,7 +414,7 @@ Backups live **outside** the repository (default `<repo-parent>/9router-backups/
 ### 2.2.26.13
 
 - **Xingchi** — the `claude-cli` User-Agent now matches all three Xingchi origins (`api.xingchiapi.com`, `xingchiapi.com`, `www.xingchiapi.com`) in addition to AgentRouter. A base URL on the site domain no longer returns `403 client_not_allowed` on a fully patched installation.
-- **WorkBuddy** — requests to `www.workbuddy.ai` carry WorkBuddy's own client identity (`User-Agent`, `X-IDE-*`, `X-Product`) on every route: chat, usage, token refresh and OAuth.
+- **WorkBuddy (historical)** — this release added WorkBuddy's client identity (`User-Agent`, `X-IDE-*`, `X-Product`) on every route. Version 2.2.28 narrows it to the exact chat endpoint; OAuth, refresh and quota are no longer stamped.
 - **Stream idle diagnostics** — an idle timeout logs one `STREAM_IDLE` line with wire and output counters for the request.
 - **Engine** — migration entries rewrite builds that already carry the previous Xingchi and WorkBuddy payload, so applying this version never leaves a duplicated statement behind.
 

@@ -1,6 +1,6 @@
 """Response-header timeout for streaming requests.
 
-response-header-timeout (8895.js) + response-header-timeout-no-retry (9696.js).
+response-header-timeout (8895.js) + response-header-timeout-no-retry (567.js).
 
 Why (2026-12-12): the stock executor timer FETCH_CONNECT_TIMEOUT_MS (180 s after
 connect-timeout-180s) covers connect AND headers; when it fires, the executor retries the
@@ -16,16 +16,16 @@ import json
 import pytest
 
 import engine
-from test_catalog_05123 import catalog, run_js
+from test_catalog_05123 import catalog, require_target_build, run_js
 
-EXEC_HEAD = "async execute({model:a,body:b,stream:c,credentials:e,signal:h,"
+EXEC_HEAD = "async execute({model:a,body:b,stream:c,credentials:e,signal:h,log:i,proxyOptions:j=null,providerOverrides:k=null,directFetch:l=null}){"
 EXEC_TAIL = "throw n||Error(`All ${m} URLs failed with status ${o}`)}"
 
 
 def signal_expr(patch):
     """The `signal:` argument of the patched upstream call: source of an arrow IIFE."""
     r = patch.replace
-    return r[r.index("signal:") + len("signal:"):r.index(",log:d,proxyOptions:a7")]
+    return r[r.index("signal:") + len("signal:"):r.index(",log:d,proxyOptions:bb")]
 
 
 def patches():
@@ -35,11 +35,11 @@ def patches():
 def test_header_timeout_anchor_only_swaps_the_signal_and_stops_before_the_catch():
     by = patches()
     p = by["response-header-timeout"]
-    tail = "as=a.response,at=a.url,au=a.headers,av=a.transformedBody,a8=a.responseFormat||aJ;let b=(0,B.g4)(ap);b?.size&&(aq=new Map([...aq||[],...b])),aV.logTargetRequest(at,au,av)}"
-    assert p.find == "signal:a6.signal,log:d,proxyOptions:a7,providerOverrides:ao});" + tail
-    assert p.replace.endswith(",log:d,proxyOptions:a7,providerOverrides:ao});a6.$9rl?.();" + tail)
+    tail = "au=a.response,av=a.url,aw=a.headers,ax=a.transformedBody,bc=a.responseFormat||aL;let b=(0,C.g4)(ar);b?.size&&(as=new Map([...as||[],...b])),aX.logTargetRequest(av,aw,ax)}"
+    assert p.find == "signal:ba.signal,log:d,proxyOptions:bb,providerOverrides:aq});" + tail
+    assert p.replace.endswith(",log:d,proxyOptions:bb,providerOverrides:aq});ba.$9rl?.();" + tail)
     assert "catch(c)" not in p.find and "catch(c)" not in p.replace      # chatcore-client-cancel-status inserts there
-    assert p.replace.count("a6.$9rl") == 3 and 'code:"9R_RESPONSE_HEADER_TIMEOUT"' in p.replace
+    assert p.replace.count("ba.$9rl") == 3 and 'code:"9R_RESPONSE_HEADER_TIMEOUT"' in p.replace
     # it must neither begin inside another patch's replace nor have another patch begin inside its own find
     for other in by.values():
         if other.id == p.id:
@@ -59,44 +59,49 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const native=globalThis.setTimeout,delays=[];
 globalThis.setTimeout=(fn,ms,...rest)=>{delays.push(ms);return native(fn,ms,...rest)};
 const mk=()=>({signal:new AbortController().signal,$9rl:undefined});
-const build=(aR,a6)=>new Function('aR','a6','return '+iife)(aR,a6);
+const build=(aT,ba)=>new Function('aT','ba','return '+iife)(aT,ba);
 (async()=>{
   delete process.env['9R_RESPONSE_HEADER_TIMEOUT_MS'];
   // non-streaming request: untouched, no timer at all
-  let a6=mk();assert.equal(build(false,a6),a6.signal);assert.deepEqual(delays,[]);
+  let ba=mk();assert.equal(build(false,ba),ba.signal);assert.deepEqual(delays,[]);
   // default 120 s, a separate signal, and the cleanup hook stops it
-  a6=mk();let s=build(true,a6);
-  assert.notEqual(s,a6.signal);assert.deepEqual(delays,[120000]);assert.equal(s.aborted,false);
-  assert.equal(typeof a6.$9rl,'function');a6.$9rl();assert.equal(a6.$9rl,null);a6.$9rl?.();
+  ba=mk();let s=build(true,ba);
+  assert.notEqual(s,ba.signal);assert.deepEqual(delays,[120000]);assert.equal(s.aborted,false);
+  assert.equal(typeof ba.$9rl,'function');ba.$9rl();assert.equal(ba.$9rl,null);ba.$9rl?.();
   await sleep(30);assert.equal(s.aborted,false,'the cleanup hook stops the timer');
   // budget per value: anything unusable is the default
   for(const [env,ms] of [['30',30],['abc',120000],['2147483648',120000],['1e30',120000],['',120000]]){
-    process.env['9R_RESPONSE_HEADER_TIMEOUT_MS']=env;a6=mk();delays.length=0;
-    s=build(true,a6);assert.deepEqual(delays,[ms],env);a6.$9rl();     // not under test: release the timer
+    process.env['9R_RESPONSE_HEADER_TIMEOUT_MS']=env;ba=mk();delays.length=0;
+    s=build(true,ba);assert.deepEqual(delays,[ms],env);ba.$9rl();     // not under test: release the timer
   }
   // fires: the signal aborts with a plain Error that carries the code
-  process.env['9R_RESPONSE_HEADER_TIMEOUT_MS']='30';a6=mk();s=build(true,a6);
+  process.env['9R_RESPONSE_HEADER_TIMEOUT_MS']='30';ba=mk();s=build(true,ba);
   await sleep(90);
   assert.equal(s.aborted,true);assert.equal(s.reason.name,'Error');assert.equal(s.reason.code,'9R_RESPONSE_HEADER_TIMEOUT');
   assert.equal(s.reason.message,'response header timeout after 30ms');assert.equal(s.reason.stack,'');
   // a client cancel still propagates through the composed signal
   process.env['9R_RESPONSE_HEADER_TIMEOUT_MS']='60000';const client=new AbortController();
-  a6={signal:client.signal,$9rl:undefined};s=build(true,a6);assert.equal(s.aborted,false);
-  client.abort();assert.equal(s.aborted,true);a6.$9rl?.();
+  ba={signal:client.signal,$9rl:undefined};s=build(true,ba);assert.equal(s.aborted,false);
+  client.abort();assert.equal(s.aborted,true);ba.$9rl?.();
   // <= 0 disables
-  for(const env of ['0','-1']){process.env['9R_RESPONSE_HEADER_TIMEOUT_MS']=env;a6=mk();delays.length=0;assert.equal(build(true,a6),a6.signal);assert.deepEqual(delays,[],env)}
+  for(const env of ['0','-1']){process.env['9R_RESPONSE_HEADER_TIMEOUT_MS']=env;ba=mk();delays.length=0;assert.equal(build(true,ba),ba.signal);assert.deepEqual(delays,[],env)}
   globalThis.setTimeout=native;
 })().catch(e=>{console.error(e);process.exitCode=1});
 ''')
 
 
 def _executor_method(with_no_retry: bool) -> str:
-    """`execute` of the installed base executor (module 74957), patched like a real apply."""
+    """`execute` of the installed base executor (module 74957), patched like a real apply.
+
+    0.6.3 upstream: the executor's own timer aborts with a plain Error and the catch recognises
+    it by `z.reason===w.signal.reason`; a header-timeout error is neither that nor an AbortError,
+    so it takes the retry branch until the no-retry patch makes it terminal."""
+    require_target_build()
     by = patches()
     try:
-        src = (engine.build_dir() / "server" / "chunks" / "9696.js").read_text(encoding="utf-8")
-    except (OSError, AttributeError):
-        pytest.skip("installed build not available")
+        src = (engine.build_dir() / "server" / "chunks" / "567.js").read_text(encoding="utf-8")
+    except (OSError, AttributeError) as exc:
+        pytest.skip(f"installed build not available: {exc}")
     if by["response-header-timeout-no-retry"].replace in src:        # already patched install: go back to stock
         src = src.replace(by["response-header-timeout-no-retry"].replace, by["response-header-timeout-no-retry"].find)
     start = src.index(EXEC_HEAD)
@@ -121,7 +126,7 @@ let calls=0;
 const f={proxyAwareFetch:(u,o)=>{calls++;return fetch(u,o)}};
 const Base=new Function('d','e','f','g','h','i','return class{'+METHOD+'}')(d,{},f,g,{}, {});
 process.env['9R_RESPONSE_HEADER_TIMEOUT_MS']='60';                       // read when the signal is built
-const a6={signal:new AbortController().signal,$9rl:undefined},signal=new Function('aR','a6','return '+iife)(true,a6);
+const ba={signal:new AbortController().signal,$9rl:undefined},signal=new Function('aT','ba','return '+iife)(true,ba);
 let url;
 class Exec extends Base{constructor(){super();this.provider='fixture';this.config={retry:{502:{attempts:3,delayMs:5}}}}
   getFallbackCount(){return 1}buildUrl(){return url}transformRequest(a,b){return b}buildHeaders(){return {}}}
@@ -131,7 +136,7 @@ class Exec extends Base{constructor(){super();this.provider='fixture';this.confi
   const t0=Date.now();let err;
   try{await new Exec().execute({model:'m',body:{},stream:true,credentials:{},signal,log:{debug(){}},proxyOptions:null,providerOverrides:null})}
   catch(e){err=e}
-  a6.$9rl?.();
+  ba.$9rl?.();
   const elapsed=Date.now()-t0;
   assert.ok(err,'a silent upstream must fail the attempt');assert.equal(err.code,'9R_RESPONSE_HEADER_TIMEOUT');
   assert.equal(err.message,'response header timeout after 60ms');

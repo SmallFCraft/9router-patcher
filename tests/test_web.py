@@ -143,13 +143,13 @@ def test_index_probes_fail_degrades_gracefully(web):
 
 
 def test_index_dead_anchor_banner(web, monkeypatch):
-    set_scan(monkeypatch, {"gauge-guard": "dead-anchor"})
+    set_scan(monkeypatch, {"sse-close-translate": "dead-anchor"})
     r = web["client"].get("/")
     assert r.status_code == 200
     assert "dead-anchor" in r.text
     # `"banner" in text` is vacuous: base.html's <style> always defines a .banner class
     assert 'class="banner"' in r.text
-    assert "gauge-guard" in r.text.split('class="banner"')[1].split("</p>")[0]
+    assert "sse-close-translate" in r.text.split('class="banner"')[1].split("</p>")[0]
 
 
 def test_sse_group_has_exactly_one_action(web, monkeypatch):

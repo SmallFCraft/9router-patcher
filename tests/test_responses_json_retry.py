@@ -19,7 +19,7 @@ Now the reader tags what broke and counts upstream activity, the catch returns a
 the reason, a JSON request retries once on the same account inside 9R_JSON_RETRY_BUDGET_MS, a
 dropped connection locks the key for 5 s instead of 30, and response.incomplete goes back to the
 combo before any key state is written. Every probe below runs the catalogue's own code on synthetic
-streams and fixtures of the 0.5.123 build; no provider is involved.
+streams and fixtures of the 9router build the catalogue targets; no provider is involved.
 """
 import json
 from pathlib import Path
@@ -27,24 +27,14 @@ from pathlib import Path
 import pytest
 
 import engine
-from engine import PatchError, apply, revert, scan
+from engine import scan
 from test_catalog_05123 import catalog, run_js  # noqa: F401  (fixture)
-from test_engine import ok_check, read, state_for
+from test_engine import _target_mismatch, read
 
 FIXTURES = Path(__file__).parent / "fixtures"
 CONVERTER = FIXTURES / "responses_converter_05123.js"
 ACCOUNT = FIXTURES / "retry_05123.json"
-CHANGED = ("responses-read-reader", "responses-read-classify", "precontent-retry-once")
-TAIL = ',(0,h.A1)(i.gx.BAD_GATEWAY,"Failed to convert streaming response to JSON")}'
 LOST = "upstream connection lost: terminated (ECONNRESET)"
-# responses-read-signal sits in the code that calls the converter; the group is only editable
-# in a file that carries every anchor, so the engine-level checks append this call to the fixture
-CALLER = '\nlet a9={};async function caller(w,as){return(0,w.I)({...a9,providerResponse:as})}\n'
-
-
-def released_payloads():
-    """What a 2.2.26.18 build carries at the three anchors that changed."""
-    return {pid: old for pid, old, _ in engine._MIGRATIONS if pid in CHANGED}
 
 
 @pytest.fixture(autouse=True)
@@ -58,12 +48,12 @@ def responses_read(catalog):
     return sorted((p for p in catalog.values() if p.group == "responses-read"), key=lambda p: p.order)
 
 
-def converter_source(catalog, payloads=None) -> str:
-    """The 0.5.123 converter module with the responses-read members it holds applied
+def converter_source(catalog) -> str:
+    """The converter module (pristine 0.6.3 fixture) with the responses-read members it holds applied
     (responses-read-signal sits in the caller, outside this fixture)."""
     source = CONVERTER.read_text(encoding="utf-8")
     for p in in_fixture(catalog):
-        source = source.replace(p.find, (payloads or {}).get(p.id, p.replace))
+        source = source.replace(p.find, p.replace)
     return source
 
 
@@ -77,7 +67,9 @@ def in_fixture(catalog):
 
 
 CONVERTER_HARNESS = r'''
-const deps={60210:{HR:x=>x},43659:{A1:(status,error)=>({success:false,status,error,
+// 84994: the build's own idle read of the converter (A) and its timeout error (k), 0.6.3
+const deps={84994:{A:async reader=>reader.read(),k:class IdleTimeout extends Error{}},
+  60210:{HR:x=>x},43659:{A1:(status,error)=>({success:false,status,error,
   response:new Response(JSON.stringify({error:{message:error}}),{status})})},41004:{gx:{BAD_GATEWAY:502}},
   14170:{h:{OPENAI_RESPONSES:'responses'}},35024:{xq:{}},86171:{Fo:()=>({}),qr:()=>{},$R:x=>x},47370:{ox:async()=>{}}};
 const load=id=>deps[id]||{},out={};load.d=(obj,fields)=>{for(const [k,v] of Object.entries(fields))Object.defineProperty(obj,k,{get:v})};
@@ -186,11 +178,11 @@ const clearTimeout=()=>{};
 const i={mA:async()=>({provider:'fixture',model:'model'})};
 const f={c1:async(provider,excluded)=>accounts.find(a=>!excluded.has(a.connectionId))||null,
   vk:async(id,status,error)=>{locks.push([id,status,error]);return {shouldFallback:true}},Pt:async()=>{}};
-const w={checkAndRefreshToken:async(provider,account)=>account};
-const h={mt:async()=>({})},g={},k={},l={},m={},o={d:()=>({})},t={t:()=>null};
+const x={checkAndRefreshToken:async(provider,account)=>account};
+const h={mt:async()=>({})},g={},k={},l={},m={},p={d:()=>({})},u={t:()=>null};
 const n={yj:(status,message)=>new Response(message,{status})};
-const s={gx:{NOT_FOUND:404,SERVICE_UNAVAILABLE:503}};
-const v={info:()=>{},warn:()=>{}};
+const t={gx:{NOT_FOUND:404,SERVICE_UNAVAILABLE:503}};
+const w={info:()=>{},warn:()=>{}};
 const failure=(status=502,error="upstream connection lost: terminated (ECONNRESET)",code="9R_UPSTREAM_DISCONNECTED")=>
   ({success:false,status,error,code,response:new Response(JSON.stringify({error:{message:error}}),{status})});
 const success=()=>({success:true,response:new Response('{}',{status:200,headers:{'content-type':'application/json'}})});
@@ -204,7 +196,7 @@ async function run(request,sequence,{count=1,abort=false,first=0}={}){
   calls=[];bodies=[];locks=[];waits=[];results=sequence;controller=new AbortController();abortOnWait=abort;
   elapsed=0;jump=first;
   accounts=Array.from({length:count},(_,k)=>({connectionId:'account'+k,connectionName:'fixture'}));
-  return D(request,'fixture/model',null,{headers:new Headers(),signal:controller.signal});
+  return G(request,'fixture/model',null,{headers:new Headers(),signal:controller.signal});
 }
 const prompt={role:'user',content:[{type:'text',text:'fixture'}]};
 const LOST='upstream connection lost: terminated (ECONNRESET)';
@@ -363,88 +355,20 @@ assert.equal(f(400,'upstream connection lost: terminated').requestScoped,true,'4
 ''')
 
 
-def test_changed_payloads_migrate_a_2_2_26_18_build(catalog, tmp_path, monkeypatch):
-    """The reader, the catch and the retry condition were replaced in place. A build patched by
-    2.2.26.18 carries the previous bytes at the anchors, which match neither the new `replace` nor
-    `find`; every migration must land on the current payload, exactly where a fresh apply would."""
-    old = released_payloads()
-    assert set(old) == set(CHANGED) and all(old[pid] != catalog[pid].replace for pid in CHANGED)
-    reader, classify, retry = (catalog[pid] for pid in CHANGED)
-    assert classify.find.endswith(TAIL) and "Failed to convert" not in classify.replace
-    # the released catch was a prefix insert; its migration therefore carries the stock tail
-    assert old["responses-read-classify"].endswith(TAIL)
-    pristine = CONVERTER.read_text(encoding="utf-8") + CALLER
-    released = pristine
-    for p in responses_read(catalog):
-        find, payload = p.find, p.replace
-        if p.id == "responses-read-classify":
-            find, payload = classify.find[:-len(TAIL)], old[p.id][:-len(TAIL)]
-        elif p.id == reader.id:
-            payload = old[p.id]
-        assert released.count(find) == 1, p.id
-        released = released.replace(find, payload)
-    assert "9R_UPSTREAM_" not in released and "$wire" not in released
-
-    def build(name, text):
-        b = tmp_path / name
-        # the engine reads without newline translation and the reader payload holds real
-        # newlines, so the file must be written exactly as an npm build stores it (LF)
-        target = b / "server/chunks/8895.js"
-        target.parent.mkdir(parents=True)
-        target.write_bytes(text.encode("utf-8"))
-        return b
-
-    ids = [p.id for p in responses_read(catalog)]
-    members = list(catalog.values())
-    b = build("released", released)
-    assert {state_for(scan(b, members), pid).state for pid in ("responses-read-reader", "responses-read-classify")} == \
-        {"dead-anchor"}
-    with monkeypatch.context() as mp:            # without the entries nothing can be written
-        mp.setattr(engine, "_MIGRATIONS", [])
-        with pytest.raises(PatchError, match="dead anchor"):
-            apply(b, members, ids=ids, check=ok_check())
-    assert released in read(b / "server/chunks/8895.js")
-    assert apply(b, members, ids=ids, check=ok_check()) == ["server/chunks/8895.js"]
-    fresh = build("pristine", pristine)
-    assert apply(fresh, members, ids=ids, check=ok_check()) == ["server/chunks/8895.js"]
-    assert read(b / "server/chunks/8895.js") == read(fresh / "server/chunks/8895.js")
-    assert {state_for(scan(b, members), pid).state for pid in ids} == {"applied"}
-    assert apply(b, members, ids=ids, check=ok_check()) == []     # idempotent
-    assert revert(b, members, reader.group, check=ok_check()) == ["server/chunks/8895.js"]
-    assert read(b / "server/chunks/8895.js") == pristine
-
-    # the retry condition: every whole-payload revision of the patch ends at the same bytes
-    entries = [(o, n) for pid, o, n in engine._MIGRATIONS if pid == retry.id]
-    assert len(entries) == 3 and all(n == retry.replace for _, n in entries)
-    assert all(len(o) > 500 for o, _ in entries), "whole-payload entries only"
-    chunk = tmp_path / "retry" / "server/chunks/9489.js"
-    chunk.parent.mkdir(parents=True)
-    chunk.write_bytes(("let u;" + old[retry.id]).encode("utf-8"))
-    texts = {chunk: read(chunk)}
-    assert engine._migrate_texts(texts, list(catalog.values())) == 1
-    assert texts[chunk] == "let u;" + retry.replace
-    for o, _ in entries[:2]:                      # the two older revisions as well
-        texts = {chunk: "let u;" + o}
-        assert engine._migrate_texts(texts, list(catalog.values())) == 1
-        assert texts[chunk] == "let u;" + retry.replace
-    assert engine._migrate_texts({chunk: "let u;" + retry.find}, list(catalog.values())) == 0
-
-
 def test_installed_build_is_left_in_one_state_per_patch(catalog):
-    """In memory only: the real build carries whatever release was applied last. After the
-    migrations each changed or new patch must be either fully applied or fully absent."""
-    try:
-        build = engine.build_dir()
-    except Exception:
-        pytest.skip("installed build not available")
-    files = [build / rel for rel in ("server/chunks/8895.js", "server/chunks/9489.js", "server/chunks/7187.js")]
-    if not all(f.is_file() for f in files):
+    """The real build carries whatever release was applied last: each of these patches must be
+    either fully applied or fully absent there, never half and half. Scanned over the whole
+    build — the classifier that disconnect-fast-recover patches is inlined into every caller."""
+    if _target_mismatch():
         pytest.skip("installed build does not match target_version")
-    texts = {f: read(f) for f in files}
-    engine._migrate_texts(texts, list(catalog.values()))
-    for p in responses_read(catalog) + [catalog[pid] for pid in
+    build = engine.build_dir()
+    wanted = responses_read(catalog) + [catalog[pid] for pid in
                                         ("precontent-retry-once", "first-content-next-model",
-                                         "disconnect-fast-recover", "responses-incomplete-no-rotate")]:
-        assert sum(p.find in t for t in texts.values()) + sum(p.replace in t for t in texts.values()) == 1, p.id
-    catch = next(p for p in responses_read(catalog) if p.id == "responses-read-classify")
-    assert texts[files[0]].count('"Failed to convert streaming response to JSON"') == 1   # only the chat converter's
+                                         "disconnect-fast-recover", "responses-incomplete-no-rotate")]
+    states = {s.patch.id: s.state for s in scan(build, wanted)}
+    assert set(states.values()) <= {"applied", "clean"}, states
+    # stock, both converters answer with the generic message; with the catch patched, only the
+    # chat converter's is left
+    chunk = read(build / "server/chunks/8895.js")
+    patched = catalog["responses-read-classify"].replace in chunk
+    assert chunk.count('"Failed to convert streaming response to JSON"') == (1 if patched else 2)

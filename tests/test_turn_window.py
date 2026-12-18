@@ -14,25 +14,33 @@ session held one or two user turns (a stop hook keeps it going), which is why th
 (2.2.26.17, a cap per user turn) left it untouched and it was refused again at 18:02:02.
 
 turn-window-xingchi now caps the whole history of a Responses body sent to the three Xingchi origins
-at 9R_XINGCHI_TURN_WINDOW (80) model turns: the oldest turns and their tool results go, the opening
+and to KeyRuo (the same gateway: 99 model turns accepted and 100 refused, measured 2026-12-13) at
+9R_XINGCHI_TURN_WINDOW (80) model turns: the oldest turns and their tool results go, the opening
 messages, every other item and the newest turns stay, and the cut moves in steps so the prompt prefix
 is stable between steps. A body with at most 80 model turns is not touched.
+
+Since 2.2.27.2 the window reads its rule from the environment on every call, so a gateway that moves
+its limit, or a new provider behind the same one, is a restart away and not a release:
+9R_TURN_WINDOW_ORIGINS adds an origin, or drops one with a leading `-`, and
+9R_TURN_WINDOW_BY_ORIGIN (JSON, {origin: size}) sets the size of one origin over the general knob.
 
 The executor method below is the real one from the installed build, run against a local server that
 only records what it is sent; no provider is involved."""
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 
 import app_paths
 import engine
-from engine import PatchError, scan
-from test_catalog_05123 import catalog, run_js  # noqa: F401  (fixture)
-from test_engine import ok_check, read, state_for, write
+from engine import PatchError, apply, revert, scan
+from test_catalog_05123 import catalog, require_target_build, run_js  # noqa: F401  (fixture)
+from test_engine import _anchor_placements, ok_check, read, state_for, write
 from test_response_header_timeout import EXEC_HEAD, EXEC_TAIL
 
-EXECUTORS = ("server/chunks/9696.js", "server/app/api/v1/systemone/route.js")
+# 0.5.123 carried a second copy in systemone/route.js; 0.6.3 uses one shared chunk.
+EXECUTORS = ("server/chunks/567.js",)
 XINGCHI = "https://api.xingchiapi.com/v1/responses"
 TAIL = ",v=this.buildHeaders(e,c,t,a,u);"
 ARGS = ")(this.transformRequest(a,b,c,e),t,this.provider)"
@@ -55,13 +63,6 @@ def window_function(patch) -> str:
     return r[len("u=("):r.index(ARGS)]
 
 
-def superseded_functions(pid: str, by) -> list[str]:
-    """Earlier revisions of the patch payload that a long-lived install may still carry."""
-    p = by[pid]
-    return [old for owner, old, new in engine._MIGRATIONS
-            if owner == pid and new in p.replace and old not in p.replace]
-
-
 def _stock(rel: str, by) -> str:
     """A file of the installed build with the two executor patches undone (skips without a build)."""
     try:
@@ -70,9 +71,8 @@ def _stock(rel: str, by) -> str:
         pytest.skip("installed build not available")
     for pid in ("turn-window-xingchi", "response-header-timeout-no-retry"):
         p = by[pid]
-        for payload in [p.replace] + ["u=(" + old + ARGS + TAIL for old in superseded_functions(pid, by)]:
-            if payload in src:
-                src = src.replace(payload, p.find)
+        if p.replace in src:
+            src = src.replace(p.replace, p.find)
     return src
 
 
@@ -89,12 +89,189 @@ def _run(script: str) -> None:
     assert r.returncode == 0 and "TURN-WINDOW-EXEC-OK" in r.stdout, r.stderr[-3000:] or r.stdout[-3000:]
 
 
+KEYRUO = "https://api.keyruo.com/v1/responses"
+# what the two earlier releases wrote where the window now reads its rule: a guard over the origin,
+# 2.2.27 with three origins and 2.2.27.1 with KeyRuo added, each followed by the line that read the size
+GUARD_2_2_27 = ('if("https://api.xingchiapi.com"!==$9o&&"https://xingchiapi.com"!==$9o&&'
+                '"https://www.xingchiapi.com"!==$9o)return $9b;')
+GUARD_2_2_27_1 = GUARD_2_2_27.replace(")return $9b;", '&&"https://api.keyruo.com"!==$9o)return $9b;')
+WINDOW_LINE = 'let $9m=Number(process.env["9R_XINGCHI_TURN_WINDOW"]||80);'
+GUARD_NOW = "if(!$9w($9o))return $9b;"
+
+
+def test_keyruo_gets_the_xingchi_turn_window(catalog, tmp_path):
+    """KeyRuo (api.keyruo.com) runs the same gateway as Xingchi under the same rule, one notch
+    tighter: measured on 2026-12-13 with the stored key, 99 model turns are accepted and 100 are
+    refused (400 session_turn_limit_exceeded). It gets the same window, so the body it is sent
+    stays under that limit at every length; look-alike hosts and other bodies are untouched."""
+    run_js(tmp_path, "const win=(b,u,p='openai-compatible-chat-fixture')=>(" + window_function(catalog["turn-window-xingchi"])
+           + ")(b,u,p);\n" + r'''
+const K='https://api.keyruo.com/v1/responses',X='https://api.xingchiapi.com/v1/responses';
+const user=(t='task')=>({type:'message',role:'user',content:[{type:'input_text',text:t}]});
+const call=i=>({type:'function_call',call_id:'c'+i,name:'Read',arguments:'{}'});
+const out=i=>({type:'function_call_output',call_id:'c'+i,output:'r'+i});
+const agent=n=>({model:'m',instructions:'sys',input:[user(),...Array.from({length:n},(_,i)=>[call(i),out(i)]).flat()],
+  tools:[{type:'function',name:'Read',parameters:{}}],stream:true,store:false});
+const calls=b=>b.input.filter(x=>x.type==='function_call').map(x=>x.call_id);
+const turnsOf=b=>{let t=0,prev=0;for(const x of b.input){const c=x.type==='message'?(x.role==='user'?1:x.role==='assistant'?2:0):(x.type==='reasoning'||/_call$/.test(x.type))?2:/_output$/.test(x.type)?3:0;if(c===2&&prev!==2)t++;prev=c}return t};
+const wellFormed=b=>b.input.filter(x=>x.type==='function_call_output').every(o=>calls(b).includes(o.call_id));
+// 140 model turns: the same cut as on Xingchi — the task and the newest 76, whole rounds
+let b=agent(140),snapshot=JSON.stringify(b),o=win(b,K);
+assert.equal(calls(o).length,140-4*16);assert.equal(calls(o)[0],'c64');assert.equal(calls(o).at(-1),'c139');
+assert.equal(o.input[0],b.input[0]);assert.equal(o.instructions,'sys');assert.deepEqual(o.tools,b.tools);
+assert.equal(JSON.stringify(b),snapshot,'the request body is never mutated');
+assert.deepEqual(calls(win(agent(140),K)),calls(win(agent(140),X)),'and Xingchi is cut the same way');
+// every length lands inside KeyRuo's own limit of 99
+for(let n=81;n<=400;n+=3){const w=win(agent(n),K);assert.ok(turnsOf(w)<=80,'n='+n);assert.ok(wellFormed(w),'n='+n)}
+// at most 80 model turns: the very same object
+for(const n of [0,1,79,80]){const h=agent(n);assert.equal(win(h,K),h,'n='+n)}
+// look-alike hosts, another scheme or port, and a chat-completions body: untouched
+for(const u of ['https://keyruo.com/v1/responses','https://api.keyruo.com.evil.example/v1/responses',
+                'https://evil.example/api.keyruo.com/v1/responses','http://api.keyruo.com/v1/responses',
+                'https://api.keyruo.com:444/v1/responses','https://agentrouter.org/v1/responses','not a url',undefined,'']){
+  assert.equal(win(agent(140),u).input.length,281,String(u));}
+const chat={model:'m',messages:[{role:'user',content:'q'}]};assert.equal(win(chat,K),chat);
+''', )
+
+
+@pytest.mark.parametrize("release, guard", [("2.2.27", GUARD_2_2_27), ("2.2.27.1", GUARD_2_2_27_1)])
+def test_earlier_turn_window_revisions_are_rewritten_never_dead(catalog, tmp_path, monkeypatch, release, guard):
+    """turn-window-xingchi: 2.2.27 wrote a guard over three origins, 2.2.27.1 added KeyRuo, and 2.2.27.2
+    moves the origin list and the window size into the environment. The replace wraps the anchor, so a
+    build patched by an earlier release holds neither the new replace nor the old find: without the
+    entry the catalogue reads `dead-anchor` there and refuses to write anything. With it the old guard
+    and the old line that read the size are rewritten in place and the build equals a fresh apply.
+    The earlier payload is rebuilt from the catalogue the way the entry describes it.
+    0.6.3 starts with no migrations (pre-target payloads belong to a different build), so the entry is
+    injected here purely to keep the rewrite mechanics covered."""
+    p = catalog["turn-window-xingchi"]
+    r = p.replace
+    span = r[r.index("let $9no="):r.index("(!Number.isFinite($9m)")]        # what the entries write
+    assert r.count(span) == 1 and GUARD_NOW in span
+    assert "9R_TURN_WINDOW_ORIGINS" in span and "9R_TURN_WINDOW_BY_ORIGIN" in span
+    assert p.find not in span and guard not in r and WINDOW_LINE not in r
+    assert [e for e in engine._MIGRATIONS if e[0] == p.id] == []
+    earlier = r.replace(span, guard + WINDOW_LINE)              # what that release wrote, byte for byte
+    assert earlier != r and earlier.count(guard + WINDOW_LINE) == 1
+    assert p.find not in earlier and r not in earlier and earlier.endswith(TAIL)
+    every = list(catalog.values())
+    rel, head, tail = "server/chunks/567.js", "async execute(a,b,c){let u=", ";return u}"
+
+    def build(name, payload):
+        b = tmp_path / name
+        b.mkdir()
+        write(b, rel, head + payload + tail)
+        return b
+
+    # without the entries: dead anchor, and nothing is written
+    b0 = build("no_migration", earlier)
+    assert state_for(scan(b0, every), p.id).state == "dead-anchor"
+    with monkeypatch.context() as mp:
+        mp.setattr(engine, "_MIGRATIONS", [])
+        with pytest.raises(PatchError, match="dead anchor"):
+            apply(b0, every, ids=[p.id], check=ok_check())
+    assert read(b0 / rel) == head + earlier + tail
+    # with a synthetic entry: pre-target payloads are not migrated in the 0.6.3 catalogue.
+    entries = [(p.id, guard + WINDOW_LINE, span)]
+    with monkeypatch.context() as mp:
+        mp.setattr(engine, "_MIGRATIONS", entries)
+        b = build("upgrade", earlier)
+        assert state_for(scan(b, every), p.id).state == "dead-anchor"
+        assert apply(b, every, ids=[p.id], check=ok_check()) == [rel]
+        assert apply(b, every, ids=[p.id], check=ok_check()) == []   # idempotent
+        assert read(b / rel) == head + r + tail
+        assert state_for(scan(b, every), p.id).state == "applied"
+        fresh = build("pristine", p.find)
+        assert apply(fresh, every, ids=[p.id], check=ok_check()) == [rel]
+        assert read(b / rel) == read(fresh / rel)
+        assert revert(b, every, p.id, ok_check()) == [rel]           # the patch still reverts
+        assert read(b / rel) == head + p.find + tail
+        # the entry rewrites only that span: the current payload and a pristine anchor are left alone
+        texts = {"old": head + earlier + tail, "now": head + r + tail, "clean": head + p.find + tail}
+        assert engine._migrate_texts(texts, every) == 1 and texts["old"] == head + r + tail
+        assert engine._migrate_texts(texts, every) == 0
+        assert texts["now"] == head + r + tail and texts["clean"] == head + p.find + tail
+
+
+def test_window_rule_comes_from_the_environment(catalog, tmp_path):
+    """2.2.27.2: the origins of the window and its size are read from the environment on every call,
+    so a gateway that moves its limit, or a new provider behind the same one, is a restart away and
+    not a release. An origin is matched as an origin (scheme, host, port): case, a trailing slash, a
+    path or the default port in the file do not matter. Junk is ignored, a broken map switches
+    nothing off, and nothing here ever throws."""
+    run_js(tmp_path, "const win=(b,u,p='openai-compatible-chat-fixture')=>(" + window_function(catalog["turn-window-xingchi"])
+           + ")(b,u,p);\n" + r'''
+const X='https://api.xingchiapi.com/v1/responses',K='https://api.keyruo.com/v1/responses',N='https://new.example/v1/responses';
+const KEYS=['9R_TURN_WINDOW_ORIGINS','9R_TURN_WINDOW_BY_ORIGIN','9R_XINGCHI_TURN_WINDOW'];
+const withEnv=(env,fn)=>{const save=KEYS.map(k=>[k,process.env[k]]);for(const k of KEYS)delete process.env[k];
+  Object.assign(process.env,env);try{return fn()}finally{for(const [k,v] of save){if(v===undefined)delete process.env[k];else process.env[k]=v}}};
+const user=()=>({type:'message',role:'user',content:[{type:'input_text',text:'task'}]});
+const call=i=>({type:'function_call',call_id:'c'+i,name:'Read',arguments:'{}'});
+const out=i=>({type:'function_call_output',call_id:'c'+i,output:'r'+i});
+const agent=n=>({model:'m',instructions:'sys',input:[user(),...Array.from({length:n},(_,i)=>[call(i),out(i)]).flat()],
+  tools:[{type:'function',name:'Read',parameters:{}}],stream:true,store:false});
+const calls=b=>b.input.filter(x=>x.type==='function_call').length;
+// n model turns under a window of w: the oldest go in steps of w/5 until at most w are left
+const kept=(n,w)=>{const s=Math.max(1,Math.floor(w/5));return n-s*Math.ceil((n-w)/s)};
+// --- the default rule: four origins at 80; an origin nobody listed is left alone
+for(const u of [X,K])assert.equal(calls(win(agent(140),u)),kept(140,80),u);
+for(const u of [N,'https://api.keyruo.com.evil.example/v1/responses','https://keyruo.com/v1/responses','not a url',undefined,'']){
+  const b=agent(140);assert.equal(win(b,u),b,String(u))}
+// --- 9R_TURN_WINDOW_ORIGINS: adds an origin, `-origin` drops one; read on every call, no restart
+const d=agent(140);assert.equal(win(d,N),d);
+process.env['9R_TURN_WINDOW_ORIGINS']='https://new.example';
+assert.equal(calls(win(agent(140),N)),kept(140,80),'added');
+assert.equal(calls(win(d,N)),kept(140,80),'the body that was left alone a moment ago, in the same process');
+delete process.env['9R_TURN_WINDOW_ORIGINS'];assert.equal(win(d,N),d,'and left alone again');
+for(const list of [' HTTPS://New.Example/ ',' https://new.example:443/v1/responses ',' https://new.example , https://new.example/ ',
+                   ',, ,-not-a-url, - ,https://new.example']){
+  withEnv({'9R_TURN_WINDOW_ORIGINS':list},()=>assert.equal(calls(win(agent(140),N)),kept(140,80),list))}
+withEnv({'9R_TURN_WINDOW_ORIGINS':'-https://api.keyruo.com/'},()=>{
+  const b=agent(140);assert.equal(win(b,K),b,'KeyRuo dropped');assert.equal(calls(win(agent(140),X)),kept(140,80),'Xingchi keeps the window')});
+withEnv({'9R_TURN_WINDOW_ORIGINS':'-https://api.keyruo.com,https://api.keyruo.com/'},()=>assert.equal(calls(win(agent(140),K)),kept(140,80),'dropped and added back'));
+withEnv({'9R_TURN_WINDOW_ORIGINS':'-https://api.keyruo.com,-https://api.xingchiapi.com,-https://xingchiapi.com,-https://www.xingchiapi.com'},()=>{
+  for(const u of [X,K,'https://xingchiapi.com/v1/responses','https://www.xingchiapi.com/v1/responses']){const b=agent(140);assert.equal(win(b,u),b,'off everywhere '+u)}});
+// one origin is exactly one origin: a look-alike host, another scheme or port is somebody else
+withEnv({'9R_TURN_WINDOW_ORIGINS':'https://api.keyruo.com.evil.example'},()=>{
+  assert.equal(calls(win(agent(140),K)),kept(140,80),'KeyRuo still by its own name');
+  assert.equal(calls(win(agent(140),'https://api.keyruo.com.evil.example/v1/responses')),kept(140,80),'the look-alike by its own')});
+// --- 9R_TURN_WINDOW_BY_ORIGIN: a size of its own for one origin
+withEnv({'9R_TURN_WINDOW_BY_ORIGIN':JSON.stringify({'https://api.xingchiapi.com':30,'https://api.keyruo.com/':40})},()=>{
+  assert.equal(calls(win(agent(100),X)),kept(100,30),'Xingchi at 30');assert.equal(calls(win(agent(140),K)),kept(140,40),'KeyRuo at 40')});
+for(const key of [' HTTPS://API.KeyRuo.com ','https://api.keyruo.com:443/v1/responses']){
+  withEnv({'9R_TURN_WINDOW_BY_ORIGIN':JSON.stringify({[key]:40})},()=>assert.equal(calls(win(agent(140),K)),kept(140,40),key))}
+withEnv({'9R_TURN_WINDOW_BY_ORIGIN':'{"https://api.xingchiapi.com":"60"}'},()=>assert.equal(calls(win(agent(100),X)),kept(100,60),'a numeric string'));
+// it beats the general knob; the origins it does not name take that knob
+withEnv({'9R_TURN_WINDOW_BY_ORIGIN':'{"https://api.xingchiapi.com":30}','9R_XINGCHI_TURN_WINDOW':'50'},()=>{
+  assert.equal(calls(win(agent(140),X)),kept(140,30),'per origin wins');
+  assert.equal(calls(win(agent(140),'https://xingchiapi.com/v1/responses')),kept(140,50),'the others take the general knob')});
+// where the general knob is off, one origin can keep a window of its own; 1 is off for one origin
+withEnv({'9R_TURN_WINDOW_BY_ORIGIN':'{"https://api.xingchiapi.com":40}','9R_XINGCHI_TURN_WINDOW':'0'},()=>{
+  assert.equal(calls(win(agent(140),X)),kept(140,40));const b=agent(140);assert.equal(win(b,K),b)});
+withEnv({'9R_TURN_WINDOW_BY_ORIGIN':'{"https://api.xingchiapi.com":1,"https://api.keyruo.com":0}'},()=>{
+  const b=agent(140);assert.equal(win(b,X),b,'1 is off for that origin');assert.equal(calls(win(agent(140),K)),kept(140,80),'0 is not a size: the general knob')});
+// a broken map, or a value that is not a number, adds nothing and switches nothing off: the general knob
+withEnv({'9R_TURN_WINDOW_BY_ORIGIN':'{"https://api.xingchiapi.com":40}','9R_XINGCHI_TURN_WINDOW':'30'},()=>{
+  assert.equal(calls(win(agent(100),X)),kept(100,40),'a per-origin size keeps its own where the general knob is tighter')});
+for(const junk of ['{','','null','5','"40"','[40]','{"https://api.xingchiapi.com":"abc"}','{"https://api.xingchiapi.com":""}',
+                   '{"https://api.xingchiapi.com":{"n":40}}','{"https://api.xingchiapi.com":[40]}','{"https://api.xingchiapi.com":true}',
+                   '{"https://api.xingchiapi.com":false}','{"https://api.xingchiapi.com":null}','{"":40}','{"not a url":40}','{"https://new.example":40}']){
+  withEnv({'9R_TURN_WINDOW_BY_ORIGIN':junk,'9R_XINGCHI_TURN_WINDOW':'50'},()=>{
+    assert.equal(calls(win(agent(140),X)),kept(140,50),'junk map takes the general knob: '+junk);
+    const b=agent(140);assert.equal(win(b,N),b,'a junk map names no new origin: '+junk)})}
+// the knobs are read on every call: a value changed under a running process takes effect at once
+process.env['9R_XINGCHI_TURN_WINDOW']='40';assert.equal(calls(win(agent(100),X)),kept(100,40));
+process.env['9R_TURN_WINDOW_BY_ORIGIN']='{"https://api.xingchiapi.com":60}';assert.equal(calls(win(agent(100),X)),kept(100,60));
+delete process.env['9R_TURN_WINDOW_BY_ORIGIN'];assert.equal(calls(win(agent(100),X)),kept(100,40));
+''', )
+
+
 def test_anchor_is_stock_code_right_after_the_transform_hook(catalog):
     by = catalog
     p = by["turn-window-xingchi"]
     assert p.find == "u=this.transformRequest(a,b,c,e)" + TAIL
     assert p.replace == "u=(" + window_function(p) + ARGS + TAIL
-    assert p.group == p.id, "one standalone patch: its anchor sits in two copies of the base executor"
+    assert p.group == p.id, "one standalone patch: its anchor sits in every copy of the base executor"
     # independent of the PatchBay wrapper, which lives inside transformRequest itself
     q = by["tools-cap-patchbay"]
     assert p.order > q.order
@@ -113,9 +290,17 @@ def test_anchor_is_present_once_in_each_copy_of_the_base_executor(catalog, rel):
     assert by["turn-window-xingchi"].find in _method(src)
 
 
-def test_both_copies_of_the_executor_carry_the_same_method(catalog):
-    texts = [_method(_stock(rel, catalog)) for rel in EXECUTORS]
-    assert texts[0] == texts[1]
+def test_the_base_executor_has_no_other_copy_in_the_build(catalog):
+    """Every copy of the executor must carry the anchor, or that copy sends unwindowed bodies.
+    0.5.123 had a second copy in systemone/route.js; should a later build inline it again, the
+    anchor shows up there and this fails."""
+    try:
+        build = Path(engine.build_dir())
+    except PatchError:
+        pytest.skip("installed build not available")
+    require_target_build()
+    places = _anchor_placements(build, catalog["turn-window-xingchi"])
+    assert sorted(places) == sorted(rel.removeprefix("server/") for rel in EXECUTORS), places
 
 
 def test_window_function(catalog, tmp_path):
@@ -350,47 +535,4 @@ const send=async(u,b)=>{url=u;seen=[];await new Exec().execute({model:'m',body:b
   server.closeAllConnections();server.close();
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{server.closeAllConnections?.();server.close()});
 ''')
-
-
-def test_first_window_payload_is_rewritten_to_the_whole_history_window(catalog, tmp_path, monkeypatch):
-    """2.2.26.17 shipped a payload that capped each user turn on its own. It sits at the anchor in both
-    copies of the base executor and matches neither the current `replace` nor `find`: without the
-    rewrite such a machine (the one this was written on) reads `dead anchor` and nothing is applied."""
-    by = catalog
-    p = by["turn-window-xingchi"]
-    assert superseded_functions(p.id, by) == [old for pid, old, _ in engine._MIGRATIONS if pid == p.id]
-    old = superseded_functions(p.id, by)[0]
-    assert "$9cut=true" in old and "$9r=" not in old, "the payload of 2.2.26.17"
-    head, tail = "let a=1;", ";let b=2;"
-    r1 = head + "u=(" + old + ARGS + TAIL + tail
-    fresh = head + p.replace + tail
-
-    def build(name, text):
-        b = tmp_path / name
-        b.mkdir()
-        for rel in EXECUTORS:
-            write(b, rel, text)
-        return b
-
-    b = build("r1", r1)
-    assert state_for(scan(b, [p]), p.id).state == "dead-anchor"
-    with monkeypatch.context() as mp:          # without the entry nothing is written
-        mp.setattr(engine, "_MIGRATIONS", [])
-        with pytest.raises(PatchError, match="dead anchor"):
-            engine.apply(b, [p], ids=[p.id], check=ok_check())
-    assert read(b / EXECUTORS[0]) == r1
-    assert set(engine.apply(b, [p], ids=[p.id], check=ok_check())) == set(EXECUTORS)
-    assert all(read(b / rel) == fresh for rel in EXECUTORS)
-    assert state_for(scan(b, [p]), p.id).state == "applied"
-    assert engine.apply(b, [p], ids=[p.id], check=ok_check()) == [], "idempotent"
-    # pristine build: apply inserts the current payload, the migration is a no-op
-    clean = build("pristine", head + p.find + tail)
-    assert set(engine.apply(clean, [p], ids=[p.id], check=ok_check())) == set(EXECUTORS)
-    assert all(read(clean / rel) == read(b / rel) for rel in EXECUTORS), "migrated == freshly applied"
-    # the group still reverts to the clean anchor
-    assert set(engine.revert(b, [p], p.id, ok_check())) == set(EXECUTORS)
-    assert all(read(b / rel) == head + p.find + tail for rel in EXECUTORS)
-    texts = {"x": r1}
-    assert engine._migrate_texts(texts, [p]) == 1 and texts["x"] == fresh
-    assert engine._migrate_texts(texts, [p]) == 0, "the current payload is left alone"
 

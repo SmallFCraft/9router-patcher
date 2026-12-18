@@ -1,5 +1,6 @@
 # tests/test_boot_doctor.py
 import pytest
+import sys
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 import app_paths
@@ -328,6 +329,89 @@ def test_run_doctor_non_interactive_never_asks(monkeypatch):
     monkeypatch.setattr(boot_doctor, "ensure_router_stack", lambda: (True, "ok"))
     boot_doctor.run_doctor(interactive=False)
     assert called == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="hành vi NUL/isatty riêng Windows")
+def test_stdin_nul_is_not_a_tty(monkeypatch):
+    """Hồi quy 2026-12-13: stdin=NUL (exe boot không console) có isatty()==True nhưng
+    không phải console — doctor không được coi là có người ngồi trước máy."""
+    import boot_doctor
+    nul = open("NUL")
+    try:
+        monkeypatch.setattr(sys, "stdin", nul)
+        assert nul.isatty() is True            # tiền đề của lỗi: isatty() nói dối
+        assert boot_doctor._stdin_is_tty() is False
+    finally:
+        nul.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="console riêng Windows")
+def test_stdin_real_console_is_a_tty(tmp_path):
+    """Console thật (double-click exe) vẫn là TTY. Con process chạy trong console mới
+    ẩn, không redirect std handle (redirect thì nó kế thừa stdin của cha), ghi kết quả
+    ra file vì stdout là console handle."""
+    import subprocess
+    out = tmp_path / "is_tty.txt"
+    si = subprocess.STARTUPINFO()
+    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    si.wShowWindow = 0
+    try:
+        subprocess.run(
+            [sys.executable, "-X", "utf8", "-c",
+             "import sys; from pathlib import Path; import boot_doctor; "
+             "Path(sys.argv[1]).write_text(repr(boot_doctor._stdin_is_tty()))", str(out)],
+            cwd=str(Path(__file__).resolve().parent.parent),
+            stdin=None, stdout=None, stderr=None, timeout=120,
+            creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=si, close_fds=True)
+    except (OSError, subprocess.SubprocessError):
+        pytest.skip("không tạo được console mới trên máy này")
+    assert out.read_text() == "True"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="hành vi NUL/isatty riêng Windows")
+def test_run_doctor_nul_stdin_never_asks(monkeypatch):
+    """Hồi quy 2026-12-13: app.main truyền interactive=isatty() → True với stdin=NUL.
+    Bản cài cũ hơn target: không prompt, không npm — chỉ cảnh báo rồi boot tiếp."""
+    import boot_doctor, console_ui, self_update, updater
+    asked, ran = [], []
+    nul = open("NUL")
+    try:
+        monkeypatch.setattr(sys, "stdin", nul)
+        monkeypatch.setattr(console_ui, "prompt", lambda *a, **k: asked.append(a) or "")
+        monkeypatch.setattr(console_ui, "npm_run", lambda *a, **k: ran.append(a))
+        monkeypatch.setattr(self_update, "check_update", lambda url=None: None)
+        monkeypatch.setattr(boot_doctor, "check_node", lambda: (True, "ok"))
+        monkeypatch.setattr(boot_doctor, "check_9router", lambda: (True, "ok"))
+        monkeypatch.setattr(updater, "check_router_compatibility",
+                            lambda: {"compatible": False, "relation": "older",
+                                     "local": "0.5.123", "target": "0.6.1"})
+        monkeypatch.setattr(boot_doctor, "check_and_apply_patches", lambda: (True, "ok"))
+        monkeypatch.setattr(boot_doctor, "ensure_router_stack", lambda: (True, "ok"))
+        assert boot_doctor.run_doctor(interactive=True) is True
+    finally:
+        nul.close()
+    assert asked == [] and ran == []
+
+
+def test_upgrade_prompt_defaults_to_no(monkeypatch):
+    """Câu hỏi đổi bản cài (tắt router stack + npm install -g) phải là [y/N]: Enter/EOF
+    không bao giờ đồng ý. test_ask_yn_defaults_no_on_eof ghi yêu cầu này từ 2026-09-23."""
+    import boot_doctor, console_ui, self_update, updater
+    asked, ran = [], []
+    monkeypatch.setattr(boot_doctor, "_stdin_is_tty", lambda: True)
+    monkeypatch.setattr(console_ui, "prompt", lambda icon, q: asked.append(q) or "")
+    monkeypatch.setattr(console_ui, "npm_run", lambda *a, **k: ran.append(a))
+    monkeypatch.setattr(self_update, "check_update", lambda url=None: None)
+    monkeypatch.setattr(boot_doctor, "check_node", lambda: (True, "ok"))
+    monkeypatch.setattr(boot_doctor, "check_9router", lambda: (True, "ok"))
+    monkeypatch.setattr(updater, "check_router_compatibility",
+                        lambda: {"compatible": False, "relation": "older",
+                                 "local": "0.5.123", "target": "0.6.3"})
+    monkeypatch.setattr(boot_doctor, "check_and_apply_patches", lambda: (True, "ok"))
+    monkeypatch.setattr(boot_doctor, "ensure_router_stack", lambda: (True, "ok"))
+    assert boot_doctor.run_doctor(interactive=True) is True
+    assert asked == ["Nâng cấp lên v0.6.3 ngay? [y/N]: "]
+    assert ran == []
 
 
 def test_check_and_apply_patches_restarts_router_when_changed(monkeypatch, tmp_path):

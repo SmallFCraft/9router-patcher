@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 import engine
+from test_catalog_05123 import require_target_build
 
 
 def test_agentrouter_and_xingchi_use_codex_cli_user_agent():
@@ -20,7 +21,7 @@ function headers(baseUrl, rawHeaders) {
   %s
   return h;
 }
-const cli = 'claude-cli/2.1.92 (external, cli)';
+const cli = 'claude-cli/2.1.288 (external, cli)';
 for (const origin of ['https://agentrouter.org', 'https://api.xingchiapi.com',
                      'https://xingchiapi.com', 'https://www.xingchiapi.com']) {
   for (const ua of [undefined, 'node', 'actual-client/1.0']) {
@@ -45,7 +46,7 @@ def test_anthropic_compatible_executor_sets_cli_user_agent_for_blocking_origins(
     statement = patch.replace.replace(patch.find, "")
     script = """
 const assert = require('node:assert/strict');
-const cli = 'claude-cli/2.1.92 (external, cli)';
+const cli = 'claude-cli/2.1.288 (external, cli)';
 function run(provider, url, extra) {
   const h = {Authorization: 'Bearer fixture', 'x-api-key': 'fixture',
              'x-claude-code-session-id': 'fixture-session', 'Anthropic-Beta': 'fixture-beta', ...extra}, c = url;
@@ -100,7 +101,7 @@ const assert = require('node:assert/strict');
 async function run(baseUrl, ok, status) {
   const a = {apiKey: 'fixture-key', defaultModel: null, providerSpecificData: {baseUrl}}, b = null, c = baseUrl;
   let called = null;
-  const B = async (url) => { called = url; return {ok, status: status ?? (ok ? 200 : 500)}; };
+  const E = async (url) => { called = url; return {ok, status: status ?? (ok ? 200 : 500)}; };
   %s
   return { url: called, valid: g, error: g ? null : 'Invalid API key or base URL' };
 }
@@ -153,12 +154,14 @@ assert.equal(item({}), null);
 
 
 def test_transport_forces_cli_user_agent_on_every_route():
-    """Trạm transport là nơi duy nhất mọi đường request đi qua: chat, models, validate."""
+    """Trạm transport là nơi duy nhất mọi đường request đi qua: chat, models, validate. Từ
+    2026-12-13 đường /responses mang UA Codex CLI (KeyRuo và Xingchi chặn Claude Code trên model OpenAI)."""
     patch = next(p for p in engine.load_patches() if p.id == "transport-cli-ua-for-blocking-origins")
     statement = patch.replace[: -len(patch.find)]
     script = """
 const assert = require('node:assert/strict');
-const cli = 'claude-cli/2.1.92 (external, cli)';
+const cli = 'claude-cli/2.1.288 (external, cli)';
+const codex = 'codex_cli_rs/0.177.4 (Windows 10.0.26300; x86_64) WindowsTerminal';
 const run = (url, init) => {
   let a = url, b = init, c = null;
   %s
@@ -166,10 +169,11 @@ const run = (url, init) => {
 };
 for (const origin of ['https://agentrouter.org', 'https://api.xingchiapi.com',
                      'https://xingchiapi.com', 'https://www.xingchiapi.com']) {
-  for (const url of [origin + '/v1/models', origin + '/v1/chat/completions', origin + '/v1/responses',
-                     origin + '/v1/messages']) {
+  for (const path of ['/v1/models', '/v1/chat/completions', '/v1/responses', '/v1/messages']) {
+    const url = origin + path;
     for (const headers of [{}, {'User-Agent': '9router'}, {'user-agent': 'actual-client/1.0'}]) {
-      assert.equal(run(url, {headers}).get('user-agent'), cli, url + ' ' + JSON.stringify(headers));
+      assert.equal(run(url, {headers}).get('user-agent'), path === '/v1/responses' ? codex : cli,
+                   url + ' ' + JSON.stringify(headers));
     }
   }
 }
@@ -191,7 +195,7 @@ def test_legacy_transport_copy_also_forces_cli_user_agent():
     statement = patch.replace[: -len(patch.find)]
     script = """
 const assert = require('node:assert/strict');
-const cli = 'claude-cli/2.1.92 (external, cli)';
+const cli = 'claude-cli/2.1.288 (external, cli)';
 const run = (url, init) => {
   let a = url, b = init, c = null;
   %s
@@ -216,11 +220,8 @@ assert.equal(orig['User-Agent'], '9router', 'caller headers must not be mutated'
 @pytest.mark.parametrize("patch_id", ["transport-cli-ua-for-blocking-origins",
                                       "transport-cli-ua-legacy-copy"])
 def test_transport_stamps_workbuddy_client_identity_on_every_route(patch_id):
-    """WorkBuddy attributes usage to a client ("使用端") by UA / X-IDE-* / X-Product and
-    counts a request without them as no client at all. The router sends none of them, so
-    the transport stamps the international desktop client's identity on every request to
-    that one origin — chat, usage, token refresh and OAuth all pass through it."""
-    patch = next(p for p in engine.load_patches() if p.id == patch_id)
+    """Only exact WorkBuddy chat requests receive fill-only desktop identity."""
+    patch = next(p for p in engine.load_patches(engine.PATCHES_FILE) if p.id == patch_id)
     statement = patch.replace[:-len(patch.find)]
     script = """
 const assert = require('node:assert/strict');
@@ -237,33 +238,46 @@ const identity = {
   'X-Client-Version': app, 'X-Client-Platform': platform, 'X-Client-Product': 'workbuddy-ai',
   'X-Product': 'SaaS'};
 const agent = {'X-Agent-Intent': 'craft', 'X-Agent-Purpose': 'conversation', 'X-Agent-Type': 'main'};
-// chat: the identity plus the conversation headers, on top of what the executor already set
+// chat: the identity plus the agent headers, on top of what the executor already set
 const chat = run('https://www.workbuddy.ai/v2/chat/completions',
                  {headers: {Authorization: 'Bearer fixture', 'X-Conversation-ID': 'conv-1'}});
 for (const [name, value] of Object.entries({...identity, ...agent}))
   assert.equal(chat.get(name), value, 'chat ' + name);
 assert.equal(chat.get('authorization'), 'Bearer fixture');
 assert.equal(chat.get('x-conversation-id'), 'conv-1');
-// the other routes on the same origin carry the identity only
+assert.equal(chat.get('user-agent'), identity['User-Agent'], 'an exact chat URL with a query is still chat');
+const queried = run('https://www.workbuddy.ai/v2/chat/completions?trace=1', {headers: {}});
+assert.equal(queried.get('user-agent'), identity['User-Agent']);
+// every other route on the same origin is not a chat request: no injected identity at all
 for (const path of ['/v2/billing/meter/get-user-resource', '/v2/plugin/auth/token/refresh',
-                    '/v2/plugin/auth/state?platform=workbuddy-ai']) {
-  const h = run('https://www.workbuddy.ai' + path, {headers: {'X-Refresh-Token': 'fixture'}});
-  for (const [name, value] of Object.entries(identity)) assert.equal(h.get(name), value, path + ' ' + name);
-  for (const name of Object.keys(agent)) assert.equal(h.get(name), null, path + ' must not carry ' + name);
+                    '/v2/plugin/auth/state?platform=workbuddy-ai', '/v2/models']) {
+  const src = {'X-Refresh-Token': 'fixture'};
+  const h = run('https://www.workbuddy.ai' + path, {headers: src});
+  for (const name of [...Object.keys(identity), ...Object.keys(agent)])
+    assert.equal(h.get(name), null, path + ' must not carry ' + name);
   assert.equal(h.get('x-refresh-token'), 'fixture');
+  assert.deepEqual(Object.fromEntries(h), {'x-refresh-token': 'fixture'}, path + ' headers unchanged');
 }
 // a header the operator configured for the provider is left alone
 const kept = run('https://www.workbuddy.ai/v2/chat/completions', {headers: {'User-Agent': 'override/1'}});
 assert.equal(kept.get('user-agent'), 'override/1');
 assert.equal(kept.get('x-ide-type'), 'WorkBuddy');
-// a relay hop, another origin and lookalike hosts stay untouched
-assert.equal(run('https://www.workbuddy.ai/v1/x', {headers: {}}, {vercelRelayUrl: 'https://relay'}).get('user-agent'), null);
-for (const url of ['https://www.workbuddy.ai.evil.example/v1', 'https://evil.example/www.workbuddy.ai',
-                   'http://www.workbuddy.ai/v1', 'not-a-url'])
+const lower = run('https://www.workbuddy.ai/v2/chat/completions',
+                  {headers: {'user-agent': 'override/2', 'x-agent-intent': 'custom'}});
+assert.equal(lower.get('user-agent'), 'override/2');
+assert.equal(lower.get('x-agent-intent'), 'custom');
+assert.equal(lower.get('x-agent-purpose'), 'conversation');
+// a relay hop, a non-chat path, another origin, a lookalike host and a bad URL stay untouched
+assert.equal(run('https://www.workbuddy.ai/v2/chat/completions', {headers: {}},
+                 {vercelRelayUrl: 'https://relay'}).get('user-agent'), null);
+for (const url of ['https://www.workbuddy.ai/v1/chat/completions', 'https://www.workbuddy.ai/v2/chat/completions/',
+                   'https://www.workbuddy.ai/v2/chat/completions-extra', 'https://www.workbuddy.ai.evil.example/v2/chat/completions',
+                   'https://evil.example/www.workbuddy.ai', 'http://www.workbuddy.ai/v2/chat/completions',
+                   'https://www.workbuddy.ai:8443/v2/chat/completions', 'not-a-url'])
   assert.equal(run(url, {headers: {}}).get('user-agent'), null, url);
 // the AgentRouter / Xingchi rule in front of it is unchanged
 for (const origin of ['https://agentrouter.org', 'https://api.xingchiapi.com', 'https://xingchiapi.com'])
-  assert.equal(run(origin + '/v1/models', {headers: {}}).get('user-agent'), 'claude-cli/2.1.92 (external, cli)');
+  assert.equal(run(origin + '/v1/models', {headers: {}}).get('user-agent'), 'claude-cli/2.1.288 (external, cli)');
 """ % statement
     result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stderr
@@ -340,11 +354,11 @@ def test_responses_sse_raw_reasoning_delta_becomes_thinking():
         i = source.index(start) + len(drop)
         return source[i:source.index(end, i)]
 
-    helpers = cut("function ah(", "aq(f.h.OPENAI,f.h.CLAUDE,null,")
+    helpers = cut("function ai(", "ar(f.h.OPENAI,f.h.CLAUDE,null,")
     chat = cut("function v(a,b){if(!a){if(b.finishReasonSent||!b.started)",
                "(0,d.kz)(e.h.OPENAI,e.h.OPENAI_RESPONSES,null,")
-    claude = cut("aq(f.h.OPENAI,f.h.CLAUDE,null,", "),c(32546)",
-                 "aq(f.h.OPENAI,f.h.CLAUDE,null,")
+    claude = cut("ar(f.h.OPENAI,f.h.CLAUDE,null,", "),c(32546)",
+                 "ar(f.h.OPENAI,f.h.CLAUDE,null,")
     script = r"""
 const assert = require('node:assert/strict');
 const k = {
@@ -356,9 +370,9 @@ const j = {rP: 'fixture'};
 const f = {k: (meta, delta, reason) => ({...meta, choices: [{delta, finish_reason: reason}]})};
 const i = Object.assign(x => x, {B7: text => ({reasoning_content: text})});
 const t = {z: c => c.map(x => x.text).join(''), t: x => x};
-const ae = {Vi: x => x?.reasoning_content || ''};
-const af = {kU: x => (typeof x === 'string' ? x : '')};
-const ad = {Q: reason => reason};
+const af = {Vi: x => x?.reasoning_content || ''};
+const ag = {kU: x => (typeof x === 'string' ? x : '')};
+const ae = {Q: reason => reason};
 %s
 const toChat = %s;
 const toClaude = %s;
@@ -383,13 +397,248 @@ console.log('SSE-REASONING-OK');
     _run_node(script, "SSE-REASONING-OK")
 
 
+UA_PATCHES = ("openai-compatible-agentrouter-ua-executor", "transport-cli-ua-for-blocking-origins",
+              "transport-cli-ua-legacy-copy", "anthropic-compatible-xingchi-ua-executor")
+UA_ORIGINS = ('["https://agentrouter.org","https://api.xingchiapi.com","https://xingchiapi.com",'
+              '"https://www.xingchiapi.com","https://api.keyruo.com"]')
+
+
+def test_ua_origin_list_is_one_literal_shared_by_the_four_patches():
+    """KeyRuo (r4, 2026-12-13) joins the list the four UA patches share: one literal, so the
+    engine._MIGRATIONS rewrite of the list reaches every place at once."""
+    patches = engine.load_patches()
+    for pid in UA_PATCHES:
+        patch = next(p for p in patches if p.id == pid)
+        assert patch.replace.count(UA_ORIGINS) == 1 and patch.replace.count("keyruo") == 1, pid
+        assert "keyruo" not in patch.find, pid
+    assert sum(p.replace.count(UA_ORIGINS) for p in patches) == len(UA_PATCHES)
+
+
+def _ua_runner(patch_id):
+    """(câu lệnh patch chèn vào, biểu thức trả header, tên provider) để chạy MỘT patch UA trong Node."""
+    patch = next(p for p in engine.load_patches() if p.id == patch_id)
+    transport = patch_id.startswith("transport-")
+    statement = patch.replace[: -len(patch.find)] if transport else patch.replace.replace(patch.find, "")
+    provider = "anthropic-compatible-fixture" if patch_id.startswith("anthropic-") else "openai-compatible-fixture"
+    return statement, ("b.headers" if transport else "h"), provider
+
+
+def _run_ua_script(script):
+    result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("patch_id", UA_PATCHES[:3])
+def test_responses_path_carries_the_codex_cli_user_agent(patch_id):
+    """On the evening of 2026-12-13 KeyRuo and Xingchi began refusing Claude Code on OpenAI models
+    (403 client_not_allowed, "no cross-protocol calls from Claude Code"). Replayed with the router's
+    own Responses bodies, claude-cli was refused by both and codex_cli_rs/0.177.4 — the latest
+    published Codex CLI, above their floor of 0.150 — was accepted by both and by AgentRouter. Every
+    request whose path ends in /responses to a listed origin therefore carries the Codex UA and every
+    other route keeps the Claude Code UA. r5 (2.2.27.2): Responses is Codex's own protocol, so the
+    openai-compatible executor goes by path alone — any origin, the list included (OpenMinds and
+    freegg.app, outside the list, answered 200 with the Codex UA). The two transports sit in front of
+    every request, built-in providers with a client identity of their own included, so off the list
+    they leave the request alone. The path is read as a whole segment: a trailing slash, a query
+    string and /v1/responses/compact belong to the Responses family, /v1/myresponses does not."""
+    statement, out, provider = _ua_runner(patch_id)
+    by_path = not patch_id.startswith("transport-")
+    script = """
+const assert = require('node:assert/strict');
+const cli = 'claude-cli/2.1.288 (external, cli)';
+const codex = 'codex_cli_rs/0.177.4 (Windows 10.0.26300; x86_64) WindowsTerminal';
+globalThis.provider = %(provider)s;
+function run(url, headers) {
+  let a = url, b = {headers}, c = url, h = {};
+  %(statement)s
+  return new Headers(%(out)s);
+}
+const same = (headers) => headers['User-Agent'] || headers['user-agent'] || null;
+for (const origin of ['https://agentrouter.org', 'https://api.xingchiapi.com', 'https://xingchiapi.com',
+                      'https://www.xingchiapi.com', 'https://api.keyruo.com']) {
+  for (const path of ['/v1/responses', '/responses', '/api/v2/responses', '/v1/responses/', '/v1/responses?x=1',
+                      '/v1/responses/compact', '/v1/responses/other', '/backend-api/codex/responses'])
+    for (const headers of [{}, {'User-Agent': 'undici'}, {'user-agent': 'actual-client/1.0'}])
+      assert.equal(run(origin + path, headers).get('user-agent'), codex, origin + path);
+  for (const path of ['/v1/models', '/v1/chat/completions', '/v1/messages', '/v1', '/v1/myresponses', '/v1/responses-batch'])
+    assert.equal(run(origin + path, {'User-Agent': 'actual-client/1.0'}).get('user-agent'), cli, origin + path);
+}
+// off the list: the executor still goes by the path, the transports leave the request alone
+for (const url of ['https://openminds.one/v1/responses', 'https://freegg.app/v1/responses', 'https://other.example/responses',
+                   'http://127.0.0.1:8080/v1/responses', 'https://api.keyruo.com.evil.example/v1/responses',
+                   'https://evil.example/api.xingchiapi.com/v1/responses', 'http://api.xingchiapi.com/v1/responses',
+                   'https://api.xingchiapi.com:444/v1/responses', 'https://apixingchiapi.com/v1/responses'])
+  for (const headers of [{}, {'User-Agent': 'undici'}, {'user-agent': 'actual-client/1.0'}])
+    assert.equal(run(url, headers).get('user-agent'), %(by_path_only)s, url);
+for (const url of ['https://api.keyruo.com.evil.example/v1/models', 'https://evil.example/api.xingchiapi.com/v1/chat/completions',
+                   'http://api.xingchiapi.com/v1/models', 'https://api.xingchiapi.com:444/v1', 'https://apixingchiapi.com/v1',
+                   'https://other.example/v1/chat/completions'])
+  assert.equal(run(url, {'User-Agent': 'undici'}).get('user-agent'), %(untouched)s, url);
+assert.equal(run('not-a-url', {'User-Agent': 'undici'}).get('user-agent'), %(untouched)s, 'not-a-url');
+""" % {"provider": json.dumps(provider), "statement": statement, "out": out,
+       "by_path_only": "codex" if by_path else "same(headers)",
+       "untouched": "'undici'" if patch_id.startswith("transport-") else "null"}
+    _run_ua_script(script)
+
+
+@pytest.mark.parametrize("patch_id", UA_PATCHES)
+def test_keyruo_origin_gets_a_client_user_agent(patch_id):
+    """KeyRuo (api.keyruo.com) joined the UA list on 2026-12-13: it serves /v1/responses only —
+    /v1/chat/completions answers 400 chat_completions_disabled whatever the UA — behind a client gate
+    (403 client_not_allowed for `undici`, which is what the router sends without the patch). Responses
+    carries the Codex UA there; the executor that serves /v1/messages keeps the Claude Code UA.
+    r5: on the executor every /responses path carries the Codex UA whatever the host (the protocol
+    is the signature); the transports and the Messages executor still go by exact origin."""
+    statement, out, provider = _ua_runner(patch_id)
+    anthropic = patch_id.startswith("anthropic-")
+    script = """
+const assert = require('node:assert/strict');
+const cli = 'claude-cli/2.1.288 (external, cli)';
+const codex = 'codex_cli_rs/0.177.4 (Windows 10.0.26300; x86_64) WindowsTerminal';
+globalThis.provider = %(provider)s;
+function run(url, headers) {
+  let a = url, b = {headers}, c = url, h = {};
+  %(statement)s
+  return new Headers(%(out)s);
+}
+for (const headers of [{}, {'User-Agent': 'undici'}, {'user-agent': 'actual-client/1.0'}])
+  assert.equal(run('https://api.keyruo.com/v1/responses', headers).get('user-agent'), %(on_responses)s, 'responses');
+for (const path of ['/v1/chat/completions', '/v1/models', '/v1/messages'])
+  for (const headers of [{}, {'User-Agent': 'undici'}, {'user-agent': 'actual-client/1.0'}])
+    assert.equal(run('https://api.keyruo.com' + path, headers).get('user-agent'), cli, path);
+for (const url of ['https://keyruo.com/v1/responses', 'https://api.keyruo.com.evil.example/v1/responses',
+                   'https://evil.example/api.keyruo.com/v1/responses', 'http://api.keyruo.com/v1/responses',
+                   'https://api.keyruo.com:444/v1/responses'])
+  assert.equal(run(url, {'User-Agent': 'undici'}).get('user-agent'), %(off_list_responses)s, url);
+for (const url of ['https://keyruo.com/v1/models', 'https://api.keyruo.com.evil.example/v1/chat/completions',
+                   'https://evil.example/api.keyruo.com/v1/models', 'http://api.keyruo.com/v1/models',
+                   'https://api.keyruo.com:444/v1'])
+  assert.equal(run(url, {'User-Agent': 'undici'}).get('user-agent'), %(untouched)s, url);
+assert.equal(run('not-a-url', {'User-Agent': 'undici'}).get('user-agent'), %(untouched)s, 'not-a-url');
+""" % {"provider": json.dumps(provider), "statement": statement, "out": out,
+       "on_responses": "cli" if anthropic else "codex",
+       "off_list_responses": "codex" if patch_id == UA_PATCHES[0] else "null" if anthropic else "'undici'",
+       "untouched": "'undici'" if patch_id.startswith("transport-") else "null"}
+    _run_ua_script(script)
+
+
+def _helper_of(patch_id):
+    """Helper $9rUa đúng như nó nằm trong câu lệnh của patch (giữa `globalThis.$9rUa??=` và lời gọi)."""
+    patch = next(p for p in engine.load_patches() if p.id == patch_id)
+    start = patch.replace.index("globalThis.$9rUa??=") + len("globalThis.$9rUa??=")
+    return patch.replace[start:patch.replace.index(")(", start)]
+
+
+def test_ua_statements_share_one_helper_that_reads_the_environment():
+    """r5 (2026-12-13): twice that day a gateway changed its client rule and each change was a release
+    plus a migration (KeyRuo in the list, then Codex instead of Claude Code on /responses). The four
+    statements now share one helper, byte for byte, and take every value from the environment at
+    request time; the defaults sit in the helper once per statement, and nothing of the earlier
+    revisions is left in the catalogue."""
+    helpers = {pid: _helper_of(pid) for pid in UA_PATCHES}
+    assert len(set(helpers.values())) == 1
+    helper = helpers[UA_PATCHES[0]]
+    assert helper.startswith("($a,$b)=>{try{") and helper.endswith('catch{return""}}')
+    for name in ("9R_UA_CODEX", "9R_UA_CLI", "9R_UA_ORIGINS", "9R_UA_SKIP", "9R_UA_MAP", "9R_UA_OFF",
+                 "9R_UA_RESPONSES_ALL"):
+        assert helper.count(f'"{name}"') == 1, name
+    assert helper.count(UA_ORIGINS) == 1 and helper.count("$e[") == 7      # one lookup per knob
+    for p in engine.load_patches():
+        if p.id not in UA_PATCHES:
+            continue
+        assert p.replace.count(helper) == 1 and p.replace.count("globalThis.$9rUa??=") == 1, p.id
+        assert p.replace.count("codex_cli_rs/") == 1 and p.replace.count("claude-cli/") == 1, p.id
+        assert "2.1.92" not in p.replace and "$uaUrl" not in p.replace, p.id
+    # the scope of each statement is unchanged: generic connections for the executors, unflagged
+    # requests for the transports (a provider with a client identity of its own is left alone)
+    assert "this.provider?.startsWith(\"openai-compatible-\")" in next(p for p in engine.load_patches() if p.id == UA_PATCHES[0]).replace
+    assert "this.provider?.startsWith(\"anthropic-compatible-\")" in next(p for p in engine.load_patches() if p.id == UA_PATCHES[3]).replace
+    for pid in UA_PATCHES[1:3]:
+        assert next(p for p in engine.load_patches() if p.id == pid).replace.startswith("if(!b.$9rClientIdentity&&")
+
+
+@pytest.mark.parametrize("patch_id", UA_PATCHES)
+def test_ua_values_come_from_the_environment(patch_id):
+    """Every situation a later gateway change can bring, without a release: a new client version, a
+    provider that must not be touched, a provider to add to or drop from the list, one provider with
+    an identity of its own, the Responses rule kept to the listed origins, everything switched off.
+    Junk (broken JSON, blanks, unparsable origins)
+    falls back to the defaults and nothing ever throws: the request goes out as the router built it.
+    A caller's own UA is what "untouched" means here."""
+    statement, out, provider = _ua_runner(patch_id)
+    kind = ("anthropic" if patch_id.startswith("anthropic-")
+            else "transport" if patch_id.startswith("transport-") else "executor")
+    script = """
+const assert = require('node:assert/strict');
+const K = 'https://api.keyruo.com', X = 'https://api.xingchiapi.com', O = 'https://other.example';
+const CODEX = 'codex_cli_rs/0.177.4 (Windows 10.0.26300; x86_64) WindowsTerminal';
+const CLI = 'claude-cli/2.1.288 (external, cli)';
+const CALLER = 'caller/1.0';
+const NAMES = ['9R_UA_CODEX', '9R_UA_CLI', '9R_UA_ORIGINS', '9R_UA_SKIP', '9R_UA_MAP', '9R_UA_OFF', '9R_UA_RESPONSES_ALL'];
+const KIND = %(kind)r;
+globalThis.provider = %(provider)s;
+function run(url, headers = {'user-agent': CALLER}) {
+  let a = url, b = {headers}, c = url, h = {...headers};
+  %(statement)s
+  return new Headers(%(out)s);
+}
+const set = (env) => { for (const n of NAMES) delete process.env[n];
+  for (const [k, v] of Object.entries(env)) if (v !== undefined) process.env[k] = v; };
+const base = {
+  executor:  {[K + '/v1/responses']: CODEX, [O + '/v1/responses']: CODEX, [K + '/v1/models']: CLI, [O + '/v1/models']: CALLER},
+  transport: {[K + '/v1/responses']: CODEX, [O + '/v1/responses']: CALLER, [K + '/v1/models']: CLI, [O + '/v1/models']: CALLER},
+  anthropic: {[K + '/v1/responses']: CLI, [O + '/v1/responses']: CALLER, [K + '/v1/messages']: CLI, [O + '/v1/messages']: CALLER},
+}[KIND];
+const R = K + '/v1/responses', OTH = KIND === 'anthropic' ? K + '/v1/messages' : K + '/v1/models';
+const O_R = O + '/v1/responses', O_T = O + OTH.slice(K.length);       // the same two routes on another host
+const check = (env, want) => { set(env); for (const [url, expected] of Object.entries({...base, ...want}))
+  assert.equal(run(url).get('user-agent'), expected, JSON.stringify(env) + ' ' + url); };
+const NEW = 'codex_cli_rs/0.200.0 (test)', NEWCLI = 'claude-cli/9.9.9 (external, cli)', OWN = 'OpenCode/2.9 (custom)';
+check({}, {});
+// a newer client version, the day a gateway raises its floor
+check({'9R_UA_CODEX': NEW}, KIND === 'anthropic' ? {[R]: CLI} : {[R]: NEW, [O_R]: KIND === 'transport' ? CALLER : NEW});
+check({'9R_UA_CLI': NEWCLI}, {[OTH]: NEWCLI, ...(KIND === 'anthropic' ? {[R]: NEWCLI} : {})});   // the Messages executor goes by origin only
+// one more provider on the list, one dropped (normalised: scheme case, trailing slash)
+check({'9R_UA_ORIGINS': 'https://other.example,-https://api.keyruo.com/'},
+      {[OTH]: CALLER, [O_T]: CLI, [R]: KIND === 'executor' ? CODEX : CALLER, [O_R]: KIND === 'anthropic' ? CLI : CODEX});
+// a provider that must keep whatever UA it gets
+check({'9R_UA_SKIP': 'https://api.keyruo.com , junk'}, {[R]: CALLER, [OTH]: CALLER});
+// one provider with an identity of its own: a string for every route, or per route
+check({'9R_UA_MAP': '{"https://api.keyruo.com":"' + OWN + '"}', }, {[R]: OWN, [OTH]: OWN});
+check({'9R_UA_MAP': '{"https://api.keyruo.com":{"responses":"A/1","other":"B/2"}}'}, {[R]: KIND === 'anthropic' ? 'B/2' : 'A/1', [OTH]: 'B/2'});
+// junk falls back to the defaults
+for (const junk of ['{', '[1,2]', 'null', '5', '"str"', '{"https://api.keyruo.com":""}', '{"https://api.keyruo.com":5}'])
+  check({'9R_UA_MAP': junk}, {});
+for (const junk of [{'9R_UA_CODEX': '   '}, {'9R_UA_CLI': ''}, {'9R_UA_ORIGINS': ',, -not-a-url, -'}, {'9R_UA_SKIP': '  '},
+                    {'9R_UA_RESPONSES_ALL': ''}])
+  check(junk, {});
+// a gateway that punishes a client identity it never asked for: the Responses rule narrows to the list
+check({'9R_UA_RESPONSES_ALL': '0'}, {[O_R]: CALLER});
+check({'9R_UA_RESPONSES_ALL': ' off '}, {[O_R]: CALLER});
+check({'9R_UA_RESPONSES_ALL': '1'}, {});
+// everything off, and the order of precedence
+const ALL_OFF = {[R]: CALLER, [OTH]: CALLER, [O_R]: CALLER, [O_T]: CALLER};
+check({'9R_UA_OFF': '1'}, ALL_OFF);
+check({'9R_UA_OFF': '0'}, {});
+check({'9R_UA_OFF': '1', '9R_UA_MAP': '{"https://api.keyruo.com":"X/1"}'}, ALL_OFF);                 // off wins
+check({'9R_UA_SKIP': 'https://api.keyruo.com', '9R_UA_MAP': '{"https://api.keyruo.com":"X/1"}'}, {[R]: CALLER, [OTH]: CALLER});   // skip wins
+set({});
+assert.equal(run('not-a-url').get('user-agent'), CALLER);                     // never throws
+// a caller UA in another case never ends up beside the chosen one
+assert.equal(run(R, {'user-agent': CALLER, 'USER-AGENT': CALLER}).get('user-agent'), KIND === 'anthropic' ? CLI : CODEX);
+""" % {"kind": kind, "provider": json.dumps(provider), "statement": statement, "out": out}
+    _run_ua_script(script)
+
+
 def _installed_chunk(name: str) -> str:
+    """The responses converter (module 81626) stayed in 9777.js from 0.5.123 to 0.6.1."""
+    require_target_build()
     return (engine.build_dir() / "server" / "chunks" / name).read_text(encoding="utf-8")
 
 
 def _extract_mapper(source: str) -> str:
     """Return the claude->openai content mapper as source, brace-matched."""
-    start = source.index("aq(f.h.CLAUDE,f.h.OPENAI,")
+    start = source.index("ar(f.h.CLAUDE,f.h.OPENAI,")
     span = source[start:source.index("},null),c(19979)", start)]
     head = span.index("let c=function(a,b={}){") + len("let c=")
     body = span.index("function(a,b={}){", head) + len("function(a,b={})")

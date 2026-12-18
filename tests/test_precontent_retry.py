@@ -21,11 +21,11 @@ const clearTimeout=()=>{};
 const i={mA:async()=>({provider:'fixture',model:'model'})};
 const f={c1:async(provider,excluded)=>accounts.find(a=>!excluded.has(a.connectionId))||null,
   vk:async(id,status)=>{locks.push([id,status]);return {shouldFallback:true}},Pt:async()=>{}};
-const w={checkAndRefreshToken:async(provider,account)=>account};
-const h={mt:async()=>({})},g={},k={},l={},m={},o={d:()=>({})},t={t:()=>null};
+const x={checkAndRefreshToken:async(provider,account)=>account};
+const h={mt:async()=>({})},g={},k={},l={},m={},p={d:()=>({})},u={t:()=>null};
 const n={yj:(status,message)=>new Response(message,{status})};
-const s={gx:{NOT_FOUND:404,SERVICE_UNAVAILABLE:503}};
-const v={info:()=>{},warn:()=>{}};
+const t={gx:{NOT_FOUND:404,SERVICE_UNAVAILABLE:503}};
+const w={info:()=>{},warn:()=>{}};
 const body={stream:true,messages:[{role:'user',content:[{type:'text',text:'fixture'}]}],
   tools:[{name:'fixture_tool',input_schema:{type:'object'}}]};
 const before=JSON.stringify(body);
@@ -45,7 +45,7 @@ const j={wk:async options=>{
 async function run(sequence,count=1,abort=false){
   calls=[];locks=[];waits=[];results=sequence;controller=new AbortController();abortOnWait=abort;
   accounts=Array.from({length:count},(_,i)=>({connectionId:'account'+i,connectionName:'fixture'}));
-  const response=await D(body,'fixture/model',null,{headers:new Headers(),signal:controller.signal});
+  const response=await G(body,'fixture/model',null,{headers:new Headers(),signal:controller.signal});
   assert.equal(JSON.stringify(body),before,'caller history/tools must not change');
   return response;
 }
@@ -100,11 +100,11 @@ const i={mA:async()=>({provider:'fixture',model:'model'})};
 const f={c1:async(provider,excluded)=>['account0','account1'].filter(id=>!excluded.has(id))
     .map(connectionId=>({connectionId,connectionName:'fixture'}))[0]||null,
   vk:async(id,status)=>{locks.push(status);return {shouldFallback:true}},Pt:async()=>{}};
-const w={checkAndRefreshToken:async(provider,account)=>account};
-const h={mt:async()=>({})},g={},k={},l={},m={},o={d:()=>({})},t={t:()=>null};
+const x={checkAndRefreshToken:async(provider,account)=>account};
+const h={mt:async()=>({})},g={},k={},l={},m={},p={d:()=>({})},u={t:()=>null};
 const n={yj:(status,message)=>new Response(message,{status})};
-const s={gx:{NOT_FOUND:404,SERVICE_UNAVAILABLE:503}};
-const v={info:()=>{},warn:()=>{}};
+const t={gx:{NOT_FOUND:404,SERVICE_UNAVAILABLE:503}};
+const w={info:()=>{},warn:()=>{}};
 const encrypted='gAAA'+'A'.repeat(256);
 const plainReasoning={type:'reasoning',id:'rs_plain',summary:[{type:'summary_text',text:'visible context'}]};
 const otherCall={type:'function_call',id:'fc_other',call_id:'call_other',name:'list_files',arguments:'{}'};
@@ -132,7 +132,7 @@ const j={wk:async options=>{
 function run(request,sequence,duration=0){
   calls=[];bodies=[];locks=[];results=sequence;controller=new AbortController();
   firstDuration=duration;elapsed=0;
-  return D(request,'fixture/model',null,{headers:new Headers(),signal:controller.signal});
+  return G(request,'fixture/model',null,{headers:new Headers(),signal:controller.signal});
 }
 (async()=>{
   const response=await run(body,[failure(),success()]);
@@ -233,29 +233,31 @@ def test_client_disconnect_is_not_an_upstream_failure(catalog, tmp_path):
         source = source.replace(patch.find, patch.replace)
     run_js(tmp_path, r'''
 async function run(error, $clientSignal){
-  const pending=[],failures=[];
-  const a={},a3=null,aJ='responses',aR=true,aA='probe',aW=null,a7={},ao=null,az='',T='fixture';
-  const ax='model',aw='fixture',ay=Date.now(),ap={},c={};
+  const finished=[],failures=[];
+  const a={},a5=null,aL='responses',aT=true,aC='probe',aY=null,bb={},aq=null,aB='',U='fixture';
+  const aR=true;  // 0.6.3: clientRequestedStreaming, handed to execute() by the chat handler
+  const az='model',ay='fixture',aA=Date.now(),ar={},c={};
   let completed=0;
-  const a6={signal:$clientSignal,handleComplete:()=>{completed++},handleError:()=>{}};
-  const a4={execute:async({signal})=>{signal.throwIfAborted();throw error}};
-  const s={uw:(...args)=>pending.push(args),E5:async entry=>{failures.push(entry.status)},ox:async()=>{}};
-  const v={Fo:()=>({}),$R:entry=>entry},q={gx:{BAD_GATEWAY:502}};
-  const o={A1:(status,error)=>({status,error}),lR:error=>error.name};
+  const ba={signal:$clientSignal,handleComplete:()=>{completed++},handleError:()=>{}};
+  const a6={execute:async({signal})=>{signal.throwIfAborted();throw error}};
+  const a7={finish:failed=>finished.push(failed)};
+  const t={E5:async entry=>{failures.push(entry.status)},ox:async()=>{}};
+  const w={Fo:()=>({}),$R:entry=>entry},r={gx:{BAD_GATEWAY:502}};
+  const p={A1:(status,error)=>({status,error}),lR:error=>error.name};
   const d={errorLine:(tag,icon,line)=>failures.push(line)};
   const result=await(async()=>{
 ''' + source + r'''
   })();
-  return {status:result.status,pending,failures,completed};
+  return {status:result.status,finished,failures,completed};
 }
 (async()=>{
   const disconnected=new Error();disconnected.name='ResponseAborted';
   const cancelled=await run(disconnected,AbortSignal.abort(disconnected));
   assert.equal(cancelled.status,499);
-  assert.deepEqual(cancelled.pending,[['model','fixture','fixture',false]]);
+  assert.deepEqual(cancelled.finished,[]);
   assert.deepEqual(cancelled.failures,[]);assert.equal(cancelled.completed,1);
   const genuine=await run(disconnected,new AbortController().signal);
-  assert.equal(genuine.status,502);
+  assert.equal(genuine.status,502);assert.deepEqual(genuine.finished,[true]);
   assert.equal(genuine.failures[0],'FAILED 502');
   assert.match(genuine.failures[1],/ERROR 502/);assert.equal(genuine.completed,0);
 })().catch(error=>{console.error(error);process.exit(1)});
@@ -268,13 +270,13 @@ def test_combo_stops_only_on_internal_client_cancellation(catalog, tmp_path):
         assert source.count(patch.find) == 1
         source = source.replace(patch.find, patch.replace)
     run_js(tmp_path, source + r'''
-const B=new Map(),g={Xh:()=>({provider:'fixture'})};
+const C=new Map(),h={Xh:()=>({provider:'fixture'})};
 const d={hk:status=>({shouldFallback:true,requestScoped:status===499})};
 const log={info:()=>{},warn:()=>{}};
 async function run(first){
-  B.clear();
+  C.clear();
   const calls=[];
-  const response=await G({body:{},models:['one/first','two/second'],comboStrategy:'round-robin',
+  const response=await H({body:{},models:['one/first','two/second'],comboStrategy:'round-robin',
     autoSwitch:false,log,handleSingleModel:async(_,model)=>{
       calls.push(model);return calls.length===1?first:new Response('ok');
     }});

@@ -61,9 +61,20 @@ def test_compiled_binary_boots_serves_html_and_hides_plaintext():
                 assert not (od / "patches.toml").is_file(), f"plaintext patches.toml leaked in {od}"
         assert found_enc, "expected patches.enc in the onefile temp directory"
     finally:
-        proc.terminate()
+        # `proc` is only the onefile bootstrap; the app is its child. terminate() of that handle
+        # leaves the dashboard on :20129 until pytest's pipes close (measured 2026-12-13), and the
+        # next run would then skip on a busy port. Ask the app to stop first.
         try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait(timeout=5)
+            req = urllib.request.Request(DASH_URL + "shutdown", data=b"", method="POST",
+                                         headers={"Origin": DASH_URL[:-1]})
+            urllib.request.urlopen(req, timeout=5).read()
+            proc.wait(timeout=30)
+        except Exception:
+            pass
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
