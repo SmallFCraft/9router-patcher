@@ -181,6 +181,28 @@ assert.equal(evidence({type:'content_block_start',content_block:{type:'tool_use'
 ''')
 
 
+def test_usage_real_beats_estimated_but_real_frames_still_max_merge(catalog, tmp_path):
+    """Beeknoee 2026-12-22 live: finish frame had no usage, 9router injected estimate 7827,
+    then provider sent usage 4680; _L max-merged to 7827 and DONE/usageHistory stored it.
+    Real provider usage must replace an estimate; two real frames keep max-merge."""
+    merge = catalog["usage-real-beats-estimated"].replace
+    run_js(tmp_path, "const merge=(()=>{" + merge + ";return m})();\n" + r'''
+const estimate={prompt_tokens:7827,completion_tokens:1,total_tokens:7828,estimated:true};
+const provider={prompt_tokens:4680,completion_tokens:5,total_tokens:4685,cached_tokens:0,
+  prompt_tokens_details:{cached_tokens:0},completion_tokens_details:{reasoning_tokens:0}};
+assert.deepEqual(merge(estimate,provider),provider,'provider usage replaces the earlier estimate');
+assert.deepEqual(merge(provider,estimate),provider,'estimate must not overwrite provider usage');
+assert.equal(merge(null,provider),provider);
+assert.equal(merge(provider,null),provider);
+const first={prompt_tokens:100,completion_tokens:0,cache_read_input_tokens:1000};
+const second={completion_tokens:50,total_tokens:50};
+const both=merge(first,second);
+assert.equal(both.prompt_tokens,100);
+assert.equal(both.completion_tokens,50);
+assert.equal(both.cache_read_input_tokens,1000);
+''')
+
+
 def test_usage_missing_is_unknown_but_explicit_zero_and_cache_are_preserved(catalog, tmp_path):
     run_js(tmp_path, r'''
 const f={_6:a=>a};

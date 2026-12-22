@@ -26,6 +26,7 @@ Thumbs.db
 .mimosa/
 .playwright-mcp/
 .gitnexus/
+.zcode/
 # Build artifacts (Nuitka onefile app)
 assets/patches.enc
 build/

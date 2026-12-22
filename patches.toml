@@ -1679,3 +1679,32 @@ summary = "Pass live request counts or the initial stats snapshot into topology"
 why = "Forward activeRequests from SSE state, falling back to the existing stats snapshot only until live request state exists. Preserve activeProviders and errorProvider and let a live empty array clear counts. This second usage-page anchor is standalone, not grouped with the topology chunk."
 find = "providers:P,activeProviders:f,errorProvider:p?.errorProvider??m?.errorProvider??\"\""
 replace = "providers:P,activeProviders:f,activeRequests:p?.activeRequests??m?.activeRequests??[],errorProvider:p?.errorProvider??m?.errorProvider??\"\""
+
+# 2026-12-22 — Beeknoee trả frame finish (choices:[0] finish_reason) không có usage, rồi frame
+# usage thật ở choices:[]. Nhánh passthrough chèn estimate OF(z,J) (+2000) vào frame finish và
+# _L max-merge với usage thật sau đó nên estimate lớn hơn thắng: DONE/usageHistory ghi 7827
+# trong khi provider trả 4680 (CTX 2.8M thay vì ~0.46M). _L giữ max-merge cho hai usage thật;
+# chỉ khi một bên là estimated thì bên kia (usage provider) thắng.
+
+[[patch]]
+id = "usage-real-beats-estimated"
+order = 143
+summary = "SSE usage merge: usage provider thật thay estimate, không max-merge estimate với usage thật"
+why = "2026-12-22 live Beeknoee through 9router: finish frame had no usage so 9router injected an estimated usage (prompt 7827, estimated true), then the provider's usage frame arrived with prompt 4680; _L max-merged them and DONE/usageHistory stored 7827/5 instead of 4680/5. The same estimate inflation produced the 2.8M CTX rows for large requests while ZCode showed ~480K. Keep max-merge for two real usage frames (Claude start/delta), but when exactly one is estimated, the real provider usage must win."
+find = 'function m(a,b){if(!a)return b||null;if(!b)return a;let c={...a},d=null!=b.cache_read_input_tokens||null!=b.cache_creation_input_tokens,e=null!=a.cache_read_input_tokens||null!=a.cache_creation_input_tokens,f=d&&!e&&null!=b.prompt_tokens;for(let[a,d]of Object.entries(b))"number"==typeof d&&Number.isFinite(d)?"prompt_tokens"===a&&f?c[a]=d:c[a]=Math.max("number"==typeof c[a]?c[a]:0,d):d&&"object"==typeof d&&(c[a]=d);return c}'
+replace = 'function m(a,b){if(!a)return b||null;if(!b)return a;if(a.estimated&&!b.estimated)return b;if(b.estimated&&!a.estimated)return a;let c={...a},d=null!=b.cache_read_input_tokens||null!=b.cache_creation_input_tokens,e=null!=a.cache_read_input_tokens||null!=a.cache_creation_input_tokens,f=d&&!e&&null!=b.prompt_tokens;for(let[a,d]of Object.entries(b))"number"==typeof d&&Number.isFinite(d)?"prompt_tokens"===a&&f?c[a]=d:c[a]=Math.max("number"==typeof c[a]?c[a]:0,d):d&&"object"==typeof d&&(c[a]=d);return c}'
+
+# 2026-12-22 — ZCode background memory extraction (header x-zcode-query-source:
+# project_memory_extract) gửi lại payload 605 MSG / 412 TOOL qua combo 9 model: mỗi lần
+# ZCode timeout 5 phút rồi retry tới maxAttempts 11, đốt request/token provider dù turn
+# chat đã dừng. Router trả 400 trước khi đọc body/gọi provider để job dừng ngay. Danh
+# sách query-source được chặn đọc từ 9R_BLOCK_ZCODE_QUERY_SOURCES mỗi lần gọi (mặc định
+# project_memory_extract; đặt off/rỗng để tắt, hoặc danh sách cách bởi dấu phẩy).
+
+[[patch]]
+id = "zcode-memory-extract-block"
+order = 144
+summary = "Chặn background project_memory_extract của ZCode ngay tại router, không gọi provider"
+why = "2026-12-22 logs: ZCode background project_memory_extract kept retrying a 605-message / 412-tool payload through the 9-model claude-opus-5-5 combo after the chat turn had finished (router logs showed repeated POSTs every few seconds; ZCode logs showed attempts 1-5 timing out after ~5 minutes, maxAttempts 11). The request carries x-zcode-query-source: project_memory_extract. Return 400 before reading the body or hitting any provider so the memory job fails fast without spending tokens; normal chat requests (main_turn and other query sources) pass unchanged. 9R_BLOCK_ZCODE_QUERY_SOURCES is read on every call: default project_memory_extract, comma-separated list, or off/empty to disable."
+find = 'async function F(a,b=null){let c;try{c=await a.json()}catch{return w.warn("CHAT","Invalid JSON body"),(0,n.yj)(t.gx.BAD_REQUEST,"Invalid JSON body")}'
+replace = 'async function F(a,b=null){let $qs=(a?.headers?.get?.("x-zcode-query-source")||"").trim(),$bl=process.env["9R_BLOCK_ZCODE_QUERY_SOURCES"];$bl==null&&($bl="project_memory_extract");if($qs&&$bl&&!/^(0|false|no|off)$/i.test($bl.trim())&&$bl.split(",").some($v=>$v.trim()===$qs))return (0,n.yj)(t.gx.BAD_REQUEST,"Blocked query source: "+$qs);let c;try{c=await a.json()}catch{return w.warn("CHAT","Invalid JSON body"),(0,n.yj)(t.gx.BAD_REQUEST,"Invalid JSON body")}'
