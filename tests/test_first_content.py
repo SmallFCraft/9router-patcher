@@ -161,17 +161,21 @@ def test_timeout_bypasses_same_model_account_rotation(catalog, tmp_path):
     for patch in catalog.values():
         if patch.find in account and patch.replace not in account:
             account = account.replace(patch.find, patch.replace)
-    run_js(tmp_path, account + r'''
+    run_js(tmp_path, account + r"""
 const calls=[],locks=[],controller=new AbortController();
-const i={mA:async()=>({provider:'fixture',model:'model'})},f={c1:async(_,excluded)=>['A','B','C'].filter(id=>!excluded.has(id)).map(connectionId=>({connectionId}))[0],vk:async id=>{locks.push(id);return{shouldFallback:true}}};
-const x={checkAndRefreshToken:async(_,account)=>account},h={mt:async()=>({})},g={},k={},l={},m={},p={d:()=>({})},u={t:()=>null};
-const n={yj:(status,message)=>new Response(message,{status})},t={gx:{NOT_FOUND:404,SERVICE_UNAVAILABLE:503}},w={info:()=>{},warn:()=>{}};
-const j={wk:async options=>{calls.push(options.connectionId);return{success:false,status:504,code:'9R_FIRST_CONTENT_TIMEOUT',error:'upstream first content timeout after 30000ms',response:new Response('{}',{status:504})}}};
+const j={mA:async()=>({provider:'fixture',model:'model'}),d_:async()=>null};
+const f={c1:async(_,excluded)=>['A','B','C'].filter(id=>!excluded.has(id)).map(connectionId=>({connectionId}))[0],vk:async id=>{locks.push(id);return{shouldFallback:true}},Pt:async()=>{}};
+const y={checkAndRefreshToken:async(_,account)=>account,vN:async()=>{}};
+const h={mt:async()=>({})},g={XJ:async()=>null,vO:async()=>{}},m={RG:async()=>null},n={T0:null},p={h_:()=>null},q={d:()=>new Headers()},u={gx:{NOT_FOUND:404,SERVICE_UNAVAILABLE:503}},v={t:()=>null},z={eG:async()=>null},x={info:()=>{},warn:()=>{}};
+const l={ag:'http://fixture'};
+const o={yj:(status,message)=>new Response(message,{status}),wO:(status,message)=>new Response(message,{status})};
+const w={info:()=>{},warn:()=>{}};
+const k={wk:async options=>{calls.push(options.connectionId);return{success:false,status:504,code:'9R_FIRST_CONTENT_TIMEOUT',error:'upstream first content timeout after 30000ms',response:new Response('{}',{status:504})}}};
 (async()=>{
-  const result=await G({stream:true,messages:[]},'fixture/model',null,{headers:new Headers(),signal:controller.signal});
+  const result=await I({stream:true,messages:[]},'fixture/model',{clientRawRequest:null,request:{headers:new Headers(),signal:controller.signal},apiKey:'key',path:null});
   assert.equal(result.status,504);assert.deepEqual(calls,['A']);assert.deepEqual(locks,[]);
 })().catch(e=>{console.error(e);process.exitCode=1});
-''')
+""")
 
 
 def test_progress_watchdog_lets_stream_finish_after_output_starts(catalog, tmp_path):

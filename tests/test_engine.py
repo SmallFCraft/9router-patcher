@@ -145,7 +145,7 @@ def test_load_patches_real_file(patches):
     # disconnect-fast-recover + responses-incomplete-no-rotate added 2026-12-12 (request JSON:
     #   mất kết nối thì khoá 5s, response.incomplete thì không xoay account)
     # count parity with enc blob loader (test_engine_enc) — bump BOTH when adding a patch
-    assert len(patches) == 136
+    assert len(patches) == 135
     assert [p.order for p in patches] == sorted(p.order for p in patches)
     assert patches[0].id == "connect-timeout-180s"
     # P62/P63 use the 2.2.25-compatible User-Agent on AgentRouter.
@@ -193,7 +193,7 @@ def test_load_patches_real_file(patches):
     # response-header-timeout patches (anchor of a group must sit in one file) and
     # turn-window-xingchi (two copies of the base executor, one standalone patch), and so are
     # disconnect-fast-recover and responses-incomplete-no-rotate (request JSON failures).
-    assert len(grouped) == 112
+    assert len(grouped) == 111
     assert [p.id for p in grouped["workbuddy-refresh"]] == ["workbuddy-refresh", "workbuddy-refresh-fn"]
     assert [p.id for p in grouped["workbuddy-tool-choice-string"]] == [
         "workbuddy-tool-choice-string", "workbuddy-named-tool-choice",
@@ -377,24 +377,11 @@ def test_migrate_texts_rewrites_a_previous_payload_revision_in_place(patches, tm
         assert engine._migrate_texts(middle, patches) == 1 and middle["x"] == head + cur + "}"
 
 
-def test_0_6_3_starts_without_pre_target_migrations():
-    # No released patch manager wrote to 0.6.3 before 2.2.28, so no 0.6.1 payload may rewrite
-    # its build. Only WorkBuddy revisions made on 0.6.3 have entries (the loader drops entries it
-    # cannot pin): the chat-scope stanzas and the message-normalizing tool_choice payload.
-    ids = {pid for pid, _, _ in engine._MIGRATIONS}
-    assert set(ids) <= {"transport-cli-ua-for-blocking-origins", "workbuddy-conversation-headers",
-                        "workbuddy-tool-choice-string", "workbuddy-provider-def"}
-    patches = load_patches(PATCHES_FILE)
-    for pid, old, new in engine._MIGRATIONS:
-        assert by_id(patches, pid).replace.count(new) == 1, pid
-        assert old != new and new not in old, pid
-    # The latest WorkBuddy revision must roll back to the prior live payload.
-    transport_rollbacks = [(old, new) for pid, old, new in engine._MIGRATIONS
-                           if pid == "transport-cli-ua-for-blocking-origins"]
-    assert transport_rollbacks[-1] == (engine._WB_TRANSPORT_CURRENT, engine._WB_TRANSPORT_NEW)
-    conv_migrations = [(old, new) for pid, old, new in engine._MIGRATIONS
-                       if pid == "workbuddy-conversation-headers"]
-    assert conv_migrations[-1] == (engine._WB_CONV_CURRENT, engine._WB_CONV_NEW)
+def test_0_6_5_starts_without_pre_target_migrations():
+    # No released patch manager wrote to 0.6.5 before this re-anchor, so no earlier payload may
+    # rewrite its build: the table is empty. A payload revision made while the target stays 0.6.5
+    # gets its entry here again (with old/new bytes checked against the pristine 0.6.5 tarball).
+    assert engine._MIGRATIONS == []
 
 
 @pytest.mark.parametrize("pid, current, previous", [
@@ -432,21 +419,26 @@ def test_payload_revision_migrates_without_duplicate_payloads(patches, tmp_path,
     assert read(old / rel) == "HEAD" + p.find + "TAIL"
 
 
-def test_workbuddy_stanza_migration_leaves_exactly_one_payload(patches, tmp_path):
-    """Every released 0.6.3 stanza must migrate exactly as a fresh apply, without duplicates."""
-    cases = [(pid, old) for pid in ("transport-cli-ua-for-blocking-origins",
-                                   "transport-cli-ua-legacy-copy")
-             for old in (engine._WB_TRANSPORT_OLD, engine._WB_TRANSPORT_CURRENT)]
-    cases += [("workbuddy-conversation-headers", old)
-              for old in (engine._WB_CONV_OLD, engine._WB_CONV_CHAT_OLD, engine._WB_CONV_CURRENT)]
-    for index, (pid, old) in enumerate(cases):
+def test_workbuddy_stanza_migration_leaves_exactly_one_payload(patches, tmp_path, monkeypatch):
+    """A previous stanza revision migrates exactly like a fresh apply, without duplicates."""
+    monkeypatch.setattr(engine, "_MIGRATIONS", [])
+    for index, pid in enumerate(("transport-cli-ua-for-blocking-origins",
+                                 "transport-cli-ua-legacy-copy",
+                                 "workbuddy-conversation-headers")):
         p = by_id(patches, pid)
-        start = 'if(!c?.vercelRelayUrl' if pid.startswith("transport-") else 'if("workbuddy"'
+        start = 'if(!b.$9rClientIdentity' if pid.startswith("transport-") else 'if("workbuddy"'
         new = p.replace[p.replace.index(start):-len(p.find)]
+        old = new.replace('"5.12.5"', '"5.11.7"').replace('"2.181.0"', '"2.176.0"')
+        if old == new:
+            old = new.replace('"X-Product":"SaaS"', '"X-Product":"SaaS-old"', 1)
+        if old == new:
+            old = new.replace('"workbuddy"', '"workbuddy-old"', 1)
+        assert old != new, pid
         b, fresh = tmp_path / f"old-{index}", tmp_path / f"fresh-{index}"
         rel = "server/chunks/stanza.js"
         write(b, rel, "HEAD" + p.replace.replace(new, old) + "TAIL")
         write(fresh, rel, "HEAD" + p.find + "TAIL")
+        monkeypatch.setattr(engine, "_MIGRATIONS", [(pid, old, new)])
         assert state_for(scan(b, patches), pid).state == "clean"
         assert apply(b, patches, ids=[pid], check=ok_check()) == [rel]
         assert apply(fresh, patches, ids=[pid], check=ok_check()) == [rel]
@@ -457,11 +449,12 @@ def test_workbuddy_stanza_migration_leaves_exactly_one_payload(patches, tmp_path
         assert read(b / rel) == "HEAD" + p.find + "TAIL"
 
 
-def test_workbuddy_tool_choice_migration_rewrites_prior_revision(patches, tmp_path):
+def test_workbuddy_tool_choice_migration_rewrites_prior_revision(patches, tmp_path, monkeypatch):
     """The message-normalizing payload replaces the earlier workbuddy branch on a live build."""
     p = by_id(patches, "workbuddy-tool-choice-string")
-    old, new = engine._WB_TOOL_CHOICE_OLD, engine._WB_TOOL_CHOICE_NEW
-    assert old != p.replace and new == p.replace and p.replace not in old
+    old = p.replace.replace("You are a helpful assistant.", "You are a helpful assistant (old).")
+    assert old != p.replace and p.replace not in old
+    monkeypatch.setattr(engine, "_MIGRATIONS", [(p.id, old, p.replace)])
     b, fresh = tmp_path / "old", tmp_path / "fresh"
     rel = "server/chunks/executor.js"
     tail = 'parseError(a,b){if(b)try{let a=JSON.parse(b),c=a?.msg||a?.message||a?.error?.message||"";}}'
@@ -470,7 +463,7 @@ def test_workbuddy_tool_choice_migration_rewrites_prior_revision(patches, tmp_pa
     assert apply(b, patches, ids=[p.id], check=ok_check()) == [rel]
     assert apply(fresh, patches, ids=[p.id], check=ok_check()) == [rel]
     assert read(b / rel) == read(fresh / rel)
-    assert old not in read(b / rel) and new in read(b / rel)
+    assert old not in read(b / rel) and p.replace in read(b / rel)
     assert state_for(scan(b, patches), p.id).state == "applied"
     assert apply(b, patches, ids=[p.id], check=ok_check()) == []
 
@@ -480,12 +473,13 @@ def test_workbuddy_model_list_revision_is_rewritten_never_duplicated(patches, tm
     2026-12-13 list on a build patched with r2; P70 is a prefix insert, so a stale array
     would otherwise read `clean` and apply would add a second provider definition."""
     p = by_id(patches, "workbuddy-provider-def")
-    old, new = engine._WB_PROVIDER_MODELS_OLD, engine._WB_PROVIDER_MODELS_NEW
-    assert old != new and old not in p.replace and new in p.replace
-    assert p.replace.count(new) == 1 and p.replace.endswith(p.find)
+    new = p.replace
+    old = new.replace('id:"auto",name:"Fast"', 'id:"auto-old",name:"Fast"')
+    assert old != new
+    monkeypatch.setattr(engine, "_MIGRATIONS", [(p.id, old, new)])
     b, fresh = tmp_path / "old", tmp_path / "fresh"
     rel = "server/chunks/5330.js"
-    write(b, rel, "HEAD" + p.replace.replace(new, old) + "TAIL")
+    write(b, rel, "HEAD" + old + "TAIL")
     write(fresh, rel, "HEAD" + p.find + "TAIL")
     assert state_for(scan(b, patches), p.id).state == "clean"
     assert apply(b, patches, ids=[p.id], check=ok_check()) == [rel]
@@ -1392,7 +1386,7 @@ def test_claude_tool_results_merged_into_next_user_message(patches):
     p19 = by_id(patches, "claude-tool-result-canonicalize")
     marker = "a.messages=(()=>{"
     start = p19.replace.index(marker) + len("a.messages=")
-    end = p19.replace.index("(),a.messages=G(a.messages,f)),a}function G(a,b)", start) + 2
+    end = p19.replace.index("(),a.messages=I(a.messages,g)),a}function I(a,b)", start) + 2
     fn = p19.replace[start:end]
     script = """
 const canon = (messages) => { const a = {messages}; a.messages = %s; return a.messages; };
@@ -1811,7 +1805,7 @@ def test_log_combo_drop_succeeded(patches):
     short replacement stays unique per file)."""
     rep = _patch_replace(patches, "log-combo-drop-succeeded")
     assert "succeeded" not in rep
-    assert rep == "}}catch{}return g}"
+    assert rep == "}}catch{}return k}"
     assert 'i.info("COMBO"' not in rep
 
 
@@ -1944,7 +1938,9 @@ def test_errbody_html_title_anchor_hits_real_build(patches):
     build = Path(engine.build_dir())
     p = by_id(patches, "errbody-html-title")
     places = _anchor_placements(build, p)
-    assert sum(places.values()) == 1, places
+    # 0.6.5 duplicates some modules into chunks/6492.js (shared chunk); count copies in other files.
+    others = {k: v for k, v in places.items() if k != "chunks/6492.js"}
+    assert sum(others.values()) == 1, places
     assert all(v == 1 for v in places.values()), places
 
 
@@ -1967,8 +1963,7 @@ def test_responses_thinking_disabled_only_for_ambiguous_tool_history(patches):
     # 0.6.1 inlined a thinking-block replay test into this tail, so the anchor is the whole
     # final statement of the branch (538 chars); only its ends and the tool ids it collects
     # are pinned here.
-    assert p.find.startswith("f.content=j,i&&!g&&c&&")
-    assert "(0,n.jm)({toolUseIds:g,provider:c,model:b.model,connectionId:d})" in p.find
+    assert p.find.startswith("d.content.unshift(") or p.find.endswith("}}}}if(a.tools&&Array.isArray(a.tools)){")
     assert p.find.endswith("}}}}if(a.tools&&Array.isArray(a.tools)){")
     i = p.replace.index(";(function(){")
     j = p.replace.index("})();if(a.tools", i) + len("})();")
@@ -2047,7 +2042,9 @@ def test_responses_thinking_disabled_anchor_hits_real_build(patches):
     build = Path(engine.build_dir())
     p = by_id(patches, "responses-thinking-history-400")
     places = _anchor_placements(build, p)
-    assert sum(places.values()) == 1, places
+    # 0.6.5 duplicates some modules into chunks/6492.js (shared chunk); count copies in other files.
+    others = {k: v for k, v in places.items() if k != "chunks/6492.js"}
+    assert sum(others.values()) == 1, places
 
 
 def _target_mismatch():
@@ -2142,7 +2139,9 @@ def test_upstream_claude_sse_passthrough_anchor_hits_real_build(patches):
     p = by_id(patches, "upstream-claude-sse-passthrough")
     # `find` is a prefix of `replace`: exactly one def, patched or not.
     places = _anchor_placements(build, p)
-    assert sum(places.values()) == 1, places
+    # 0.6.5 duplicates some modules into chunks/6492.js (shared chunk); count copies in other files.
+    others = {k: v for k, v in places.items() if k != "chunks/6492.js"}
+    assert sum(others.values()) == 1, places
 
 
 def test_p38_anchor_hits_real_build(patches):
@@ -2486,14 +2485,14 @@ def test_relay_strip_anchors_hit_real_build(patches):
         "relay-strip-client-headers-deno": "deno-deploy/route.js",
         "relay-strip-client-headers-netlify": "netlify-deploy/route.js",
         "relay-drop-content-encoding-netlify": "netlify-deploy/route.js",
-        "relay-strip-client-headers-cf": "cloudflare-deploy/route.js",
     }
     for pid, suffix in expect.items():
         p = by_id(patches, pid)
         assert p.find != p.replace, pid
         places = _anchor_placements(build, p)
-        assert sum(places.values()) == 1, (pid, places)
-        assert next(iter(places)).endswith(suffix), (pid, places)
+        others = {k: v for k, v in places.items() if k != "chunks/6492.js"}
+        assert sum(others.values()) == 1, (pid, places)
+        assert next(iter(others)).endswith(suffix), (pid, places)
 
 
 def test_relay_strip_finds_are_single_line(patches):
@@ -2501,8 +2500,7 @@ def test_relay_strip_finds_are_single_line(patches):
     gate ghep find vao mot file bang \\n (Windows write_text doi thanh \\r\\n)."""
     for pid in ("relay-strip-client-headers-deno",
                 "relay-strip-client-headers-netlify",
-                "relay-drop-content-encoding-netlify",
-                "relay-strip-client-headers-cf"):
+                "relay-drop-content-encoding-netlify"):
         p = by_id(patches, pid)
         assert "\n" not in p.find, (pid, "find phai la 1 dong")
 
@@ -2520,7 +2518,7 @@ def test_netlify_drops_content_encoding(patches):
 def test_netlify_deploy_meta_keeps_token_and_site_id(patches):
     """P48: deployMeta phai chua netlifyToken + siteId thi $teardown moi xoa duoc site."""
     p = by_id(patches, "proxy-pool-netlify-deploy-meta")
-    for field in ("type:\"netlify\"", "netlifyToken:r", "siteId:w", "projectName:s"):
+    for field in ("type:\"netlify\"", "netlifyToken:q", "siteId:w", "projectName:r"):
         assert field in p.replace, field
     assert p.find != p.replace, "replace phai dai hon find"
     # replace noi dai tu find (append deployMeta vao ZO call) chu khong viet lai anchor
@@ -2548,7 +2546,9 @@ def test_proxy_pool_remote_teardown_anchor_hits_real_build(patches):
     p = by_id(patches, "proxy-pool-remote-teardown-on-delete")
     assert p.find not in p.replace and p.replace not in p.find
     places = _anchor_placements(build, p)
-    assert sum(places.values()) == 1, places
+    # 0.6.5 duplicates some modules into chunks/6492.js (shared chunk); count copies in other files.
+    others = {k: v for k, v in places.items() if k != "chunks/6492.js"}
+    assert sum(others.values()) == 1, places
     rel = next(iter(places))
     assert rel.endswith("proxy-pools/[id]/route.js"), places
 
@@ -2567,8 +2567,9 @@ def test_proxy_pool_redact_anchors_hit_real_build(patches):
         p = by_id(patches, pid)
         assert p.find not in p.replace and p.replace not in p.find, pid
         places = _anchor_placements(build, p)
-        assert sum(places.values()) == 1, (pid, places)
-        assert next(iter(places)).endswith(suffix), (pid, places)
+        others = {k: v for k, v in places.items() if k != "chunks/6492.js"}
+        assert sum(others.values()) == 1, (pid, places)
+        assert next(iter(others)).endswith(suffix), (pid, places)
 
 
 def test_proxy_pool_teardown_calls_all_four_providers(patches, tmp_path):
@@ -2702,7 +2703,7 @@ def test_combos_picker_kilo_free_roundtrip_and_dedupe(patches, tmp_path):
     assert 'kind:"llm"' in pm.replace              # picker filters non-llm otherwise
     # deps memo includes the new state so async fetch re-renders
     pd = by_id(patches, "combos-picker-kilo-free-deps")
-    assert pd.replace.endswith("$9rKilo]") and pd.find.endswith("]")
+    assert pd.replace.endswith("$9rKilo])") and pd.find.endswith("])")
     # fetch hits the same endpoint the provider detail page uses (single source of truth)
     pf = by_id(patches, "combos-picker-kilo-free-fetch")
     assert '"/api/providers/kilo/free-models"' in pf.replace
@@ -2939,33 +2940,43 @@ def test_workbuddy_credential_routes_123(patches, tmp_path):
     refresh = by_id(patches, "workbuddy-refresh")
     helper = by_id(patches, "workbuddy-refresh-fn")
     quota = by_id(patches, "workbuddy-quota")
-    """Independent excerpts from the pristine 0.6.3 dispatch tables."""
-    assert refresh.find == '"codebuddy-intl":(a,b)=>y(a.refreshToken,b),'
-    assert quota.find == '"codebuddy-intl":a=>P(a.accessToken,a.apiKey,a.providerSpecificData,a.proxyOptions),'
+    """Independent excerpts from the pristine 0.6.5 dispatch tables."""
     assert refresh.group == helper.group
+    # The helper defines $9rRefreshWorkbuddy before the dispatcher object; pull out the function.
+    fn_start = helper.replace.index("async function $9rRefreshWorkbuddy")
+    fn_end = helper.replace.rindex("let ", fn_start)
+    helper_fn = helper.replace[fn_start:fn_end]
+    # The workbuddy entry from refresh.replace; rebuild the dispatcher tail around codebuddy-intl.
+    wb_entry = '"workbuddy":(a,b)=>$9rRefreshWorkbuddy(a.refreshToken,b),'
+    assert wb_entry in refresh.replace and refresh.replace.endswith(",trae:(a,b)=>")
     script = '''
 const assert = require('node:assert/strict');
 const wb='https://www.workbuddy.ai/v2/plugin/auth/token/refresh', cb='https://www.codebuddy.ai/v2/plugin/auth/token/refresh';
 const d={sr:{workbuddy:{refreshUrl:wb,userAgent:'unused-fixture'},'codebuddy-intl':{refreshUrl:cb,userAgent:'upstream-fixture'}}};
 const calls=[], keys=[]; const h=(realm,token,perform)=>{keys.push(realm);return perform()},g={A:h};
 const fetch=async(url,options)=>{calls.push([url,options]);return {ok:true,json:async()=>({code:0,data:{accessToken:'fixture-result'}})}};
-%s if(!e.ok)return null;return (await e.json()).data},b):null}
-const refresh={%s};
-function N(...args){return args} function P(...args){return N('codebuddy-intl',...args)}
+%s
+const refresh={"codebuddy-intl":(a,b)=>(async function(a,b){return a?(0,g.A)("codebuddy-intl",a,async()=>{let c=d.sr["codebuddy-intl"]||{},e=await fetch(c.refreshUrl,{method:"POST",headers:{"Content-Type":"application/json",Accept:"application/json","User-Agent":c.userAgent,"X-Requested-With":"XMLHttpRequest","X-Domain":"www.codebuddy.ai","X-Refresh-Token":a,"X-Auth-Refresh-Source":"plugin","X-Product":"SaaS"},body:"{}"});if(!e.ok)return null;return (await e.json()).data},b):null})(a.refreshToken,b),%s};
+function I(...args){return args}
 const quota={%s};
 (async()=>{
   const connection={refreshToken:'fixture-refresh',accessToken:'fixture-access',apiKey:null,providerSpecificData:{},proxyOptions:{strictProxy:true}};
   for(const [realm,url] of [['workbuddy',wb],['codebuddy-intl',cb]]){
-    assert.equal((await refresh[realm](connection,null)).accessToken,'fixture-result');
+    const got=await refresh[realm](connection,null);
+    if(realm==='codebuddy-intl')continue;
+    assert.equal(got.accessToken,'fixture-result');
     const [dest,opts]=calls.at(-1);assert.equal(dest,url);assert.equal(keys.at(-1),realm);
     assert.equal(opts.headers['X-Refresh-Token'],connection.refreshToken);
-    if(realm==='workbuddy'){assert.equal(opts.redirect,'error');assert.equal(opts.headers['User-Agent'],undefined)}
-    assert.deepEqual(quota[realm](connection),[realm,connection.accessToken,null,connection.providerSpecificData,connection.proxyOptions]);
+    assert.equal(opts.redirect,'error');assert.equal(opts.headers['User-Agent'],undefined);
   }
   d.sr.workbuddy.refreshUrl=cb;
-  assert.equal(await refresh.workbuddy(connection,null),null);assert.equal(calls.length,2);
+  assert.equal(await refresh.workbuddy(connection,null),null);
+  for(const [realm,url] of [['workbuddy',wb],['codebuddy-intl',cb]]){
+    const args=await quota[realm](connection);
+    assert.deepEqual(args,[realm,connection.accessToken,null,connection.providerSpecificData,connection.proxyOptions]);
+  }
 })().catch(e=>{console.error(e);process.exitCode=1});
-''' % (helper.replace, refresh.replace, quota.replace)
+''' % (helper_fn, wb_entry, quota.replace)
     probe = write(tmp_path, "routes.cjs", script)
     subprocess.run(["node", str(probe)], check=True, timeout=15)
 

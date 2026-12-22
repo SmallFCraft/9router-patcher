@@ -13,27 +13,16 @@ def test_bounded_precontent_retry(catalog, tmp_path):
     for patch in catalog.values():
         if patch.group in {"precontent-retry", "stream-cancel"} and patch.find in source:
             source = source.replace(patch.find, patch.replace)
-    run_js(tmp_path, source + r'''
+    run_js(tmp_path, source + r"""
 let calls,locks,waits,results,accounts,controller,abortOnWait,elapsed=0,abortDuring=false;
 const now=Date.now;Date.now=()=>now()+elapsed;
 const setTimeout=(fn,ms)=>{waits.push(ms);queueMicrotask(()=>{if(abortOnWait)controller.abort();fn()});return 1};
 const clearTimeout=()=>{};
-const i={mA:async()=>({provider:'fixture',model:'model'})};
+const j={mA:async()=>({provider:'fixture',model:'model'}),d_:async()=>null};
 const f={c1:async(provider,excluded)=>accounts.find(a=>!excluded.has(a.connectionId))||null,
   vk:async(id,status)=>{locks.push([id,status]);return {shouldFallback:true}},Pt:async()=>{}};
-const x={checkAndRefreshToken:async(provider,account)=>account};
-const h={mt:async()=>({})},g={},k={},l={},m={},p={d:()=>({})},u={t:()=>null};
-const n={yj:(status,message)=>new Response(message,{status})};
-const t={gx:{NOT_FOUND:404,SERVICE_UNAVAILABLE:503}};
-const w={info:()=>{},warn:()=>{}};
-const body={stream:true,messages:[{role:'user',content:[{type:'text',text:'fixture'}]}],
-  tools:[{name:'fixture_tool',input_schema:{type:'object'}}]};
-const before=JSON.stringify(body);
-const failure=(status=502,error='upstream empty stream (no content)')=>({success:false,status,error,
-  response:new Response(JSON.stringify({error:{message:error}}),{status})});
-const success=()=>({success:true,response:new Response('data: {"choices":[{"delta":{"content":"OK"}}]}\n\n',
-  {headers:{'content-type':'text/event-stream'}})});
-const j={wk:async options=>{
+const y={checkAndRefreshToken:async(provider,account)=>account,vN:async()=>{}};
+const h={mt:async()=>({})},k={wk:async options=>{
   calls.push(options.connectionId);assert.ok(calls.length<=8,'unbounded retry');
   assert.equal(JSON.stringify({...options.body,model:undefined}),before,'fresh input per attempt/account');
   assert.strictEqual(options.clientSignal,controller.signal);
@@ -41,11 +30,21 @@ const j={wk:async options=>{
   if(abortDuring)controller.abort();
   if(elapsed<0)elapsed=31000;
   return results.shift()||failure();
-}};
+}},l={ag:'http://fixture'},m={RG:async()=>null},n={T0:null};
+const o={yj:(status,message)=>new Response(message,{status}),wO:(status,message)=>new Response(message,{status})};
+const p={h_:()=>null},q={d:()=>new Headers()},u={gx:{NOT_FOUND:404,SERVICE_UNAVAILABLE:503}},v={t:()=>null};
+const w={info:()=>{},warn:()=>{}},g={XJ:async()=>null,vO:async()=>{}},z={eG:async()=>null},x={info:()=>{},warn:()=>{}};
+const body={stream:true,messages:[{role:'user',content:[{type:'text',text:'fixture'}]}],
+  tools:[{name:'fixture_tool',input_schema:{type:'object'}}]};
+const before=JSON.stringify(body);
+const failure=(status=502,error='upstream empty stream (no content)')=>({success:false,status,error,
+  response:new Response(JSON.stringify({error:{message:error}}),{status})});
+const success=()=>({success:true,response:new Response('data: {"choices":[{"delta":{"content":"OK"}}]}\n\n',
+  {headers:{'content-type':'text/event-stream'}})});
 async function run(sequence,count=1,abort=false){
   calls=[];locks=[];waits=[];results=sequence;controller=new AbortController();abortOnWait=abort;
   accounts=Array.from({length:count},(_,i)=>({connectionId:'account'+i,connectionName:'fixture'}));
-  const response=await G(body,'fixture/model',null,{headers:new Headers(),signal:controller.signal});
+  const response=await I(body,'fixture/model',{clientRawRequest:null,request:{headers:new Headers(),signal:controller.signal},apiKey:'key',path:null});
   assert.equal(JSON.stringify(body),before,'caller history/tools must not change');
   return response;
 }
@@ -83,7 +82,7 @@ async function run(sequence,count=1,abort=false){
     await run([failure(502,error),success()]);assert.deepEqual(calls,['account0']);assert.deepEqual(waits,[]);
   }
 })().catch(error=>{console.error(error);process.exit(1)});
-''')
+""")
 
 
 def test_unverifiable_reasoning_is_dropped_on_retry(catalog, tmp_path):
@@ -96,14 +95,14 @@ def test_unverifiable_reasoning_is_dropped_on_retry(catalog, tmp_path):
 let calls,bodies,locks,results,controller,firstDuration=0,elapsed=0;
 const now=Date.now;Date.now=()=>now()+elapsed;
 const setTimeout=(fn,ms)=>{queueMicrotask(fn);return 1},clearTimeout=()=>{};
-const i={mA:async()=>({provider:'fixture',model:'model'})};
+const j={mA:async()=>({provider:'fixture',model:'model'}),d_:async()=>null};
 const f={c1:async(provider,excluded)=>['account0','account1'].filter(id=>!excluded.has(id))
     .map(connectionId=>({connectionId,connectionName:'fixture'}))[0]||null,
   vk:async(id,status)=>{locks.push(status);return {shouldFallback:true}},Pt:async()=>{}};
-const x={checkAndRefreshToken:async(provider,account)=>account};
-const h={mt:async()=>({})},g={},k={},l={},m={},p={d:()=>({})},u={t:()=>null};
-const n={yj:(status,message)=>new Response(message,{status})};
-const t={gx:{NOT_FOUND:404,SERVICE_UNAVAILABLE:503}};
+const y={checkAndRefreshToken:async(provider,account)=>account,vN:async()=>{}};
+const h={mt:async()=>({})},g={XJ:async()=>null,vO:async()=>{}},m={RG:async()=>null},n={T0:null},p={h_:()=>null},q={d:()=>new Headers()},u={gx:{NOT_FOUND:404,SERVICE_UNAVAILABLE:503}},v={t:()=>null},z={eG:async()=>null},x={info:()=>{},warn:()=>{}};
+const l={ag:'http://fixture'};
+const o={yj:(status,message)=>new Response(message,{status}),wO:(status,message)=>new Response(message,{status})};
 const w={info:()=>{},warn:()=>{}};
 const encrypted='gAAA'+'A'.repeat(256);
 const plainReasoning={type:'reasoning',id:'rs_plain',summary:[{type:'summary_text',text:'visible context'}]};
@@ -123,7 +122,7 @@ const message=`upstream stream failed: The encrypted content '${encrypted}' coul
 const failure=(error=message,status=502,code)=>({success:false,status,code,error,response:new Response(JSON.stringify({error:{code,message:error}}),{status})});
 const success=()=>({success:true,response:new Response('data: {"type":"response.output_text.delta","delta":"OK"}\n\n',
   {headers:{'content-type':'text/event-stream'}})});
-const j={wk:async options=>{
+const k={wk:async options=>{
   calls.push(options.connectionId);bodies.push(JSON.stringify({...options.body,model:undefined}));
   assert.ok(calls.length<=2,'encrypted-content failure must not rotate accounts');
   if(calls.length===1)elapsed+=firstDuration;
@@ -132,7 +131,7 @@ const j={wk:async options=>{
 function run(request,sequence,duration=0){
   calls=[];bodies=[];locks=[];results=sequence;controller=new AbortController();
   firstDuration=duration;elapsed=0;
-  return G(request,'fixture/model',null,{headers:new Headers(),signal:controller.signal});
+  return I(request,'fixture/model',{clientRawRequest:null,request:{headers:new Headers(),signal:controller.signal},apiKey:'key',path:null});
 }
 (async()=>{
   const response=await run(body,[failure(),success()]);
@@ -231,22 +230,23 @@ def test_client_disconnect_is_not_an_upstream_failure(catalog, tmp_path):
     if patch := catalog.get("chatcore-client-cancel-status"):
         assert source.count(patch.find) == 1
         source = source.replace(patch.find, patch.replace)
-    run_js(tmp_path, r'''
+    run_js(tmp_path, r"""
 async function run(error, $clientSignal){
   const finished=[],failures=[];
-  const a={},a5=null,aL='responses',aT=true,aC='probe',aY=null,bb={},aq=null,aB='',U='fixture';
-  const aR=true;  // 0.6.3: clientRequestedStreaming, handed to execute() by the chat handler
-  const az='model',ay='fixture',aA=Date.now(),ar={},c={};
+  const a={},a5=null,aT=true,aC='probe',bb={},aq=null,aB='',U='fixture',Y='fixture-conn',aG='',a4=null,aQ='responses',aL='responses',a6=null,a7=null,a3={logTargetRequest:()=>{}},aR=true,aW=true;
+  const aE='model',aD='fixture',aF=Date.now(),aw={},aH='tag',ax=new Map(),aY=true,au=null,az=null,aA='',aB2='';
+  const bf=null;
+  const S={errorLine:(tag,icon,line)=>failures.push(line)};
+  const C={g4:()=>new Map()};
   let completed=0;
-  const ba={signal:$clientSignal,handleComplete:()=>{completed++},handleError:()=>{}};
-  const a6={execute:async({signal})=>{signal.throwIfAborted();throw error}};
-  const a7={finish:failed=>finished.push(failed)};
+  const bk={signal:$clientSignal,handleComplete:()=>{completed++},handleError:()=>{}};
+  const bg={execute:async({signal})=>{signal.throwIfAborted();throw error}};
+  const bh={finish:failed=>finished.push(failed)};
   const t={E5:async entry=>{failures.push(entry.status)},ox:async()=>{}};
   const w={Fo:()=>({}),$R:entry=>entry},r={gx:{BAD_GATEWAY:502}};
   const p={A1:(status,error)=>({status,error}),lR:error=>error.name};
-  const d={errorLine:(tag,icon,line)=>failures.push(line)};
   const result=await(async()=>{
-''' + source + r'''
+""" + source + r"""
   })();
   return {status:result.status,finished,failures,completed};
 }
@@ -261,7 +261,7 @@ async function run(error, $clientSignal){
   assert.equal(genuine.failures[0],'FAILED 502');
   assert.match(genuine.failures[1],/ERROR 502/);assert.equal(genuine.completed,0);
 })().catch(error=>{console.error(error);process.exit(1)});
-''')
+""")
 
 
 def test_combo_stops_only_on_internal_client_cancellation(catalog, tmp_path):

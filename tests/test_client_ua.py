@@ -101,7 +101,7 @@ const assert = require('node:assert/strict');
 async function run(baseUrl, ok, status) {
   const a = {apiKey: 'fixture-key', defaultModel: null, providerSpecificData: {baseUrl}}, b = null, c = baseUrl;
   let called = null;
-  const E = async (url) => { called = url; return {ok, status: status ?? (ok ? 200 : 500)}; };
+  const C = async (url) => { called = url; return {ok, status: status ?? (ok ? 200 : 500)}; };
   %s
   return { url: called, valid: g, error: g ? null : 'Invalid API key or base URL' };
 }
@@ -136,7 +136,7 @@ def test_openai_responses_replays_reasoning_text_on_history():
     assert patch.find.endswith("d}") and patch.replace.endswith("d}")
     script = """
 const assert = require('node:assert/strict');
-const g = {Du: {REASONING: 'reasoning', SUMMARY_TEXT: 'summary_text'}};
+const h = {Du: {REASONING: 'reasoning', SUMMARY_TEXT: 'summary_text'}};
 function item(a) {
   let b = a.reasoning_encrypted_content || '';
   let c = a.reasoning_content || '';
@@ -162,8 +162,8 @@ def test_transport_forces_cli_user_agent_on_every_route():
 const assert = require('node:assert/strict');
 const cli = 'claude-cli/2.1.288 (external, cli)';
 const codex = 'codex_cli_rs/0.177.4 (Windows 10.0.26300; x86_64) WindowsTerminal';
-const run = (url, init) => {
-  let a = url, b = init, c = null;
+const run = (url, init, opts = null) => {
+  let a = url, b = init, i = opts, c = opts, h = opts, k = opts;
   %s
   return new Headers(b.headers);
 };
@@ -196,8 +196,8 @@ def test_legacy_transport_copy_also_forces_cli_user_agent():
     script = """
 const assert = require('node:assert/strict');
 const cli = 'claude-cli/2.1.288 (external, cli)';
-const run = (url, init) => {
-  let a = url, b = init, c = null;
+const run = (url, init, opts = null) => {
+  let a = url, b = init, h = opts, i = opts, c = opts, k = opts;
   %s
   return new Headers(b.headers);
 };
@@ -226,7 +226,7 @@ def test_transport_stamps_workbuddy_client_identity_on_every_route(patch_id):
     script = """
 const assert = require('node:assert/strict');
 const run = (url, init, ctx = null) => {
-  let a = url, b = init, c = ctx;
+  let a = url, b = init, c = ctx, i = ctx, h = ctx, k = ctx;
   %s
   return new Headers(b.headers);
 };
@@ -305,6 +305,9 @@ const k = {z7: {USER:'user', TOOL:'tool', ASSISTANT:'assistant', SYSTEM:'system'
        THINKING:'thinking', REDACTED_THINKING:'redacted_thinking'},
   x4: {TEXT:'text', IMAGE_URL:'image_url', FUNCTION:'function'}};
 const t = {t: x => x, z: (c, b) => c.map(x => x.text || x.image_url?.url || '').join(' ')};
+const w = {t: x => (typeof x === 'string' ? x : ''), z: (c, b) => c.map(x => x.text || x.image_url?.url || '').join(' ')};
+const u = {M: x => x};
+const v = {$q: (mt, d) => 'data:' + mt + ';base64,' + d};
 const s = {$q: (mt, d) => 'data:' + mt + ';base64,' + d};
 const asList = x => (Array.isArray(x) ? x : [x]).filter(Boolean);
 // exactly the shapes Claude Code replays: thinking+text, thinking+tool_use, blank thinking
@@ -318,7 +321,7 @@ const TOOL_TURN = {role:'assistant', content:[
 const BLANK_TURN = {role:'assistant', content:[
   {type:'thinking', thinking:'   '}, {type:'text', text:'x'}]};
 const USER_TURN = {role:'user', content:[{type:'text', text:'hi'}]};
-const make = src => Function('return (' + src + ')')();
+const make = src => { const m = Function('return (' + src + ')')(); return (turn, opts) => m('model', {messages: [turn]}, false, null, opts || {}).messages; };
 const turnOf = (map, turn) => asList(map(turn, {})).find(m => m.role === 'assistant');
 const before = make(%s);
 const after = make(%s);
@@ -354,11 +357,10 @@ def test_responses_sse_raw_reasoning_delta_becomes_thinking():
         i = source.index(start) + len(drop)
         return source[i:source.index(end, i)]
 
-    helpers = cut("function ai(", "ar(f.h.OPENAI,f.h.CLAUDE,null,")
-    chat = cut("function v(a,b){if(!a){if(b.finishReasonSent||!b.started)",
+    helpers = cut("function s(", "function x(a,b){if(!a){if(b.finishReasonSent||!b.started)")
+    chat = cut("function x(a,b){if(!a){if(b.finishReasonSent||!b.started)",
                "(0,d.kz)(e.h.OPENAI,e.h.OPENAI_RESPONSES,null,")
-    claude = cut("ar(f.h.OPENAI,f.h.CLAUDE,null,", "),c(32546)",
-                 "ar(f.h.OPENAI,f.h.CLAUDE,null,")
+    claude = "(function(){" + cut("function ak(a,b){a.thinkingBlockStarted", "au(f.h.OPENAI,f.h.CLAUDE,null,") + "return " + cut("au(f.h.OPENAI,f.h.CLAUDE,null,", "),c(32546)", "au(f.h.OPENAI,f.h.CLAUDE,null,") + ";})()"
     script = r"""
 const assert = require('node:assert/strict');
 const k = {
@@ -366,12 +368,14 @@ const k = {
   R4: {TEXT:'text', IMAGE:'image', TOOL_USE:'tool_use', TOOL_RESULT:'tool_result',
        THINKING:'thinking', REDACTED_THINKING:'redacted_thinking'},
   x4: {TEXT:'text', IMAGE_URL:'image_url', FUNCTION:'function'}};
-const j = {rP: 'fixture'};
+const j = {rP: 'fixture', B7: text => ({reasoning_content: text})};
 const f = {k: (meta, delta, reason) => ({...meta, choices: [{delta, finish_reason: reason}]})};
 const i = Object.assign(x => x, {B7: text => ({reasoning_content: text})});
-const t = {z: c => c.map(x => x.text).join(''), t: x => x};
+const tt = {z: c => c.map(x => x.text).join(''), t: x => x};
 const af = {Vi: x => x?.reasoning_content || ''};
+const ah = af;
 const ag = {kU: x => (typeof x === 'string' ? x : '')};
+const ai = ag;
 const ae = {Q: reason => reason};
 %s
 const toChat = %s;
@@ -449,7 +453,7 @@ const cli = 'claude-cli/2.1.288 (external, cli)';
 const codex = 'codex_cli_rs/0.177.4 (Windows 10.0.26300; x86_64) WindowsTerminal';
 globalThis.provider = %(provider)s;
 function run(url, headers) {
-  let a = url, b = {headers}, c = url, h = {};
+  let a = url, b = {headers}, c = url, h = {}, i = null, k = null;
   %(statement)s
   return new Headers(%(out)s);
 }
@@ -497,7 +501,7 @@ const cli = 'claude-cli/2.1.288 (external, cli)';
 const codex = 'codex_cli_rs/0.177.4 (Windows 10.0.26300; x86_64) WindowsTerminal';
 globalThis.provider = %(provider)s;
 function run(url, headers) {
-  let a = url, b = {headers}, c = url, h = {};
+  let a = url, b = {headers}, c = url, h = {}, i = null, k = null;
   %(statement)s
   return new Headers(%(out)s);
 }
@@ -578,7 +582,7 @@ const NAMES = ['9R_UA_CODEX', '9R_UA_CLI', '9R_UA_ORIGINS', '9R_UA_SKIP', '9R_UA
 const KIND = %(kind)r;
 globalThis.provider = %(provider)s;
 function run(url, headers = {'user-agent': CALLER}) {
-  let a = url, b = {headers}, c = url, h = {...headers};
+  let a = url, b = {headers}, c = url, h = {...headers}, i = null, k = null;
   %(statement)s
   return new Headers(%(out)s);
 }
@@ -637,20 +641,11 @@ def _installed_chunk(name: str) -> str:
 
 
 def _extract_mapper(source: str) -> str:
-    """Return the claude->openai content mapper as source, brace-matched."""
-    start = source.index("ar(f.h.CLAUDE,f.h.OPENAI,")
-    span = source[start:source.index("},null),c(19979)", start)]
-    head = span.index("let c=function(a,b={}){") + len("let c=")
-    body = span.index("function(a,b={}){", head) + len("function(a,b={})")
-    depth = 0
-    for i in range(body, len(span)):
-        if span[i] == "{":
-            depth += 1
-        elif span[i] == "}":
-            depth -= 1
-            if depth == 0:
-                return span[head:i + 1]
-    raise AssertionError("unbalanced mapper function")
+    """Return the claude->openai content mapper as source (0.6.5: the function passed to au(...))."""
+    marker = "au(f.h.CLAUDE,f.h.OPENAI,"
+    start = source.index(marker) + len(marker)
+    end = source.index("},null),c(19979)", start) + 1
+    return source[start:end]
 
 
 def _run_node(script: str, marker: str) -> None:

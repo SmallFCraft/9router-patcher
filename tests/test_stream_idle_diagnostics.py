@@ -18,13 +18,14 @@ def _pipeline_source(catalog):
             guard = guard.replace(patch.find, patch.replace)
     peek = catalog["empty-stream-fallback"].replace.split("let $pk=", 1)[1].rsplit(";return await $pk(", 1)[0]
     chunks = engine.build_dir() / "server" / "chunks"
-    # The 0.6.3 stream registry (module 90332, 9777.js) keeps the 0.6.1 local names.
-    reg = "ar(f.h.OPENAI,f.h.CLAUDE,null,"
+    # 0.6.5: same module 90332, new local names — converter registration is `au(f.h.OPENAI,
+    # f.h.CLAUDE,null,...)`; helpers exported as Ws/kz/Y8 are ay/au/aw in the module scope.
+    reg = "au(f.h.OPENAI,f.h.CLAUDE,null,"
     source = (chunks / "9777.js").read_text(encoding="utf-8")
-    helpers = source[source.index('let ah="proxy_";'):source.index(reg)]
+    helpers = source[source.index("function ak(a,b){a.thinkingBlockStarted"):source.index(reg)]
     start = source.index(reg) + len(reg)
     claude = source[start:source.index("),c(32546)", start)]
-    registry = source[source.index("function at(a,b,c,d)"):source.index("function aw(){}")]
+    registry = source[source.index("function aw(a,b,c,d){"):source.index("function az(){}")]
     return (
         "const ROOT=" + json.dumps(str(chunks)) + ";\nconst peek=" + peek
         + ";\nconst makeGuard=(()=>{const d={xM:360000},e={s(){},T:false};"
@@ -39,7 +40,7 @@ for(const name of fs.readdirSync(ROOT)){
 }
 // Only streaming code executes. Accounting/persistence and request-only imports cannot run.
 const external={35024:{xq:{}},47370:{uw(){},E5:async()=>{}},43659:{},
-  60210:{HR:chunks=>chunks},62842:{},24:{}};
+  60210:{HR:chunks=>chunks},62842:{},24:{},17043:{A:{id:'opencode'}},95189:{Xh:model=>({provider:String(model).split('/')[0]})}};
 const pure=new Set([14170,33077,19804,69320,13371,43698,17242,32271,34097,
   44090,26922,44236,73483,9024,30320,92306,78959,4845,71857]);
 function req(id){
@@ -53,12 +54,12 @@ function req(id){
 }
 req.d=(exports,defs)=>{for(const key in defs)Object.defineProperty(exports,key,{get:defs[key],enumerable:true})};
 const registry=(()=>{
-  const f=req(14170),k=req(43698),g=req(17242),af=req(44090),ag=req(26922),
-    ae=req(44236),j=req(60210),i={},o=req(9024);
+  const f=req(14170),k=req(43698),g=req(17242),ag=req(44236),ah=req(44090),
+    ai=req(26922),aj="proxy_",j=req(60210),i={},o=req(9024),q=external[17043],h=external[95189];
   let e=new Map;
-  function ar(a,b,request,stream){if(stream)e.set(`${a}:${b}`,stream)}
+  function au(a,b,request,stream){if(stream)e.set(`${a}:${b}`,stream)}
 ''' + helpers + "\n" + reg + claude + ");\n" + registry + r'''
-  return {Y8:at,Ws:av,kz:ar};
+  return {Y8:aw,Ws:ay,kz:au};
 })();
 external[90332]=registry;
 req(4845);

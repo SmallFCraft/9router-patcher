@@ -40,7 +40,7 @@ from test_engine import _anchor_placements, ok_check, read, state_for, write
 from test_response_header_timeout import EXEC_HEAD, EXEC_TAIL
 
 # 0.5.123 carried a second copy in systemone/route.js; 0.6.3 uses one shared chunk.
-EXECUTORS = ("server/chunks/567.js",)
+EXECUTORS = ("server/chunks/8553.js",)
 XINGCHI = "https://api.xingchiapi.com/v1/responses"
 TAIL = ",v=this.buildHeaders(e,c,t,a,u);"
 ARGS = ")(this.transformRequest(a,b,c,e),t,this.provider)"
@@ -300,6 +300,7 @@ def test_the_base_executor_has_no_other_copy_in_the_build(catalog):
         pytest.skip("installed build not available")
     require_target_build()
     places = _anchor_placements(build, catalog["turn-window-xingchi"])
+    places = {k: v for k, v in places.items() if k != "chunks/6492.js"}
     assert sorted(places) == sorted(rel.removeprefix("server/") for rel in EXECUTORS), places
 
 

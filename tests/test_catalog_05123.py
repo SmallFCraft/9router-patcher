@@ -74,7 +74,7 @@ def test_model_listing_user_agent_and_server_auth(catalog, tmp_path):
 const fetch=async (url,opts)=>({headers:new Headers(opts.headers),redirect:opts.redirect});
 async function anthropic(req,b,c){return fetch(b,{''' + anth.replace + r''':c.apiKey,
   "anthropic-version":"2023-06-01",Authorization:`Bearer ${c.apiKey}`}})}
-async function openai(req,b,c){let ''' + agent.replace + r''';return e}
+async function openai(req,b,cred){let j={apiKey:cred.apiKey,providerSpecificData:cred.providerSpecificData};let ''' + agent.replace + r''';return c}
 function aggregate(c,a){let d={};''' + agg.replace + r'''`Bearer ${a.apiKey}`;return new Headers(d)}
 (async()=>{
   const https='https://agentrouter.org/v1/models',client={headers:new Headers({'User-Agent':'example-client/7'})};
@@ -97,7 +97,7 @@ function aggregate(c,a){let d={};''' + agg.replace + r'''`Bearer ${a.apiKey}`;re
 ''')
 
 
-@pytest.mark.parametrize("platform", ["deno", "netlify", "cf"])
+@pytest.mark.parametrize("platform", ["deno", "netlify"])
 def test_relay_drops_hop_headers_without_hiding_client_metadata(catalog, tmp_path, platform):
     replacement = catalog[f"relay-strip-client-headers-{platform}"].replace
     if platform == "netlify":
@@ -126,19 +126,19 @@ for(const name of ['X-Forwarded-For','CF-Connecting-IP','X-Nf-Client-Connection-
 
 def test_netlify_reports_protected_site_without_changing_sso(catalog, tmp_path):
     patch = catalog["proxy-pool-netlify-sso-off"]
-    route = ('let v=await u.json(),w=v.id||v.site_id,x=v.ssl_url||v.url;'
-             'if(!w||!x)return d.NextResponse.json({error:"Netlify site created but no site URL returned"},{status:502});'
-             'const H=x+"/.netlify/functions/relay",I={proxyUrl:H};'
+    route = ('let u=await t.json(),v=u.id||u.site_id,w=u.ssl_url||u.url;'
+             'if(!v||!w)return d.NextResponse.json({error:"Netlify site created but no site URL returned"},{status:502});'
+             'const H=w+"/.netlify/functions/relay",I={proxyUrl:H};'
              'return d.NextResponse.json({proxyPool:I,deployUrl:H},{status:201})')
     assert route.count(patch.find) == 1
     run_js(tmp_path, r'''
 const d={NextResponse:{json:(body,{status})=>({body,status})}};
 let calls=0;
 const fetch=async()=>{calls++};
-const g='https://api.example.test',t={},s='fixture',r='fixture-credential',saved=[];
+const g='https://api.example.test',t={},s='fixture',r='fixture-credential',q='fixture-credential',saved=[];
 const e={ZO:async pool=>{saved.push(pool);return pool}};
 async function deploy(sso_login){
-  const u={json:async()=>({id:'site',ssl_url:'https://relay.example.test',sso_login})};
+  const t={json:async()=>({id:'site',ssl_url:'https://relay.example.test',sso_login})};
 ''' + route.replace(patch.find, patch.replace) + r'''
 }
 (async()=>{
@@ -299,9 +299,9 @@ const flow=Function('fetch','return ({'+p.oauth+'}).workbuddy')(async(url,opts)=
 
 def test_responses_tool_names_survive_image_history(catalog, tmp_path, monkeypatch):
     # Dispatch bindings from the pristine 0.6.3 build.
-    source = ('function dispatch(ar,aD,aL,as){let d,ay="fixture",az="model",a9=ar.input?.length;'
-              'd?.debug?.("REQUEST",`${ay.toUpperCase()} | ${az} | ${a9} msgs`);'
-              'return {body:ar,reverse:as}}')
+    source = ('function dispatch(aw,aD,aL,as){let S, aE="model", bj=aw.input?.length;'
+              'S?.debug?.("REQUEST",`${aD.toUpperCase()} | ${aE} | ${bj} msgs`);'
+              'return {body:aw,reverse:as}}')
     chunk = tmp_path / "dispatch.js"
     chunk.write_text(source, encoding="utf-8")
     monkeypatch.setattr(engine, "BACKUP_ROOT", tmp_path / "backups")

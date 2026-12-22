@@ -18,6 +18,10 @@ def _installed_chunk(anchor: str) -> str:
     require_target_build()
     hits = [f for f in sorted((engine.build_dir() / "server" / "chunks").glob("*.js"))
             if anchor in f.read_text(encoding="utf-8")]
+    # 0.6.5 duplicates some modules into chunks/6492.js (shared chunk); prefer the real module copy.
+    real = [f for f in hits if f.name != "6492.js"]
+    if real:
+        hits = real
     assert len(hits) == 1, [f.name for f in hits]
     return hits[0].read_text(encoding="utf-8")
 
@@ -72,12 +76,11 @@ def test_reasoning_text_replay_is_scoped_to_origins_that_require_it():
     item = _reasoning_item_fn(_applied(_installed_chunk(_ITEM_HEAD), patches["responses-reasoning-text-replay"]))
     script = r"""
 const assert = require('node:assert/strict');
-const g = {Du: {REASONING: 'reasoning', SUMMARY_TEXT: 'summary_text'}};
+const h = {Du: {REASONING: 'reasoning', SUMMARY_TEXT: 'summary_text'},jD: Function('a', 'b', 'return (' + JD + ')(a, b)')};
 // the installed item closure, with the AgentRouter replay patch applied
-const item = Function('g', 'return (' + ITEM + ')')(g);
+const item = Function('h', 'return (' + ITEM + ')')(h);
 // installed compatible-executor methods; cross-module helpers are the real 57647
 // (URL apiType picker) and identity stubs for the param-quirk / reasoning-inject passes
-const h = {jD: Function('a', 'b', 'return (' + JD + ')(a, b)')};
 const n = {c: (provider, model, body) => body};   // 74379: provider param quirks
 const m = {Z: ({body}) => body};                  // 86724: reasoning inject
 const o = {_3: body => body};                     // 55399: claude-format quirk pass (0.6.1); a

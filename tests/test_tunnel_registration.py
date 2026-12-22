@@ -5,15 +5,15 @@ from test_catalog_05123 import catalog, run_js
 def test_tunnel_registration_surfaces_non_success_status(catalog, tmp_path):
     patch = catalog["tunnel-registration-status"]
     run_js(tmp_path, r'''
-const V='http://127.0.0.1:20128',requests=[];let status=204;
+const T='http://127.0.0.1:20128',requests=[];let status=204;
 globalThis.fetch=async(url,options)=>{requests.push({url,options});return{ok:status>=200&&status<300,status}};
 ''' + patch.replace + r''';
 (async()=>{
-  await ab('fixture-id','https://tunnel.invalid');
+  await $('fixture-id','https://tunnel.invalid');
   assert.equal(requests.length,1);assert.equal(requests[0].options.method,'POST');
   assert.deepEqual(JSON.parse(requests[0].options.body),{shortId:'fixture-id',tunnelUrl:'https://tunnel.invalid'});
   status=503;
-  await assert.rejects(ab('fixture-id','https://tunnel.invalid'),/Tunnel registration HTTP 503/);
+  await assert.rejects($('fixture-id','https://tunnel.invalid'),/Tunnel registration HTTP 503/);
   assert.equal(requests.length,2);
 })().catch(error=>{console.error(error);process.exitCode=1});
 ''')
@@ -22,13 +22,13 @@ globalThis.fetch=async(url,options)=>{requests.push({url,options});return{ok:sta
 def test_tunnel_url_change_handles_registration_failure(catalog, tmp_path):
     notify = catalog["tunnel-url-change-error"].replace
     run_js(tmp_path, r'''
-const V='https://registry.invalid',unhandled=[],errors=[],saved=[];let status=503;
+const T='https://registry.invalid',unhandled=[],errors=[],saved=[];let status=503;
 process.on('unhandledRejection',error=>unhandled.push(error));
 console.error=(...args)=>errors.push(args.join(' '));
 globalThis.fetch=async()=>({ok:status===204,status});
 ''' + catalog["tunnel-registration-status"].replace + r''';
 let h='old',i='https://new.tunnel.invalid';
-const b=async url=>{await ab('fixture-id',url);saved.push(url)};
+const b=async url=>{await $('fixture-id',url);saved.push(url)};
 function notify(){''' + notify + r'''}
 (async()=>{
   notify();await new Promise(resolve=>setTimeout(resolve,30));

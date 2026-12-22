@@ -39,9 +39,9 @@ def test_chat_refresh_workbuddy_uses_own_dispatcher(catalog, tmp_path):
     run_js(tmp_path, r'''
 let legacy=0,workbuddy=0;
 const r={gx:{UNAUTHORIZED:401,FORBIDDEN:403}};
-const a6={noAuth:false,refreshCredentials:async()=>{legacy++;return {accessToken:'intl'}}};
+const bg={noAuth:false,refreshCredentials:async()=>{legacy++;return {accessToken:'intl'}}};
 const l={qZ:fn=>fn(),$B:async(provider,credentials)=>{assert.equal(provider,'workbuddy');assert.equal(credentials.refreshToken,'fixture');workbuddy++;return {accessToken:'wb'}}};
-async function run(ay,status){const au={status},c={refreshToken:'fixture'},d=null;
+async function run(aD,status){const az={status},c={refreshToken:'fixture'},S=null;
 '''+p.replace+r'''
 return a}catch(e){throw e}return null;}
 (async()=>{
@@ -62,9 +62,9 @@ const g={v_:()=>{},th:()=>{rewrites++;return {'User-Agent':'rewritten'}}},n=()=>
 '''+p.replace+r'''
 return b;}
 (async()=>{
-const b=await H('https://agentrouter.org/v1',{headers:{'User-Agent':'claude-cli/1.0.0'},$9rClientIdentity:true});
+const b=await F('https://agentrouter.org/v1',{headers:{'User-Agent':'claude-cli/1.0.0'},$9rClientIdentity:true});
 assert.equal(b.headers['User-Agent'],'claude-cli/1.0.0');assert.equal(rewrites,0);
-await H('https://other.invalid/',{headers:{'User-Agent':'claude-cli/1.0.0'}});assert.equal(rewrites,1);
+await F('https://other.invalid/',{headers:{'User-Agent':'claude-cli/1.0.0'}});assert.equal(rewrites,1);
 })();
 ''')
 
@@ -127,7 +127,7 @@ assert.equal((await run(403)).response.status,403);
 def test_quota_reset_cannot_override_denied_classifier(catalog, tmp_path):
     patch = catalog['service-error-reset-classifier']
     run_js(tmp_path, r'''
-async function decide(K,allowed){const C='antigravity',b={connectionId:'fixture'},B={status:429,error:'fixture'},D='model',L=Date.now();let checks=0;
+async function decide(K,allowed){const A='antigravity',b={connectionId:'fixture'},I={status:429,error:'fixture'},B='model',L=Date.now();let checks=0;
 const f={vk:async()=>{checks++;return {shouldFallback:allowed}}};if('''+patch.replace+r'''return [true,checks]}return [false,checks]}
 (async()=>{assert.deepEqual(await decide(true,false),[false,1]);assert.deepEqual(await decide(true,true),[true,1])})();
 ''')

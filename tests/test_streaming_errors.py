@@ -142,7 +142,7 @@ def test_responses_error_metadata_survives_conversion_and_peek(catalog, tmp_path
     peek = catalog["empty-stream-fallback"].replace.split("let $pk=", 1)[1].rsplit(";return await $pk(", 1)[0]
     run_js(tmp_path, "const peek=" + peek + ";function convert(c,d,b={}){"
            "const f={k:(meta,delta,finish)=>({choices:[{delta,finish_reason:finish}]})},"
-           "j={rP:'fixture',bC:{STOP:'stop'}};" + converter + r'''return null;}
+           "k={rP:'fixture',bC:{STOP:'stop'}};" + converter + r'''return null;}
 const frame=value=>'data: '+JSON.stringify(value)+'\n\n';
 (async()=>{
   for(const type of ['error','response.failed'])for(const [error,status,code,message] of [

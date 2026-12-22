@@ -1361,7 +1361,7 @@ def test_dryrun_dead_anchor_includes_locate_diagnosis(monkeypatch, tmp_path):
         p = next(x for x in _lp() if x.id == "upstream-claude-sse-passthrough")
         # Preserve probe tokens but rename the function so the exact anchor no longer matches
         # (9777.js carries the anchor on 0.6.1; locate probes tokens, not the file name).
-        (root / "9777.js").write_text(p.find.replace("function at(", "function au("),
+        (root / "9777.js").write_text(p.find.replace("function aw(", "function au("),
                                       encoding="utf-8")
         return engine.target_version(), Path(dest) / "package" / "app" / ".next-cli-build"
     monkeypatch.setattr(updater, "fetch_latest_build", fake_fetch)

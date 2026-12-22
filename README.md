@@ -28,12 +28,12 @@ This repository does **not** contain the proxy. It manages a locally installed c
 - **`main.py`** — FastAPI dashboard (binds `127.0.0.1:20129`): provider / key / combo overview, live usage stats, patch apply and revert, an update job with a live console.
 - **`updater.py`** — update pipeline and stack lifecycle: version probe → lock probe → dry-run anchor gate → stop stack → `npm install` → re-apply patches → restart. Owns the router (`:20128`) and Headroom (`:8787`) processes.
 - **`engine.py`** — the patch engine: loads `patches.toml`, scans the installed build, applies and reverses find-and-replace patches atomically with per-operation backups, `node --check` verification and automatic rollback. Pure data and filesystem — no HTTP.
-- **`patches.toml`** — the single source of truth for all 136 patches, each measured byte-exact against one specific build of `9router`.
+- **`patches.toml`** — the single source of truth for all 135 patches, each measured byte-exact against one specific build of `9router`.
 
 ## Features
 
 - **Dashboard** — providers, keys and combos at a glance, live usage, per-group patch state, logs, and a guided update job.
-- **Patch engine** — 136 byte-exact patches in 112 groups. Groups apply and revert atomically, and payload revisions left by earlier manager releases on the same 9router build are migrated in place.
+- **Patch engine** — 135 byte-exact patches in 111 groups. Groups apply and revert atomically, and payload revisions left by earlier manager releases on the same 9router build are migrated in place.
 - **Stream watchdog** — a first-content deadline, a semantic idle budget, a bounded terminal drain, client-cancel propagation and a bounded Responses reader. Nothing reaches the client until a stream has produced 16 KB of real output, so one that stalls or drops before that falls back to the next combo model instead of failing the session.
 - **JSON requests** — a non-stream answer is assembled from SSE, so a stream that breaks before it is complete has sent nothing: the request is retried once on the same account, and a key is no longer locked for 30 s over a dropped connection.
 - **Failover** — transient upstream errors fall back to the next account or combo model with a short lock, instead of aborting the request or locking a key.
@@ -47,18 +47,18 @@ This repository does **not** contain the proxy. It manages a locally installed c
 
 - **Windows** — the stack lifecycle uses `taskkill /T /F` and drive-letter paths; other platforms are untested.
 - **Node.js + npm** — the managed stack runs on Node.
-- **9router `0.6.3`** — the target build pinned in [`config.py`](config.py) (`TARGET_9ROUTER_VERSION`) and [`patches.toml`](patches.toml) (`target_version`); catalogue: 136 patches in 112 groups.
+- **9router `0.6.5`** — the target build pinned in [`config.py`](config.py) (`TARGET_9ROUTER_VERSION`) and [`patches.toml`](patches.toml) (`target_version`); catalogue: 135 patches in 111 groups.
 - **Python 3.11+** (developed on 3.14) — only when running from source or building. Dependencies are listed in [`requirements.txt`](requirements.txt).
 
 ## Quick start
 
 > [!IMPORTANT]
-> Install `9router@0.6.3` specifically. Plain `npm install -g 9router` resolves to `@latest`, and a newer build may no longer match the patch anchors. In that case the engine reports `dead-anchor` and refuses to write. A machine still on `0.5.123` has to be upgraded first: the anchors of this release do not match that build.
+> Install `9router@0.6.5` specifically. Plain `npm install -g 9router` resolves to `@latest`, and a newer build may no longer match the patch anchors. In that case the engine reports `dead-anchor` and refuses to write. A machine still on `0.5.123` has to be upgraded first: the anchors of this release do not match that build.
 
 ### Standalone executable (no Python needed)
 
 1. Download the executable named in [`version.json`](https://phmyhu1710.dev/update/9router-patcher/version.json) — `9router-patch-v<version>.exe`; the manifest also carries its SHA-256.
-2. Double-click it. The boot doctor checks Node.js and npm, offers to install `9router@0.6.3` if it is missing, applies the patches and starts the router stack.
+2. Double-click it. The boot doctor checks Node.js and npm, offers to install `9router@0.6.5` if it is missing, applies the patches and starts the router stack.
 3. The dashboard opens at `http://127.0.0.1:20129`.
 
 On later launches the same doctor runs again: it downloads a newer version of the manager if one is published, applies any patch that is missing, and restarts the router only when something actually changed.
@@ -74,7 +74,7 @@ On later launches the same doctor runs again: it downloads a newer version of th
 git clone https://github.com/SmallFCraft/9router-patcher.git
 cd 9router-patcher
 pip install -r requirements.txt
-npm install -g 9router@0.6.3
+npm install -g 9router@0.6.5
 python main.py
 ```
 
@@ -205,7 +205,7 @@ Changing a patch whose `replace` was already released also needs an entry in `en
 
 ### Patch catalogue
 
-136 patches in 112 groups, each measured against 9router 0.6.3. The table lists the families; every patch has its own `summary` and `why` in [`patches.toml`](patches.toml).
+135 patches in 111 groups, each measured against 9router 0.6.5. The table lists the families; every patch has its own `summary` and `why` in [`patches.toml`](patches.toml).
 
 | Family | What it covers | Examples |
 |--------|----------------|----------|
@@ -288,10 +288,12 @@ Upload both side by side to the hosting root (`https://phmyhu1710.dev/update/9ro
 Runtime properties of the executable:
 
 - **Zero install for recipients** — double-click, and it boots the dashboard on `127.0.0.1:20129` and opens the default browser.
-- **Source protection** — all 136 patches are AES-256-GCM encrypted into the binary at build time and decrypted in RAM only. Plaintext `patches.toml` is never unpacked to `%TEMP%`.
+- **Source protection** — all 135 patches are AES-256-GCM encrypted into the binary at build time and decrypted in RAM only. Plaintext `patches.toml` is never unpacked to `%TEMP%`.
 - **Headroom is optional** — boot waits at most 3 s for it and lets it finish starting in the background.
 
 ## Testing
+
+9router 0.6.5 scratch (2026-12-23, Patch Manager 2.2.28.2): **640 passed, 7 skipped, 1 deselected** with `n9r_scratch`, excluding `tests/test_e2e_binary.py`; `tests/test_launch_source.py` separately without the plugin: **15 passed**.
 
 9router 0.6.3 scratch (2026-12-16, Patch Manager 2.2.28): **634 passed, 4 skipped, 1 deselected** with `n9r_scratch`, excluding `tests/test_e2e_binary.py`. The plugin replaces `engine.install_dir`, so the executable lookup test fails under it. Run `tests/test_launch_source.py` separately without the plugin: **15 passed**, including that test.
 
@@ -324,7 +326,7 @@ config.py          update host, target 9router version, intervals
 console_ui.py      console rendering (spinner, progress, status line)
 engine.py          patch engine: scan / apply / revert, backups, node --check, migrations
 main.py            FastAPI dashboard (127.0.0.1:20129)
-patches.toml       136 patches / 112 groups (single source of truth)
+patches.toml       135 patches / 111 groups (single source of truth)
 self_update.py     self-update from version.json
 tray.py            system tray icon and menu
 updater.py         update pipeline + stack lifecycle (ports 20128 / 8787)
@@ -339,6 +341,10 @@ tools/             make_patches_blob.py (encrypter), export_patches.py (Node pan
 Backups live **outside** the repository (default `<repo-parent>/9router-backups/`). They are byte-exact snapshots used for rollback, never executed, and are kept out of the tree so that repo-wide security scanners do not flag them.
 
 ## What's new
+
+### 2.2.28.2
+
+- **Target 9router 0.6.5** — re-anchor 54 anchors for the new upstream build; `relay-strip-client-headers-cf` retired because upstream 0.6.5 strips hop-by-hop headers itself; `engine._MIGRATIONS` emptied for the new target; catalogue totals are 135 patches in 111 groups.
 
 ### 2.2.28.1
 

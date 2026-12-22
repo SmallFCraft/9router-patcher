@@ -159,7 +159,7 @@
 #   quick-answer) không đưa vào list chat. Chưa gửi request probe nào tới provider (account
 #   đang 429); nguồn là remote config chính thức của client. Có entry engine._MIGRATIONS thay
 #   mảng models cũ bằng mảng mới cho build đã vá r2.
-target_version = "0.6.3"
+target_version = "0.6.5"
 
 [[patch]]
 id = "connect-timeout-180s"
@@ -225,8 +225,8 @@ order = 10
 group = "nonstream-sse-retry"
 summary = "Nhả closure retry (execute stream:true) vào handler non-streaming"
 why = "chỉ caller (92500) có aY.execute; 5016 không tự fetch lại được"
-find = "let bd={provider:ay,model:az,body:a,stream:aT,translatedBody:ar,finalBody:ax,requestStartTime:aA,connectionId:U,apiKey:W,clientRawRequest:T,onRequestSuccess:R,pxpipe:a5,reqTag:aC,log:d},be="
-replace = "let bd={provider:ay,model:az,body:a,stream:aT,translatedBody:ar,finalBody:ax,requestStartTime:aA,connectionId:U,apiKey:W,clientRawRequest:T,onRequestSuccess:R,pxpipe:a5,reqTag:aC,log:d,retry:async()=>{let $s2=ba.signal;try{typeof AbortSignal.any==\"function\"&&($s2=AbortSignal.any([ba.signal,AbortSignal.timeout(30000)]))}catch{}try{let $e=await a6.execute({model:az,body:typeof ar==\"object\"&&ar?{...ar,stream:!0}:ar,stream:!0,credentials:c,providerSessionId:aB,clientTool:aY,signal:$s2,log:d,proxyOptions:bb,providerOverrides:aq});return $e&&$e.response||null}catch{return null}}},be="
+find = "let bn={provider:aD,model:aE,body:a,stream:aY,translatedBody:aw,finalBody:aC,requestStartTime:aF,connectionId:Y,apiKey:$,clientRawRequest:X,onRequestSuccess:V,pxpipe:bf,reqTag:aH,log:S},bo="
+replace = "let bn={provider:aD,model:aE,body:a,stream:aY,translatedBody:aw,finalBody:aC,requestStartTime:aF,connectionId:Y,apiKey:$,clientRawRequest:X,onRequestSuccess:V,pxpipe:bf,reqTag:aH,log:S,retry:async()=>{let $s2=bk.signal;try{typeof AbortSignal.any==\"function\"&&($s2=AbortSignal.any([bk.signal,AbortSignal.timeout(30000)]))}catch{}try{let $e=await bg.execute({model:aE,body:typeof aw==\"object\"&&aw?{...aw,stream:!0}:aw,stream:!0,credentials:c,providerSessionId:aG,clientTool:a4,signal:$s2,log:S,proxyOptions:bl,providerOverrides:au});return $e&&$e.response||null}catch{return null}}},bo="
 
 [[patch]]
 id = "nonstream-retry-aggregate"
@@ -339,8 +339,8 @@ order = 19
 group = "claude-tool-result"
 summary = "Gộp user message tool_result bị tách nhiều message về 1 message chuẩn Anthropic"
 why = "agentrouter.org thi thoảng 400 tool_use-without-tool_result trên history tool nhiều vòng; chuẩn hoá shape để qua mọi backend, không mất dữ liệu"
-find = 'return Array.isArray(a.messages)&&(a.messages=a.messages.filter(a=>"string"==typeof a.content?a.content.trim().length>0:!Array.isArray(a.content)||(a.content=a.content.filter(a=>!(a?.type===e.R4.TEXT&&!String(a.text??"").trim())&&!(a?.type===e.R4.THINKING&&!String(a.thinking??"").trim()&&!(i&&B(a.signature,c,b)))),a.content.length>0)),a.messages=G(a.messages,f)),a}function G(a,b)'
-replace = 'return Array.isArray(a.messages)&&(a.messages=a.messages.filter(a=>"string"==typeof a.content?a.content.trim().length>0:!Array.isArray(a.content)||(a.content=a.content.filter(a=>!(a?.type===e.R4.TEXT&&!String(a.text??"").trim())&&!(a?.type===e.R4.THINKING&&!String(a.thinking??"").trim()&&!(i&&B(a.signature,c,b)))),a.content.length>0)),a.messages=(()=>{if(!Array.isArray(a.messages))return a.messages;let $ms=a.messages;for(let $i=0;$i<$ms.length;$i++){let $m=$ms[$i];if(!$m||"assistant"!==$m.role||!Array.isArray($m.content))continue;let $tu=0;for(let $b of $m.content)if($b&&"tool_use"===$b.type)$tu++;if(!$tu)continue;let $j=$i+1,$merged=[];while($j<$ms.length&&$ms[$j]&&"user"===$ms[$j].role&&Array.isArray($ms[$j].content)){if(!$ms[$j].content.some($b=>$b&&("tool_result"===$b.type||"web_search_tool_result"===$b.type)))break;$merged.push($ms[$j]);$j++}if($merged.length>1){let $keep={role:"user",content:[]};for(let $u of $merged)for(let $b of $u.content)$keep.content.push($b);$ms.splice($i+1,$merged.length,$keep)}}return $ms})(),a.messages=G(a.messages,f)),a}function G(a,b)'
+find = "return Array.isArray(a.messages)&&(a.messages=a.messages.filter(a=>\"string\"==typeof a.content?a.content.trim().length>0:!Array.isArray(a.content)||(a.content=a.content.filter(a=>!(a?.type===e.R4.TEXT&&!String(a.text??\"\").trim())&&!(a?.type===e.R4.THINKING&&!String(a.thinking??\"\").trim()&&!(i&&D(a,d)))),a.content.length>0)),a.messages=I(a.messages,g)),a}function I(a,b)"
+replace = "return Array.isArray(a.messages)&&(a.messages=a.messages.filter(a=>\"string\"==typeof a.content?a.content.trim().length>0:!Array.isArray(a.content)||(a.content=a.content.filter(a=>!(a?.type===e.R4.TEXT&&!String(a.text??\"\").trim())&&!(a?.type===e.R4.THINKING&&!String(a.thinking??\"\").trim()&&!(i&&D(a,d)))),a.content.length>0)),a.messages=(()=>{if(!Array.isArray(a.messages))return a.messages;let $ms=a.messages;for(let $i=0;$i<$ms.length;$i++){let $m=$ms[$i];if(!$m||\"assistant\"!==$m.role||!Array.isArray($m.content))continue;let $tu=0;for(let $b of $m.content)if($b&&\"tool_use\"===$b.type)$tu++;if(!$tu)continue;let $j=$i+1,$merged=[];while($j<$ms.length&&$ms[$j]&&\"user\"===$ms[$j].role&&Array.isArray($ms[$j].content)){if(!$ms[$j].content.some($b=>$b&&(\"tool_result\"===$b.type||\"web_search_tool_result\"===$b.type)))break;$merged.push($ms[$j]);$j++}if($merged.length>1){let $keep={role:\"user\",content:[]};for(let $u of $merged)for(let $b of $u.content)$keep.content.push($b);$ms.splice($i+1,$merged.length,$keep)}}return $ms})(),a.messages=I(a.messages,g)),a}function I(a,b)"
 # P21-24: log-render-improve group — cosmetic reformat upstream console logs. Does not change
 # any router behavior (classifier, fallback, retry, lock, routing). Idempotent on already-patched
 # build (each find is contained inside its own replace when already-patched, engine sees `clean`).
@@ -373,8 +373,8 @@ id = "log-post-trim"
 order = 23
 summary = "POST line: trim provider UUID, model prefix, length cap"
 why = "▶ POST claude-opus-5 → anthropic-compatible-107f4d88-50a4-41bc-8a77-501c54955883/glm-5.3 · FMT: claude (passthrough) · STREAM · 221 MSG · 99 TOOL · THINK:max · ACC:Key 1 is 142 chars — wraps terminal width. Model name is the human hook; UUID is noise."
-find = "let b=T?.body?.model||`${ay}/${az}`,e=ar.messages?.length||ar.input?.length||ar.contents?.length||a.messages?.length||a.input?.length||0,f=ar.tools?.length||a.tools?.length||0,g=aZ?`FMT: ${aD} (passthrough)`:`FMT: ${aD}→${aL}`,i=\"grok-cli\"!==ay||(0,v.Au)(az)?d.fmtThink?.((0,h.sS)(ar)):null,j=c?.connectionName||c?.connectionId?.slice(0,8)||\"-\",k=[`POST ${b} → ${ay}/${az}`,g,aT?\"STREAM\":\"JSON\",`${e} MSG`];f&&k.push(`${f} TOOL`),i&&k.push(`THINK:${i}`),k.push(`ACC:${j}`),d.line(aC,\"▶\",k.join(\" \\xb7 \"))}"
-replace = "let b=T?.body?.model||`${az}`,e=ar.messages?.length||ar.input?.length||ar.contents?.length||a.messages?.length||a.input?.length||0,f=ar.tools?.length||a.tools?.length||0,g=aZ?`FMT: ${aD} (passthrough)`:`FMT: ${aD}→${aL}`,i=\"grok-cli\"!==ay||(0,v.Au)(az)?d.fmtThink?.((0,h.sS)(ar)):null,j=c?.connectionName||c?.connectionId?.slice(0,8)||\"-\",k=[`POST ${b} → ${az}`,g,aT?\"STREAM\":\"JSON\",`${e} MSG`];f&&k.push(`${f} TOOL`),i&&k.push(`THINK:${i}`),k.push(`ACC:${String(j).slice(0,8)}`),k[0]=k[0].slice(0,100),d.line(aC,\"▶\",k.join(\" \\xb7 \"))}"
+find = "let b=X?.body?.model||`${aD}/${aE}`,d=aw.messages?.length||aw.input?.length||aw.contents?.length||a.messages?.length||a.input?.length||0,e=aw.tools?.length||a.tools?.length||0,f=a5?`FMT: ${aI} (passthrough)`:`FMT: ${aI}→${aQ}`,g=\"grok-cli\"!==aD||(0,v.Au)(aE)?S.fmtThink?.((0,h.sS)(aw)):null,i=c?.connectionName||c?.connectionId?.slice(0,8)||\"-\",j=[`POST ${b} → ${aD}/${aE}`,f,aY?\"STREAM\":\"JSON\",`${d} MSG`];e&&j.push(`${e} TOOL`),g&&j.push(`THINK:${g}`),j.push(`ACC:${i}`),S.line(aH,\"▶\",j.join(\" \\xb7 \"))}"
+replace = "let b=X?.body?.model||`${aE}`,d=aw.messages?.length||aw.input?.length||aw.contents?.length||a.messages?.length||a.input?.length||0,e=aw.tools?.length||a.tools?.length||0,f=a5?`FMT: ${aI} (passthrough)`:`FMT: ${aI}→${aQ}`,g=\"grok-cli\"!==aD||(0,v.Au)(aE)?S.fmtThink?.((0,h.sS)(aw)):null,i=c?.connectionName||c?.connectionId?.slice(0,8)||\"-\",j=[`POST ${b} → ${aE}`,f,aY?\"STREAM\":\"JSON\",`${d} MSG`];e&&j.push(`${e} TOOL`),g&&j.push(`THINK:${g}`),j.push(`ACC:${String(i).slice(0,8)}`),j[0]=j[0].slice(0,100),S.line(aH,\"▶\",j.join(\" \\xb7 \"))}"
 
 # P24 — Drop COMBO "Model X succeeded" + "Model Y succeeded" duplicate lines.
 # Anchor: 8910.js `}}catch{}return g.info("COMBO",`Model ${e} succeeded`),f}` (0.5.99 là `if(b.ok)...`),
@@ -384,8 +384,8 @@ id = "log-combo-drop-succeeded"
 order = 24
 summary = "Drop COMBO succeeded lines (keep Trying / failed / all failed)"
 why = "Each success emits 'Model X succeeded' and parent 'Model Y succeeded' (two extra lines per request). DONE line already reports which model won. Keep Trying model and failed/trying-next lines since those surface fallback decisions."
-find = '}}catch{}return i.info("COMBO",`Model ${f} succeeded`),g}'
-replace = '}}catch{}return g}'
+find = "}}catch{}return i.info(\"COMBO\",`Model ${c} succeeded`),k}"
+replace = "}}catch{}return k}"
 
 # P25/P26 — MCP bridge spawn trên Windows. `spawn("npx")` không tìm được extension `.cmd`
 # (ENOENT); đổi sang `npx.cmd` lại làm Node ném đồng bộ EINVAL vì .cmd không executable trực tiếp.
@@ -428,8 +428,8 @@ id = "max-tokens-floor"
 order = 27
 summary = "Floor max_tokens<16 + strip reasoning_effort trên openai-compatible apiType=chat trước khi gửi upstream"
 why = "floor: gateway 400 max_tokens<16 (AgentRouter responses); strip: mapper thinking inject reasoning_effort cho mọi model gpt-6 trên openai-compatible-chat nhưng gateway chat chuẩn (codex.fosta.app) từ chối tham số → 400 + khoá account 5s"
-find = "let a6=(0,u.getExecutor)(ay),"
-replace = "if(ar)for(const $k of [\"max_tokens\",\"max_output_tokens\",\"max_completion_tokens\"])if(\"number\"==typeof ar[$k]&&ar[$k]<16)ar[$k]=16;if(ar&&ay&&String(ay).startsWith(\"openai-compatible-\")&&\"responses\"!==(0,e.jD)(ay,c))delete ar.reasoning_effort;let a6=(0,u.getExecutor)(ay),"
+find = "let bg=(0,u.getExecutor)(aD),"
+replace = "if(aw)for(const $k of [\"max_tokens\",\"max_output_tokens\",\"max_completion_tokens\"])if(\"number\"==typeof aw[$k]&&aw[$k]<16)aw[$k]=16;if(aw&&aD&&String(aD).startsWith(\"openai-compatible-\")&&\"responses\"!==(0,e.jD)(aD,c))delete aw.reasoning_effort;let bg=(0,u.getExecutor)(aD),"
 
 # P28 — re-merge tool_result messages AFTER headroom round-trip: headroom translates
 # Claude→OpenAI→compress→OpenAI→Claude; back-translate emits one user message per tool_result
@@ -443,8 +443,8 @@ id = "tool-result-remerge-post-headroom"
 order = 28
 summary = "Re-merge split tool_result user messages after headroom round-trip"
 why = "headroom Claude→OpenAI→Claude back-translate splits one user(2 tool_result) into N user msgs → agentrouter 400 tool_use-without-tool_result (log 18:50 2026-09-09); merge again post-headroom"
-find = "let a9=ar.messages?.length"
-replace = "if(ar&&Array.isArray(ar.messages)){let $ms2=ar.messages;for(let $i2=0;$i2<$ms2.length;$i2++){let $m2=$ms2[$i2];if(!$m2||\"assistant\"!==$m2.role||!Array.isArray($m2.content))continue;let $tu2=$m2.content.filter($b2=>$b2&&\"tool_use\"===$b2.type).length;if(!$tu2)continue;let $j2=$i2+1,$mg2=[];while($j2<$ms2.length&&$ms2[$j2]&&\"user\"===$ms2[$j2].role&&Array.isArray($ms2[$j2].content)){if(!$ms2[$j2].content.some($b2=>$b2&&(\"tool_result\"===$b2.type||\"web_search_tool_result\"===$b2.type)))break;$mg2.push($ms2[$j2]);$j2++}if($mg2.length>1){let $kp2={role:\"user\",content:[]};for(let $u2 of $mg2)for(let $b2 of $u2.content)$kp2.content.push($b2);$ms2.splice($i2+1,$mg2.length,$kp2)}}}let a9=ar.messages?.length"
+find = "let bj=aw.messages?.length"
+replace = "if(aw&&Array.isArray(aw.messages)){let $ms2=aw.messages;for(let $i2=0;$i2<$ms2.length;$i2++){let $m2=$ms2[$i2];if(!$m2||\"assistant\"!==$m2.role||!Array.isArray($m2.content))continue;let $tu2=$m2.content.filter($b2=>$b2&&\"tool_use\"===$b2.type).length;if(!$tu2)continue;let $j2=$i2+1,$mg2=[];while($j2<$ms2.length&&$ms2[$j2]&&\"user\"===$ms2[$j2].role&&Array.isArray($ms2[$j2].content)){if(!$ms2[$j2].content.some($b2=>$b2&&(\"tool_result\"===$b2.type||\"web_search_tool_result\"===$b2.type)))break;$mg2.push($ms2[$j2]);$j2++}if($mg2.length>1){let $kp2={role:\"user\",content:[]};for(let $u2 of $mg2)for(let $b2 of $u2.content)$kp2.content.push($b2);$ms2.splice($i2+1,$mg2.length,$kp2)}}}let bj=aw.messages?.length"
 
 # P29 — accept text/plain as SSE: some providers (agentrouter.org/glm-5.3) return valid SSE
 # body under content-type text/plain. The MIME guard blocks ANY non-SSE non-JSON response,
@@ -490,8 +490,8 @@ id = "responses-thinking-history-400"
 order = 31
 summary = "openai-responses + tool history → thinking:{type:disabled} (AgentRouter 400 thinking-replay)"
 why = "responses→claude translator không sinh thinking block, normalizer lại gate dummy-thinking sau thinking.type===\"enabled\" nên body không có thinking param; relay DeepSeek của agentrouter.org chạy thinking mặc định và 400 'content[].thinking must be passed back' cho mọi key"
-find = 'f.content=j,i&&!g&&c&&function(a,b,c,d){let f=b.thinking?.type;if("enabled"!==f&&"adaptive"!==f)return!1;let g=a.content.filter(a=>a.type===e.R4.TOOL_USE).map(a=>a.id),h=(0,n.jm)({toolUseIds:g,provider:c,model:b.model,connectionId:d});if(!h)return!1;let i=!1,j=0;for(let{toolUseId:b,blocks:c}of h){let d=a.content.findIndex((a,c)=>c>=j&&a.type===e.R4.TOOL_USE&&a.id===b);d<0||(a.content.splice(j,0,...c),j=d+c.length+1,i=i||c.length>0)}return i}(f,a,b,h)&&(g=!0),l&&!g&&c&&f.content.unshift(C(b,k))}}}}if(a.tools&&Array.isArray(a.tools)){'
-replace = 'f.content=j,i&&!g&&c&&function(a,b,c,d){let f=b.thinking?.type;if("enabled"!==f&&"adaptive"!==f)return!1;let g=a.content.filter(a=>a.type===e.R4.TOOL_USE).map(a=>a.id),h=(0,n.jm)({toolUseIds:g,provider:c,model:b.model,connectionId:d});if(!h)return!1;let i=!1,j=0;for(let{toolUseId:b,blocks:c}of h){let d=a.content.findIndex((a,c)=>c>=j&&a.type===e.R4.TOOL_USE&&a.id===b);d<0||(a.content.splice(j,0,...c),j=d+c.length+1,i=i||c.length>0)}return i}(f,a,b,h)&&(g=!0),l&&!g&&c&&f.content.unshift(C(b,k))}}}};(function(){try{if(!a||"string"!=typeof b)return;if(!b.startsWith("anthropic-compatible"))return;if(a.thinking||a.reasoning_effort||a.reasoning||a.output_config&&a.output_config.effort)return;if(!Array.isArray(a.messages))return;if(!a.messages.some($m=>$m&&"assistant"===$m.role&&Array.isArray($m.content)&&$m.content.some($x=>$x&&"tool_use"===$x.type)))return;a.thinking={type:"disabled"}}catch{}})();if(a.tools&&Array.isArray(a.tools)){'
+find = "d.content.unshift({type:e.R4.THINKING,thinking:\".\"})}}}}if(a.tools&&Array.isArray(a.tools)){"
+replace = "d.content.unshift({type:e.R4.THINKING,thinking:\".\"})}}}};(function(){try{if(!a||\"string\"!=typeof b)return;if(!b.startsWith(\"anthropic-compatible\"))return;if(a.thinking||a.reasoning_effort||a.reasoning||a.output_config&&a.output_config.effort)return;if(!Array.isArray(a.messages))return;if(!a.messages.some($m=>$m&&\"assistant\"===$m.role&&Array.isArray($m.content)&&$m.content.some($x=>$x&&\"tool_use\"===$x.type)))return;a.thinking={type:\"disabled\"}}catch{}})();if(a.tools&&Array.isArray(a.tools)){"
 
 # P33/P34 — openai-responses param 400 trên opencode.ai/zen/v1/responses (muse-spark-*).
 # Cả hai lỗi phát sinh trong CÙNG transformRequest của class K (chunks/318.js) — bước cuối
@@ -518,8 +518,8 @@ id = "opencode-responses-noeffort-minimal"
 order = 34
 summary = "reasoning effort none/off → minimal cho openai responses (chống 400 THINK:off)"
 why = "muse-spark chỉ nhận [minimal,low,medium,high,xhigh,max]; upstream chỉ down-clamp max/ultra nên 'none' lọt nguyên → 400 invalid_request_error param reasoning.effort"
-find = 'let f=O(a||b.model),g=(0,i.k)("opencode",f),h=e.toLowerCase().trim();('
-replace = 'let f=O(a||b.model),g=(0,i.k)("opencode",f),h=e.toLowerCase().trim();"none"!==h&&"off"!==h||(h="minimal"),('
+find = "let f=K(a||b.model),g=(0,i.k)(\"opencode\",f),h=e.toLowerCase().trim();("
+replace = "let f=K(a||b.model),g=(0,i.k)(\"opencode\",f),h=e.toLowerCase().trim();\"none\"!==h&&\"off\"!==h||(h=\"minimal\"),("
 
 # P35 — upstream openai-compatible trả SSE kiểu Claude (api.tntapi.io.vn).
 # Đo trực tiếp 2026-09-22: TỪNG request tới /v1/chat/completions → body kiểu
@@ -535,8 +535,8 @@ id = "upstream-claude-sse-passthrough"
 order = 35
 summary = "Upstream openai-compatible trả SSE kiểu Claude → passthrough thay vì drop (chống 502 rỗng)"
 why = "api.tntapi.io.vn /v1/chat/completions trả event: message_start/content_block_delta (không phải OpenAI choices[].delta); Y8 emit 0 byte → peek P16 thấy stream rỗng → 502 + khóa key dù upstream đã tính token"
-find = 'function at(a,b,c,d){if(b===a)return d&&c&&"object"==typeof c&&(d.streamToolCallIds||(d.streamToolCallIds=new Map),(0,o.RW)(c,d.streamToolCallIds)),[(0,j.HR)((0,i.F5)(c,d?.toolNameMap),d?.toolNameMap)];'
-replace = 'function at(a,b,c,d){if(b===a)return d&&c&&"object"==typeof c&&(d.streamToolCallIds||(d.streamToolCallIds=new Map),(0,o.RW)(c,d.streamToolCallIds)),[(0,j.HR)((0,i.F5)(c,d?.toolNameMap),d?.toolNameMap)];if("claude"===b&&c&&"string"==typeof c.type&&(c.type.startsWith("message_")||c.type.startsWith("content_block_")||"ping"===c.type))return[c];'
+find = "function aw(a,b,c,d){if(b===a)return d&&c&&\"object\"==typeof c&&(d.streamToolCallIds||(d.streamToolCallIds=new Map),(0,o.RW)(c,d.streamToolCallIds)),[(0,j.HR)((0,i.F5)(c,d?.toolNameMap),d?.toolNameMap)];"
+replace = "function aw(a,b,c,d){if(b===a)return d&&c&&\"object\"==typeof c&&(d.streamToolCallIds||(d.streamToolCallIds=new Map),(0,o.RW)(c,d.streamToolCallIds)),[(0,j.HR)((0,i.F5)(c,d?.toolNameMap),d?.toolNameMap)];if(\"claude\"===b&&c&&\"string\"==typeof c.type&&(c.type.startsWith(\"message_\")||c.type.startsWith(\"content_block_\")||\"ping\"===c.type))return[c];"
 
 [[patch]]
 id = "4xx-rotate-instead-of-abort"
@@ -571,8 +571,8 @@ id = "claude-tool-prefix-strip"
 order = 39
 summary = "Strip namespace prefix (vd default.Grep -> Grep) khỏi tool_use name nếu khớp tools[] thật"
 why = "Harness client vô tình ghi tool_use name có namespace (default.Grep/default.Bash/default.Read) vào history; Bedrock validate tool_use.name ∈ tools[] rất gắt và trả 400 Invalid tool use format trên mọi retry. Strip về tên chuẩn nếu tên sau dấu chấm có trong tools[]. Anchor tại điểm dispatch chung 8895.js vì nhánh passthrough KHÔNG đi qua normalizer 8499.js"
-find = "let ba=(0,k.jd)({onDisconnect:S,"
-replace = ";(function(){try{if(!ar||!Array.isArray(ar.tools)||!Array.isArray(ar.messages))return;let $T=new Set(ar.tools.map($t=>$t&&($t.name||$t.function&&$t.function.name)).filter(Boolean));for(let $m of ar.messages){if(!Array.isArray($m?.content))continue;for(let $b of $m.content){if($b&&\"tool_use\"===$b.type&&\"string\"==typeof $b.name&&!$T.has($b.name)){let $d=$b.name.indexOf(\".\");if($d>0){let $s=$b.name.slice($d+1);if($T.has($s))$b.name=$s}}}}}catch{}})();let ba=(0,k.jd)({onDisconnect:S,"
+find = "let bk=(0,k.jd)({onDisconnect:W,"
+replace = ";(function(){try{if(!aw||!Array.isArray(aw.tools)||!Array.isArray(aw.messages))return;let $T=new Set(aw.tools.map($t=>$t&&($t.name||$t.function&&$t.function.name)).filter(Boolean));for(let $m of aw.messages){if(!Array.isArray($m?.content))continue;for(let $b of $m.content){if($b&&\"tool_use\"===$b.type&&\"string\"==typeof $b.name&&!$T.has($b.name)){let $d=$b.name.indexOf(\".\");if($d>0){let $s=$b.name.slice($d+1);if($T.has($s))$b.name=$s}}}}}catch{}})();let bk=(0,k.jd)({onDisconnect:W,"
 
 [[patch]]
 id = "relay-strip-client-headers-deno"
@@ -599,29 +599,6 @@ find = 'const contentType = upstream.headers.get("content-type") || "";'
 replace = 'delete responseHeaders["content-encoding"];delete responseHeaders["Content-Encoding"];const contentType = upstream.headers.get("content-type") || "";'
 
 [[patch]]
-id = "relay-strip-client-headers-cf"
-order = 53
-summary = "Cloudflare relay: lọc header kết nối, giữ thông tin nguồn"
-why = "Không chuyển proxy credential/hop-by-hop header sang upstream. Giữ nguyên metadata nguồn và xác thực của request."
-find = '''newRequestInit.headers.delete("host");'''
-replace = "newRequestInit.headers.delete(\"host\");\n    for (const $h of [\"connection\", \"keep-alive\", \"proxy-authenticate\", \"proxy-authorization\", \"te\", \"trailer\", \"transfer-encoding\", \"upgrade\"]) newRequestInit.headers.delete($h);"
-
-# P43-P52: xoa proxy pool phai don ca tai nguyen da deploy tren Cloudflare/Vercel/Deno/Netlify.
-# Root cause: DELETE /api/proxy-pools/[id] chi chay DELETE FROM proxyPools. Credential
-# deploy (accountId/apiToken/vercelToken/denoToken/netlifyToken) truoc day chi song trong
-# React state cua dialog deploy, POST mot lan roi mat -> luc xoa khong con gi de goi API remote.
-# Cach lam: nhet credential + dinh danh tai nguyen vao object truyen cho ZO() khi deploy.
-# storeProxyPool() tach moi field ngoai {id,isActive,testStatus,createdAt,updatedAt} vao
-# cot `data` JSON nen KHONG can migrate schema (da do round-trip bang sqlite that).
-#   P43-P48 ghi credential (4 route deploy rieng). Netlify co them patch P47 tat SSO site.
-#   P43   createProxyPool() dung object TUONG MINH, khong spread `a`, nen phai noi rong
-#         o day; thieu no thi cac patch deploy-meta deu vo nghia (field bi nuot truoc khi vao DB).
-#   P47   Netlify tu dong ke thua team SSO khien site moi bi 401 Login Redirect; PATCH sso_login:false.
-#   P49   teardown remote truoc khi xoa local, best-effort: moi loi remote bi nuot trong
-#         try/catch cua $teardown nen khong bao gio chan viec xoa local.
-#   P50-P52 redact token khoi MOI response tra ve browser (list / detail / PUT echo).
-
-[[patch]]
 id = "proxy-pool-create-keeps-deploy-meta"
 order = 43
 summary = "createProxyPool giu lai deployMeta thay vi nuot mat"
@@ -642,8 +619,8 @@ id = "proxy-pool-vercel-deploy-meta"
 order = 45
 summary = "Luu vercelToken/projectId cua Vercel deployment vao proxy pool"
 why = "DELETE /v9/projects/{idOrName} doi bearer token. projectId uu tien hon projectName de khong phu thuoc viec user doi ten project sau nay."
-find = '''let n=await h(l,c),o=`https://${n.url}`,p=await (0,e.ZO)({name:i,proxyUrl:o,type:"vercel",noProxy:"",isActive:!0,strictProxy:!1});'''
-replace = '''let n=await h(l,c),o=`https://${n.url}`,p=await (0,e.ZO)({name:i,proxyUrl:o,type:"vercel",noProxy:"",isActive:!0,strictProxy:!1,deployMeta:{type:"vercel",vercelToken:c,projectId:m,projectName:i}});'''
+find = "n=`https://${m.url}`,o=await (0,e.ZO)({name:h,proxyUrl:n,type:\"vercel\",noProxy:\"\",isActive:!0,strictProxy:!1});"
+replace = "n=`https://${m.url}`,o=await (0,e.ZO)({name:h,proxyUrl:n,type:\"vercel\",noProxy:\"\",isActive:!0,strictProxy:!1,deployMeta:{type:\"vercel\",vercelToken:c,projectId:l,projectName:h}});"
 
 [[patch]]
 id = "proxy-pool-deno-deploy-meta"
@@ -658,16 +635,16 @@ id = "proxy-pool-netlify-sso-off"
 order = 47
 summary = "Netlify: giữ SSO, báo lỗi và lưu pool ở trạng thái tắt"
 why = "Không đổi quyền truy cập site. Giao diện sẵn có hiển thị lỗi 409; giữ site ID để quản lý hoặc xóa pool."
-find = "let v=await u.json(),w=v.id||v.site_id,x=v.ssl_url||v.url;if(!w||!x)return d.NextResponse.json({error:\"Netlify site created but no site URL returned\"},{status:502});"
-replace = "let v=await u.json(),w=v.id||v.site_id,x=v.ssl_url||v.url;if(!w||!x)return d.NextResponse.json({error:\"Netlify site created but no site URL returned\"},{status:502});if(v.sso_login===!0||v.sso_login!==!1&&v.account_sso_login===!0){await (0,e.ZO)({name:s,proxyUrl:`${String(x).replace(/\\/$/,\"\")}/.netlify/functions/relay`,type:\"netlify\",noProxy:\"\",isActive:!1,strictProxy:!1,deployMeta:{type:\"netlify\",netlifyToken:r,siteId:w,projectName:s}});return d.NextResponse.json({error:\"Netlify SSO is enabled. Protection was preserved and the relay pool was saved inactive.\"},{status:409})}"
+find = "let u=await t.json(),v=u.id||u.site_id,w=u.ssl_url||u.url;if(!v||!w)return d.NextResponse.json({error:\"Netlify site created but no site URL returned\"},{status:502});"
+replace = "let u=await t.json(),v=u.id||u.site_id,w=u.ssl_url||u.url;if(!v||!w)return d.NextResponse.json({error:\"Netlify site created but no site URL returned\"},{status:502});if(u.sso_login===!0||u.sso_login!==!1&&u.account_sso_login===!0){await (0,e.ZO)({name:r,proxyUrl:`${String(w).replace(/\\/$/,\"\")}/.netlify/functions/relay`,type:\"netlify\",noProxy:\"\",isActive:!1,strictProxy:!1,deployMeta:{type:\"netlify\",netlifyToken:q,siteId:v,projectName:r}});return d.NextResponse.json({error:\"Netlify SSO is enabled. Protection was preserved and the relay pool was saved inactive.\"},{status:409})}"
 
 [[patch]]
 id = "proxy-pool-netlify-deploy-meta"
 order = 48
 summary = "Luu netlifyToken/siteId cua Netlify site vao proxy pool"
 why = "DELETE /api/v1/sites/{site_id} can bearer token va siteId de xoa site tren Netlify khi user xoa proxy pool."
-find = '''let H=`${String(x||"").replace(/\/$/,"")}/.netlify/functions/relay`,I=await (0,e.ZO)({name:s,proxyUrl:H,type:"netlify",noProxy:"",isActive:!0,strictProxy:!1});'''
-replace = '''let H=`${String(x||"").replace(/\/$/,"")}/.netlify/functions/relay`,I=await (0,e.ZO)({name:s,proxyUrl:H,type:"netlify",noProxy:"",isActive:!0,strictProxy:!1,deployMeta:{type:"netlify",netlifyToken:r,siteId:w,projectName:s}});'''
+find = "let G=`${String(w||\"\").replace(/\\/$/,\"\")}/.netlify/functions/relay`,H=await (0,e.ZO)({name:r,proxyUrl:G,type:\"netlify\",noProxy:\"\",isActive:!0,strictProxy:!1});"
+replace = "let G=`${String(w||\"\").replace(/\\/$/,\"\")}/.netlify/functions/relay`,H=await (0,e.ZO)({name:r,proxyUrl:G,type:\"netlify\",noProxy:\"\",isActive:!0,strictProxy:!1,deployMeta:{type:\"netlify\",netlifyToken:q,siteId:w,projectName:r}});"
 
 [[patch]]
 id = "proxy-pool-remote-teardown-on-delete"
@@ -716,8 +693,8 @@ id = "openai-content-text-blocks-flatten"
 order = 53
 summary = "Flatten content dang mang text blocks thanh string don cho request OpenAI-format (tranh 422 Devora/DeepSeek)"
 why = "Devora deepseek-v4.1-flash va mot so provider openai-compatible tu choi (422 upstream_rejected_request) khi message content la mang text blocks thay vi string. Hop nhat text blocks thanh string neu tat ca block deu la text, giu nguyen array neu co image_url."
-find = "let bc=aL;try{let a=await a6.execute({"
-replace = "(function(){try{if(ar&&Array.isArray(ar.messages)&&(\"openai\"===a$||!a$)){for(let $m of ar.messages){if($m&&Array.isArray($m.content)){let $all=$m.content.every($b=>$b&&(\"string\"==typeof $b||\"text\"===$b.type||(\"string\"==typeof $b.text&&!$b.type)));if($all){$m.content=$m.content.map($b=>\"string\"==typeof $b?$b:$b.text||\"\").join(\"\\n\\n\")}}}}}catch(e){}})();let bc=aL;try{let a=await a6.execute({"
+find = "let bm=aQ;try{let a=await bg.execute({"
+replace = "(function(){try{if(aw&&Array.isArray(aw.messages)&&(\"openai\"===a$||!a$)){for(let $m of aw.messages){if($m&&Array.isArray($m.content)){let $all=$m.content.every($b=>$b&&(\"string\"==typeof $b||\"text\"===$b.type||(\"string\"==typeof $b.text&&!$b.type)));if($all){$m.content=$m.content.map($b=>\"string\"==typeof $b?$b:$b.text||\"\").join(\"\\n\\n\")}}}}}catch(d){}})();let bm=aQ;try{let a=await bg.execute({"
 
 # P54 - opencode free transport thieu thinkingFormat -> fallback nham "zai" -> 400 unknown field thinking.
 # Do 2026-10-17 tren 0.5.104, repro that:
@@ -772,8 +749,8 @@ order = 56
 defines = "$9rKilo"
 summary = "Combos picker hien them free models cua Kilo (fetch free-models API, dedupe theo value)"
 why = "Trang provider detail fetch live /api/providers/kilo/free-models nen list model Kilo dong du; bang combos chi build tu static registry 8 model trong 5497-*.js (module 28011 ModelSelectModal) nen thieu toan bo model :free (minimax/minimax-m3.1-flash:free...). Patch them state $9rKilo + fetch khi mo modal, merge vao nhanh passthroughModels cua provider kilocode voi dedupe theo value (kc/<id>) - khong ghi DB, khong trung lap voi trang provider. GO KHI UPSTREAM TU FIX: picker doc them endpoint free-models hoac registry dong -> go patch."
-find = "[V,G]=(0,m.useState)([]),[B,J]=(0,m.useState)({}),H="
-replace = "[V,G]=(0,m.useState)([]),[B,J]=(0,m.useState)({}),[$9rKilo,$9rSetKilo]=(0,m.useState)([]),H="
+find = "[V,B]=(0,m.useState)([]),[G,J]=(0,m.useState)({});"
+replace = "[V,B]=(0,m.useState)([]),[G,J]=(0,m.useState)({}),[$9rKilo,$9rSetKilo]=(0,m.useState)([]);"
 
 [[patch]]
 id = "combos-picker-kilo-free-fetch"
@@ -781,8 +758,8 @@ order = 57
 group = "combos-picker-kilo-free-models"
 summary = "Fetch free-models cua Kilo khi mo modal picker"
 why = "Picker khong goi endpoint nay o bat ky dau (chi trang provider detail goi); thieu fetch thi $9rKilo luon rong va buoc merge khong co gi de them."
-find = "console.error(\"Error fetching custom models:\",e),G([])}};(0,m.useEffect)(()=>{e&&ec()},[e]);"
-replace = "console.error(\"Error fetching custom models:\",e),G([])}};(0,m.useEffect)(()=>{if(!e)return;(async()=>{try{let t=await fetch(\"/api/providers/kilo/free-models\",{cache:\"no-store\"});if(!t.ok)return;let a=await t.json();$9rSetKilo(Array.isArray(a.models)?a.models:[])}catch{}})()},[e]);(0,m.useEffect)(()=>{e&&ec()},[e]);"
+find = "console.error(\"Error fetching custom models:\",e),B([])}})()},[e]),"
+replace = "console.error(\"Error fetching custom models:\",e),B([])}})()},[e]),(0,m.useEffect)(()=>{if(!e)return;(async()=>{try{let t=await fetch(\"/api/providers/kilo/free-models\",{cache:\"no-store\"});if(!t.ok)return;let a=await t.json();$9rSetKilo(Array.isArray(a.models)?a.models:[])}catch{}})()},[e]),"
 
 [[patch]]
 id = "combos-picker-kilo-free-merge"
@@ -790,8 +767,8 @@ order = 58
 group = "combos-picker-kilo-free-models"
 summary = "Merge free models vao nhanh passthrough cua kilocode, dedupe theo value"
 why = "Nhanh passthroughModels dung chung cho moi provider co co nay; guard theo ten provider de chi kilocode nhan free list. Dedupe bang Set tren value (kc/<id>) nen custom model hoac alias cung tro toi model do khong sinh dong thu hai."
-find = "o=[...e,...t.filter(t=>!e.some(e=>e.value===t.value)),...s]}"
-replace = "o=[...e,...t.filter(t=>!e.some(e=>e.value===t.value)),...s];if(\"kilocode\"===i){let $9rSeen=new Set(o.map(e=>e.value)),$9rAdd=$9rKilo.map(e=>({id:e.id,name:e.name||e.id,value:`${r}/${e.id}`,kind:\"llm\"})).filter(e=>e.value&&!$9rSeen.has(e.value));o=[...o,...$9rAdd]}}"
+find = "s=[...e,...t.filter(t=>!e.some(e=>e.value===t.value)),...i]}"
+replace = "s=[...e,...t.filter(t=>!e.some(e=>e.value===t.value)),...i];if(\"kilocode\"===i){let $9rSeen=new Set(s.map(e=>e.value)),$9rAdd=$9rKilo.map(e=>({id:e.id,name:e.name||e.id,value:`${a}/${e.id}`,kind:\"llm\"})).filter(e=>e.value&&!$9rSeen.has(e.value));s=[...s,...$9rAdd]}}"
 
 [[patch]]
 id = "combos-picker-kilo-free-deps"
@@ -799,22 +776,22 @@ order = 59
 group = "combos-picker-kilo-free-models"
 summary = "Them $9rKilo vao deps cua memo ed de re-render khi free models ve"
 why = "useMemo ed chi tinh lai khi deps doi; free models ve sau lan render dau (async), thieu $9rKilo trong deps thi danh sach khong cap nhat cho den khi user doi filter."
-find = "},[D,p,em,L,V,B,h,E,M,en,ea,ei,er,es,eo]"
-replace = "},[D,p,em,L,V,B,h,E,M,en,ea,ei,er,es,eo,$9rKilo]"
+find = "},[D,p,H,L,V,G,h,M,E,P])"
+replace = "},[D,p,H,L,V,G,h,M,E,P,$9rKilo])"
 [[patch]]
 id = "provider-suggested-free-dedupe"
 order = 60
 summary = "Suggested free models (provider page) khong list lai model da co trong Available"
 why = "Bug upstream 0.5.104: bo loc suggested chi tru static registry (tw) ma quen danh sach free models fetch live (eQ) dang hien ben tren -> moi model free xuat hien 2 lan: 1 o Available Models, 1 o hang Suggested free models bam vao de add them. Fix 1 dong: them eQ vao Set loai tru. GO KHI UPSTREAM TU FIX: upstream them eQ vao bo loc -> go patch."
-find = 't=new Set(tA.map(e=>e.id))'
-replace = 't=new Set([...tA,...e1].map(e=>e.id))'
+find = "t=new Set(tM.map(e=>e.id))"
+replace = "t=new Set([...tM,...e1].map(e=>e.id))"
 [[patch]]
 id = "provider-custom-vs-free-dedupe"
 order = 61
 summary = "Trung lap free model taiAvailable khi cung ton tai lam custom model (builtInModels thieu eG)"
 why = "Bug upstream 0.5.104 chuoi 2: ham $ loc custom/alias theo builtInModels nhung chi truyen tw (8 model static). Khi mot free model (vd nvidia/nemotron-3-ultra-550b-a55b:free) duoc bam add o Suggested -> no thanh customModel, nhung eQ van chua no bang id giong het -> render Available xuat HAI the: the custom (o.map) va the free (r.map vi $ khong biet eQ da co no). Fix: truyen builtInModels=[...tw,...eQ] de ham $ loai custom trung voi free list. Patch 60 chi lo suggested hang duoi; patch nay lo duplicate trong Available. GO KHI UPSTREAM TU FIX: upstream truyen eQ vao builtInModels -> go patch."
-find = 'builtInModels:tA,type:"llm"'
-replace = 'builtInModels:[...tA,...e1],type:"llm"'
+find = "builtInModels:tM,type:\"llm\""
+replace = "builtInModels:[...tM,...e1],type:\"llm\""
 
 [[patch]]
 id = "openai-compatible-agentrouter-ua-executor"
@@ -836,16 +813,16 @@ id = "responses-incomplete-as-error"
 order = 64
 summary = "Responses: giữ status/code của error/response.failed qua converter; response.incomplete vẫn không khoá account"
 why = "2026-12-16, offline: response.failed with message 'Upstream request failed', status 429 and code rate_limit_exceeded became only [Error] text, so the gate incorrectly classified it as 502. Preserve a validated HTTP status and a bounded machine-readable code in the existing sentinel; the gate strips these tags before reporting the error. The original response.incomplete sentinel remains unchanged because output-budget exhaustion is not an account failure."
-find = 'if("error"===c||"response.failed"===c){if(b.finishReasonSent)return null;let a=d.error||d.response?.error;return a?(b.error=a,b.finishReasonSent=!0,(0,f.k)({id:b.chatId||`chatcmpl-${Date.now()}`,created:b.created||Math.floor(Date.now()/1e3),model:b.model||j.rP},{content:`[Error] ${a.message||JSON.stringify(a)}`},j.bC.STOP)):null}'
-replace = 'if("error"===c||"response.failed"===c){if(b.finishReasonSent)return null;let a=d.error||d.response?.error;return a?(b.error=a,b.finishReasonSent=!0,(0,f.k)({id:b.chatId||`chatcmpl-${Date.now()}`,created:b.created||Math.floor(Date.now()/1e3),model:b.model||j.rP},{content:`[Error] ${a.message||JSON.stringify(a)}${Number.isInteger(a.status??a.status_code)&&(a.status??a.status_code)>=400&&(a.status??a.status_code)<=599?` [9r-status=${a.status??a.status_code}]`:""}${typeof a.code==="string"&&/^[A-Za-z0-9_.:-]{1,128}$/.test(a.code)?` [9r-code=${a.code}]`:""}`},j.bC.STOP)):null}if("response.incomplete"===c){if(b.finishReasonSent)return null;let $rs=d.response||{};b.finishReasonSent=!0;return(0,f.k)({id:b.chatId||`chatcmpl-${Date.now()}`,created:b.created||Math.floor(Date.now()/1e3),model:b.model||j.rP},{content:"[Error] upstream incomplete"+($rs.incomplete_details?": "+JSON.stringify($rs.incomplete_details):"")},j.bC.STOP)}'
+find = "if(\"error\"===c||\"response.failed\"===c){if(b.finishReasonSent)return null;let a=d.error||d.response?.error;return a?(b.error=a,b.finishReasonSent=!0,(0,f.k)({id:b.chatId||`chatcmpl-${Date.now()}`,created:b.created||Math.floor(Date.now()/1e3),model:b.model||k.rP},{content:`[Error] ${a.message||JSON.stringify(a)}`},k.bC.STOP)):null}"
+replace = "if(\"error\"===c||\"response.failed\"===c){if(b.finishReasonSent)return null;let a=d.error||d.response?.error;return a?(b.error=a,b.finishReasonSent=!0,(0,f.k)({id:b.chatId||`chatcmpl-${Date.now()}`,created:b.created||Math.floor(Date.now()/1e3),model:b.model||k.rP},{content:`[Error] ${a.message||JSON.stringify(a)}${Number.isInteger(a.status??a.status_code)&&(a.status??a.status_code)>=400&&(a.status??a.status_code)<=599?` [9r-status=${a.status??a.status_code}]`:\"\"}${typeof a.code===\"string\"&&/^[A-Za-z0-9_.:-]{1,128}$/.test(a.code)?` [9r-code=${a.code}]`:\"\"}`},k.bC.STOP)):null}if(\"response.incomplete\"===c){if(b.finishReasonSent)return null;let $rs=d.response||{};b.finishReasonSent=!0;return(0,f.k)({id:b.chatId||`chatcmpl-${Date.now()}`,created:b.created||Math.floor(Date.now()/1e3),model:b.model||k.rP},{content:\"[Error] upstream incomplete\"+($rs.incomplete_details?\": \"+JSON.stringify($rs.incomplete_details):\"\")},k.bC.STOP)}"
 
 [[patch]]
 id = "openai-compatible-agentrouter-ua-models"
 order = 63
 summary = "AgentRouter models: kiểm tra origin và chuyển tiếp User-Agent thật"
 why = "Không nhận tên miền khớp chuỗi con, không tự sinh danh tính client hay theo redirect."
-find = 'e=await fetch(b,{method:"GET",headers:{"Content-Type":"application/json",Authorization:`Bearer ${c.apiKey}`}})'
-replace = "e=await fetch(b,{method:\"GET\",redirect:\"error\",headers:{\"Content-Type\":\"application/json\",...(()=>{let $v=arguments[0]?.headers?.get?.(\"user-agent\"),$base=c.providerSpecificData?.baseUrl;return URL.canParse(b)&&URL.canParse($base)&&new URL(b).protocol===\"https:\"&&new URL(b).origin===new URL($base).origin&&new URL(b).origin===\"https://agentrouter.org\"&&typeof $v===\"string\"&&$v.trim()&&$v.length<=512&&!/[^\\x20-\\x7e]/.test($v)?{\"User-Agent\":$v}:{}})(),Authorization:`Bearer ${c.apiKey}`}})"
+find = "c=await fetch(b,{method:\"GET\",headers:{\"Content-Type\":\"application/json\",Authorization:`Bearer ${j.apiKey}`}})"
+replace = "c=await fetch(b,{method:\"GET\",redirect:\"error\",headers:{\"Content-Type\":\"application/json\",...(()=>{let $v=arguments[0]?.headers?.get?.(\"user-agent\"),$base=j.providerSpecificData?.baseUrl;return URL.canParse(b)&&URL.canParse($base)&&new URL(b).protocol===\"https:\"&&new URL(b).origin===new URL($base).origin&&new URL(b).origin===\"https://agentrouter.org\"&&typeof $v===\"string\"&&$v.trim()&&$v.length<=512&&!/[^\\x20-\\x7e]/.test($v)?{\"User-Agent\":$v}:{}})(),Authorization:`Bearer ${j.apiKey}`}})"
 
 # P65-P67: workbuddy-realm — codebuddy-intl bi Tencent chan 403 code 11128
 # "request illegal / channel verification" (do 2026-10-23 ngay tren may). 9router gia
@@ -874,8 +851,8 @@ id = "workbuddy-provider-def"
 order = 70
 summary = "Đăng ký WorkBuddy (wb) trong realm riêng"
 why = "WorkBuddy dùng origin, xác thực và quota riêng, không giả danh CodeBuddy."
-find = "features:{usage:!0,usageApikey:!0}},{id:\"zed\",priority:999,alias:\"zd\""
-replace = "features:{usage:!0,usageApikey:!0}},{id:\"workbuddy\",alias:\"wb\",uiAlias:\"wb\",hidden:!1,priority:91,display:{name:\"WorkBuddy\",icon:\"smart_toy\",color:\"#01C886\",website:\"https://www.workbuddy.ai\",notice:{signupUrl:\"https://www.workbuddy.ai\"}},category:\"oauth\",authModes:[\"oauth\",\"apikey\"],hasOAuth:!0,transport:{baseUrl:\"https://www.workbuddy.ai/v2/chat/completions\",forceStream:!0,thinkingFormat:\"openai\",auth:{combined:!0,header:\"Authorization\",scheme:\"bearer\"},usage:{url:\"https://www.workbuddy.ai/v2/billing/meter/get-user-resource\"}},models:[{id:\"auto\",name:\"Fast\"},{id:\"max-model\",name:\"Max\"},{id:\"hy4std\",name:\"Hy4\"},{id:\"hy4flash\",name:\"Hy4-Flash\"},{id:\"hy4flash-free\",name:\"Hy4-Flash-Free\"},{id:\"deepseek-v4.1-flash-sg\",name:\"Deepseek-V4.1-Flash-SG\"},{id:\"deepseek-v4.1-flash\",name:\"Deepseek-V4.1-Flash\"},{id:\"gpt-6.3-astra\",name:\"GPT-6.3-Astra\"},{id:\"gpt-6.2-astra\",name:\"GPT-6.2-Astra\"},{id:\"gpt-6-astra\",name:\"GPT-6-Astra\"},{id:\"gpt-6.2-sol\",name:\"GPT-6.2-Sol\"},{id:\"gpt-6.1-sol\",name:\"GPT-6.1-Sol\"},{id:\"gpt-6-sol\",name:\"GPT-6-Sol\"},{id:\"gpt-6.1-terra\",name:\"GPT-6.1-Terra\"},{id:\"gpt-6-luna\",name:\"GPT-6-Luna\"},{id:\"gpt-5.6-sol\",name:\"GPT-5.6-Sol\"},{id:\"gpt-5.6-terra\",name:\"GPT-5.6-Terra\"},{id:\"gpt-5.6-luna\",name:\"GPT-5.6-Luna\"},{id:\"grok-4.7\",name:\"Grok-4.7\"},{id:\"gemini-3.8-flash\",name:\"Gemini-3.8-Flash\"},{id:\"gemini-4-hydrogen\",name:\"Gemini-4-Hydrogen\"},{id:\"gemini-4-argon\",name:\"Gemini-4-Argon\"},{id:\"glm-5.4\",name:\"GLM-5.4\"},{id:\"glm-5.3\",name:\"GLM-5.3\"},{id:\"glm-5.3-flash\",name:\"GLM-5.3-Flash\"},{id:\"kimi-k3.1-pro\",name:\"Kimi-K3.1-Pro\"},{id:\"kimi-k3.1-pro-highspeed\",name:\"Kimi-K3.1-Pro-Highspeed\"},{id:\"kimi-k3\",name:\"Kimi-K3\"},{id:\"minimax-m4\",name:\"MiniMax-M4\"},{id:\"minimax-m3.1-flash\",name:\"MiniMax-M3.1-Flash\"},{id:\"step-5\",name:\"Step-5\"}],oauth:{baseUrl:\"https://www.workbuddy.ai\",refreshUrl:\"https://www.workbuddy.ai/v2/plugin/auth/token/refresh\"},features:{usage:!0,usageApikey:!0}},{id:\"zed\",priority:999,alias:\"zd\""
+find = "{id:\"zed\",priority:999,alias:\"zd\""
+replace = "{id:\"workbuddy\",alias:\"wb\",uiAlias:\"wb\",hidden:!1,priority:91,display:{name:\"WorkBuddy\",icon:\"smart_toy\",color:\"#01C886\",website:\"https://www.workbuddy.ai\",notice:{signupUrl:\"https://www.workbuddy.ai\"}},category:\"oauth\",authModes:[\"oauth\",\"apikey\"],hasOAuth:!0,transport:{baseUrl:\"https://www.workbuddy.ai/v2/chat/completions\",forceStream:!0,thinkingFormat:\"openai\",auth:{combined:!0,header:\"Authorization\",scheme:\"bearer\"},usage:{url:\"https://www.workbuddy.ai/v2/billing/meter/get-user-resource\"}},models:[{id:\"auto\",name:\"Fast\"},{id:\"max-model\",name:\"Max\"},{id:\"hy4std\",name:\"Hy4\"},{id:\"hy4flash\",name:\"Hy4-Flash\"},{id:\"hy4flash-free\",name:\"Hy4-Flash-Free\"},{id:\"deepseek-v4.1-flash-sg\",name:\"Deepseek-V4.1-Flash-SG\"},{id:\"deepseek-v4.1-flash\",name:\"Deepseek-V4.1-Flash\"},{id:\"gpt-6.3-astra\",name:\"GPT-6.3-Astra\"},{id:\"gpt-6.2-astra\",name:\"GPT-6.2-Astra\"},{id:\"gpt-6-astra\",name:\"GPT-6-Astra\"},{id:\"gpt-6.2-sol\",name:\"GPT-6.2-Sol\"},{id:\"gpt-6.1-sol\",name:\"GPT-6.1-Sol\"},{id:\"gpt-6-sol\",name:\"GPT-6-Sol\"},{id:\"gpt-6.1-terra\",name:\"GPT-6.1-Terra\"},{id:\"gpt-6-luna\",name:\"GPT-6-Luna\"},{id:\"gpt-5.6-sol\",name:\"GPT-5.6-Sol\"},{id:\"gpt-5.6-terra\",name:\"GPT-5.6-Terra\"},{id:\"gpt-5.6-luna\",name:\"GPT-5.6-Luna\"},{id:\"grok-4.7\",name:\"Grok-4.7\"},{id:\"gemini-3.8-flash\",name:\"Gemini-3.8-Flash\"},{id:\"gemini-4-hydrogen\",name:\"Gemini-4-Hydrogen\"},{id:\"gemini-4-argon\",name:\"Gemini-4-Argon\"},{id:\"glm-5.4\",name:\"GLM-5.4\"},{id:\"glm-5.3\",name:\"GLM-5.3\"},{id:\"glm-5.3-flash\",name:\"GLM-5.3-Flash\"},{id:\"kimi-k3.1-pro\",name:\"Kimi-K3.1-Pro\"},{id:\"kimi-k3.1-pro-highspeed\",name:\"Kimi-K3.1-Pro-Highspeed\"},{id:\"kimi-k3\",name:\"Kimi-K3\"},{id:\"minimax-m4\",name:\"MiniMax-M4\"},{id:\"minimax-m3.1-flash\",name:\"MiniMax-M3.1-Flash\"},{id:\"step-5\",name:\"Step-5\"}],oauth:{baseUrl:\"https://www.workbuddy.ai\",refreshUrl:\"https://www.workbuddy.ai/v2/plugin/auth/token/refresh\"},features:{usage:!0,usageApikey:!0}},{id:\"zed\",priority:999,alias:\"zd\""
 
 [[patch]]
 id = "workbuddy-executor"
@@ -915,8 +892,8 @@ order = 74
 group = "workbuddy-refresh"
 summary = "Đăng ký refresh token cho WorkBuddy, tách khỏi CodeBuddy Intl"
 why = "Handler WorkBuddy phải được áp và gỡ cùng dispatcher, không dùng hàm refresh của CodeBuddy."
-find = '"codebuddy-intl":(a,b)=>y(a.refreshToken,b),'
-replace = '"codebuddy-intl":(a,b)=>y(a.refreshToken,b),"workbuddy":(a,b)=>$9rRefreshWorkbuddy(a.refreshToken,b),'
+find = "},b):null})(a.refreshToken,b),trae:(a,b)=>"
+replace = "},b):null})(a.refreshToken,b),\"workbuddy\":(a,b)=>$9rRefreshWorkbuddy(a.refreshToken,b),trae:(a,b)=>"
 
 [[patch]]
 id = "workbuddy-ui-whitelist"
@@ -931,8 +908,8 @@ id = "workbuddy-quota"
 order = 76
 summary = "Đăng ký quota WorkBuddy bằng cấu hình usage của chính provider"
 why = "Handler N chọn URL/headers từ provider ID. Wrapper P hard-code codebuddy-intl, nên alias workbuddy qua P gửi credential sai endpoint."
-find = '"codebuddy-intl":a=>P(a.accessToken,a.apiKey,a.providerSpecificData,a.proxyOptions),'
-replace = '"codebuddy-intl":a=>P(a.accessToken,a.apiKey,a.providerSpecificData,a.proxyOptions),"workbuddy":a=>N("workbuddy",a.accessToken,a.apiKey,a.providerSpecificData,a.proxyOptions),'
+find = "\"codebuddy-intl\":a=>(async function(a,b,c,d=null){return I(\"codebuddy-intl\",a,b,c,d)})(a.accessToken,a.apiKey,a.providerSpecificData,a.proxyOptions),"
+replace = "\"codebuddy-intl\":a=>(async function(a,b,c,d=null){return I(\"codebuddy-intl\",a,b,c,d)})(a.accessToken,a.apiKey,a.providerSpecificData,a.proxyOptions),\"workbuddy\":a=>(async function(a,b,c,d=null){return I(\"workbuddy\",a,b,c,d)})(a.accessToken,a.apiKey,a.providerSpecificData,a.proxyOptions),"
 
 [[patch]]
 id = "workbuddy-quota-refresh-dispatch"
@@ -965,8 +942,8 @@ group = "workbuddy-refresh"
 defines = "$9rRefreshWorkbuddy"
 summary = "Refresh token WorkBuddy chỉ trên endpoint của WorkBuddy"
 why = "Giữ nguyên handler CodeBuddy. WorkBuddy có refresh token riêng; từ chối URL sai và redirect trước khi token có thể đi sang realm khác."
-find = 'async function y(a,b){return a?(0,g.A)("codebuddy-intl",a,async()=>{let c=d.sr["codebuddy-intl"]||{},e=await fetch(c.refreshUrl,{method:"POST",headers:{"Content-Type":"application/json",Accept:"application/json","User-Agent":c.userAgent,"X-Requested-With":"XMLHttpRequest","X-Domain":"www.codebuddy.ai","X-Refresh-Token":a,"X-Auth-Refresh-Source":"plugin","X-Product":"SaaS"},body:"{}"});'
-replace = 'async function $9rRefreshWorkbuddy($token,$log){let $url=d.sr.workbuddy?.refreshUrl;if(!$token||$url!=="https://www.workbuddy.ai/v2/plugin/auth/token/refresh")return null;return(0,g.A)("workbuddy",$token,async()=>{let $res=await fetch($url,{method:"POST",redirect:"error",headers:{"Content-Type":"application/json",Accept:"application/json","X-Refresh-Token":$token},body:"{}"});if(!$res.ok)return null;let $payload=await $res.json(),$data=$payload?.data;return $payload?.code===0&&$data?.accessToken?{accessToken:$data.accessToken,refreshToken:$data.refreshToken||$token,expiresIn:$data.expiresIn}:null},$log)}async function y(a,b){return a?(0,g.A)("codebuddy-intl",a,async()=>{let c=d.sr["codebuddy-intl"]||{},e=await fetch(c.refreshUrl,{method:"POST",headers:{"Content-Type":"application/json",Accept:"application/json","User-Agent":c.userAgent,"X-Requested-With":"XMLHttpRequest","X-Domain":"www.codebuddy.ai","X-Refresh-Token":a,"X-Auth-Refresh-Source":"plugin","X-Product":"SaaS"},body:"{}"});'
+find = "return null}},b):null}let "
+replace = "return null}},b):null}async function $9rRefreshWorkbuddy($token,$log){let $url=d.sr.workbuddy?.refreshUrl;if(!$token||$url!==\"https://www.workbuddy.ai/v2/plugin/auth/token/refresh\")return null;return(0,g.A)(\"workbuddy\",$token,async()=>{let $res=await fetch($url,{method:\"POST\",redirect:\"error\",headers:{\"Content-Type\":\"application/json\",Accept:\"application/json\",\"X-Refresh-Token\":$token},body:\"{}\"});if(!$res.ok)return null;let $payload=await $res.json(),$data=$payload?.data;return $payload?.code===0&&$data?.accessToken?{accessToken:$data.accessToken,refreshToken:$data.refreshToken||$token,expiresIn:$data.expiresIn}:null},$log)}let "
 
 [[patch]]
 id = "workbuddy-icon"
@@ -1068,8 +1045,8 @@ id = "responses-tool-image-blocks"
 order = 87
 summary = "Converter responses→openai: tool_result output array chứa input_image -> image block thay vì JSON.stringify"
 why = "Screenshot Android Studio qua /v1/responses bị 400 prompt is too long: converter stringify list [input_text,input_image(1.62MB dataURL)] thành text -> glm đếm base64 ~400K token. Map sang image_url block (chuẩn openai chat) — wb nhận trực tiếp; anthropic-compat qua converter openai→claude đổi thành image base64 (nhánh x4.IMAGE_URL có sẵn)."
-find = 'e.messages.push({role:g.z7.TOOL,tool_call_id:a.call_id,content:"string"==typeof a.output?a.output:JSON.stringify(a.output)})'
-replace = 'e.messages.push({role:g.z7.TOOL,tool_call_id:a.call_id,content:"string"==typeof a.output?a.output:Array.isArray(a.output)?a.output.map($b=>"input_image"===$b.type&&($b.image_url||"")?{type:"image_url",image_url:{url:$b.image_url}}:"input_text"===$b.type?{type:"text",text:$b.text||""}:$b):JSON.stringify(a.output)})'
+find = "f.messages.push({role:h.z7.TOOL,tool_call_id:a.call_id,content:\"string\"==typeof a.output?a.output:JSON.stringify(a.output)})"
+replace = "f.messages.push({role:h.z7.TOOL,tool_call_id:a.call_id,content:\"string\"==typeof a.output?a.output:Array.isArray(a.output)?a.output.map($b=>\"input_image\"===$b.type&&($b.image_url||\"\")?{type:\"image_url\",image_url:{url:$b.image_url}}:\"input_text\"===$b.type?{type:\"text\",text:$b.text||\"\"}:$b):JSON.stringify(a.output)})"
 
 [[patch]]
 id = "workbuddy-oauth-poll-dispatch"
@@ -1093,16 +1070,16 @@ id = "service-error-reset-classifier"
 order = 90
 summary = "Chat: luôn phân loại lỗi trước khi xoay tài khoản"
 why = "Giữ thời điểm reset để tính cooldown nhưng không dùng nó để vượt quyết định từ chối."
-find = "\"antigravity\"===C&&K||(await (0,f.vk)(b.connectionId,B.status,B.error,C,D,L)).shouldFallback){"
-replace = "!0===(await (0,f.vk)(b.connectionId,B.status,B.error,C,D,L)).shouldFallback){"
+find = "\"antigravity\"===A&&K||(await (0,f.vk)(b.connectionId,I.status,I.error,A,B,L)).shouldFallback){"
+replace = "!0===(await (0,f.vk)(b.connectionId,I.status,I.error,A,B,L)).shouldFallback){"
 
 [[patch]]
 id = "workbuddy-chat-refresh"
 order = 91
 summary = "WorkBuddy: refresh OAuth sau 401 bằng dispatcher riêng"
 why = "Dùng cùng helper refresh với luồng chủ động; không refresh sau 403, không dùng CodeBuddy."
-find = "if(!a6.noAuth&&(au.status===r.gx.UNAUTHORIZED||au.status===r.gx.FORBIDDEN))try{let a=await (0,l.qZ)(async()=>{let a=await a6.refreshCredentials(c,d);return a?.refreshToken&&a.refreshToken!==c.refreshToken&&(a.accessToken&&(c.accessToken=a.accessToken),c.refreshToken=a.refreshToken),a},3,d);"
-replace = "if(!a6.noAuth&&(au.status===r.gx.UNAUTHORIZED||\"workbuddy\"!==ay&&au.status===r.gx.FORBIDDEN)&&(\"workbuddy\"!==ay||c?.refreshToken&&!c?.apiKey))try{let a=await (0,l.qZ)(async()=>{let a=await(\"workbuddy\"===ay?(0,l.$B)(ay,c,d):a6.refreshCredentials(c,d));return a?.refreshToken&&a.refreshToken!==c.refreshToken&&(a.accessToken&&(c.accessToken=a.accessToken),c.refreshToken=a.refreshToken),a},\"workbuddy\"===ay?1:3,d);"
+find = "if(!bg.noAuth&&(az.status===r.gx.UNAUTHORIZED||az.status===r.gx.FORBIDDEN))try{let a=await (0,l.qZ)(async()=>{let a=await bg.refreshCredentials(c,S);return a?.refreshToken&&a.refreshToken!==c.refreshToken&&(a.accessToken&&(c.accessToken=a.accessToken),c.refreshToken=a.refreshToken),a},3,S);"
+replace = "if(!bg.noAuth&&(az.status===r.gx.UNAUTHORIZED||\"workbuddy\"!==aD&&az.status===r.gx.FORBIDDEN)&&(\"workbuddy\"!==aD||c?.refreshToken&&!c?.apiKey))try{let a=await (0,l.qZ)(async()=>{let a=await(\"workbuddy\"===aD?(0,l.$B)(aD,c,S):bg.refreshCredentials(c,S));return a?.refreshToken&&a.refreshToken!==c.refreshToken&&(a.accessToken&&(c.accessToken=a.accessToken),c.refreshToken=a.refreshToken),a},\"workbuddy\"===aD?1:3,S);"
 
 [[patch]]
 id = "workbuddy-poll-terminal-errors"
@@ -1125,8 +1102,8 @@ id = "proxy-fetch-client-metadata-integrity"
 order = 94
 summary = "Transport: không sửa UA thật hoặc gửi metadata qua relay chưa kiểm chứng"
 why = "Bỏ qua chuẩn hóa UA trên request được đánh dấu; không chuyển UA/ID hội thoại qua HTTP relay có thể follow redirect."
-find = "async function H(a,b={},c=null){var d;(d=b?.headers)&&(d instanceof Headers?[...d.values()]:Array.isArray(d)?d.map(a=>a[1]):Object.values(d)).some(a=>\"string\"==typeof a&&h.test(a))&&((0,g.v_)(n),b={...b,headers:(0,g.th)(b.headers)});"
-replace = "async function H(a,b={},c=null){if(b.$9rClientIdentity&&c?.vercelRelayUrl){let $headers=new Headers(b.headers);for(let $name of [\"user-agent\",\"x-conversation-id\",\"x-conversation-request-id\",\"x-conversation-message-id\"])$headers.delete($name);b={...b,headers:$headers}}var d;!b.$9rClientIdentity&&(d=b?.headers)&&(d instanceof Headers?[...d.values()]:Array.isArray(d)?d.map(a=>a[1]):Object.values(d)).some(a=>\"string\"==typeof a&&h.test(a))&&((0,g.v_)(n),b={...b,headers:(0,g.th)(b.headers)});"
+find = "async function F(a,b={},i=null){var j;(j=b?.headers)&&(j instanceof Headers?[...j.values()]:Array.isArray(j)?j.map(a=>a[1]):Object.values(j)).some(a=>\"string\"==typeof a&&h.test(a))&&((0,g.v_)(n),b={...b,headers:(0,g.th)(b.headers)});"
+replace = "async function F(a,b={},i=null){if(b.$9rClientIdentity&&i?.vercelRelayUrl){let $headers=new Headers(b.headers);for(let $name of [\"user-agent\",\"x-conversation-id\",\"x-conversation-request-id\",\"x-conversation-message-id\"])$headers.delete($name);b={...b,headers:$headers}}var j;!b.$9rClientIdentity&&(j=b?.headers)&&(j instanceof Headers?[...j.values()]:Array.isArray(j)?j.map(a=>a[1]):Object.values(j)).some(a=>\"string\"==typeof a&&h.test(a))&&((0,g.v_)(n),b={...b,headers:(0,g.th)(b.headers)});"
 
 [[patch]]
 id = "non-sse-protocol-status"
@@ -1219,8 +1196,8 @@ id = "transport-cli-ua-for-blocking-origins"
 order = 97
 summary = "Transport: UA CLI cho AgentRouter + Xingchi + KeyRuo, profile WorkBuddy chỉ trên chat"
 why = "Giữ luật UA theo origin của helper; chat WorkBuddy dùng desktop 5.11.7 / CLI 2.176.0, giữ caller override và không tự dựng danh tính tài khoản. OAuth/quota WorkBuddy không đổi."
-find = 'let e="string"==typeof a?a:a.toString(),i=t(c?.vercelRelayUrl);if(i){'
-replace = 'if(!b.$9rClientIdentity&&"string"==typeof a&&URL.canParse(a)){let $u=(globalThis.$9rUa??=($a,$b)=>{try{let $e=process.env,$t=$x=>($x||"").trim(),$u=new URL($a),$o=$u.origin,$r=/\/responses(\/|$)/.test($u.pathname),$f=$t($e["9R_UA_OFF"]);if($f&&!/^(0|false|no|off)$/i.test($f))return"";let $n=$x=>{try{return new URL($x).origin}catch{return""}};for(let $x of $t($e["9R_UA_SKIP"]).split(",")){if($n($x.trim())===$o)return""}let $m={};try{$m=JSON.parse($t($e["9R_UA_MAP"])||"{}")}catch{}let $q=$m&&"object"==typeof $m?$m[$o]:null;if($q==null&&$m&&"object"==typeof $m)for(let $x of Object.keys($m))if($n($x)===$o){$q=$m[$x];break}let $l=["https://agentrouter.org","https://api.xingchiapi.com","https://xingchiapi.com","https://www.xingchiapi.com","https://api.keyruo.com"];for(let $x of $t($e["9R_UA_ORIGINS"]).split(",")){$x=$x.trim();let $d=$x.startsWith("-"),$i=$n($x.slice($d?1:0));$i&&($d?$l=$l.filter($y=>$y!==$i):$l.includes($i)||$l.push($i))}let $c=$q==null?"":"string"==typeof $q?$q:$r?$q.responses:$q.other,$g=$l.includes($o),$p=!/^(0|false|no|off)$/i.test($t($e["9R_UA_RESPONSES_ALL"]));return $t($c)||($r?(!$b&&$p||$g)&&($t($e["9R_UA_CODEX"])||"codex_cli_rs/0.177.4 (Windows 10.0.26300; x86_64) WindowsTerminal"):$g&&($t($e["9R_UA_CLI"])||"claude-cli/2.1.288 (external, cli)"))||""}catch{return""}})(a,!0);if($u){let $h=new Headers(b.headers||{});$h.set("User-Agent",$u);b={...b,headers:$h}}}if(!c?.vercelRelayUrl&&"string"==typeof a&&URL.canParse(a)&&new URL(a).origin==="https://www.workbuddy.ai"&&"/v2/chat/completions"===new URL(a).pathname){let $h=new Headers(b.headers||{}),$v="5.11.7",$w="2.176.0",$o={"User-Agent":"WorkBuddy/"+$v+" workbuddy-ai/"+$v+" CLI/"+$w,"X-IDE-Type":"WorkBuddy","X-IDE-Name":"WorkBuddy","X-IDE-Version":$v,"X-Client-Version":$v,"X-Client-Platform":"win32"===process.platform?"windows":"darwin"===process.platform?"darwin":"linux","X-Client-Product":"workbuddy-ai","X-Product":"SaaS","X-Agent-Intent":"craft","X-Agent-Purpose":"conversation","X-Agent-Type":"main"};for(let $n of Object.keys($o))$h.has($n)||$h.set($n,$o[$n]);b={...b,headers:$h}}let e="string"==typeof a?a:a.toString(),i=t(c?.vercelRelayUrl);if(i){'
+find = "let k=\"string\"==typeof a?a:a.toString(),l=t(i?.vercelRelayUrl);if(l){"
+replace = "if(!b.$9rClientIdentity&&\"string\"==typeof a&&URL.canParse(a)){let $u=(globalThis.$9rUa??=($a,$b)=>{try{let $e=process.env,$t=$x=>($x||\"\").trim(),$u=new URL($a),$o=$u.origin,$r=/\\/responses(\\/|$)/.test($u.pathname),$f=$t($e[\"9R_UA_OFF\"]);if($f&&!/^(0|false|no|off)$/i.test($f))return\"\";let $n=$x=>{try{return new URL($x).origin}catch{return\"\"}};for(let $x of $t($e[\"9R_UA_SKIP\"]).split(\",\")){if($n($x.trim())===$o)return\"\"}let $m={};try{$m=JSON.parse($t($e[\"9R_UA_MAP\"])||\"{}\")}catch{}let $q=$m&&\"object\"==typeof $m?$m[$o]:null;if($q==null&&$m&&\"object\"==typeof $m)for(let $x of Object.keys($m))if($n($x)===$o){$q=$m[$x];break}let $l=[\"https://agentrouter.org\",\"https://api.xingchiapi.com\",\"https://xingchiapi.com\",\"https://www.xingchiapi.com\",\"https://api.keyruo.com\"];for(let $x of $t($e[\"9R_UA_ORIGINS\"]).split(\",\")){$x=$x.trim();let $d=$x.startsWith(\"-\"),$i=$n($x.slice($d?1:0));$i&&($d?$l=$l.filter($y=>$y!==$i):$l.includes($i)||$l.push($i))}let $c=$q==null?\"\":\"string\"==typeof $q?$q:$r?$q.responses:$q.other,$g=$l.includes($o),$p=!/^(0|false|no|off)$/i.test($t($e[\"9R_UA_RESPONSES_ALL\"]));return $t($c)||($r?(!$b&&$p||$g)&&($t($e[\"9R_UA_CODEX\"])||\"codex_cli_rs/0.177.4 (Windows 10.0.26300; x86_64) WindowsTerminal\"):$g&&($t($e[\"9R_UA_CLI\"])||\"claude-cli/2.1.288 (external, cli)\"))||\"\"}catch{return\"\"}})(a,!0);if($u){let $h=new Headers(b.headers||{});$h.set(\"User-Agent\",$u);b={...b,headers:$h}}}if(!i?.vercelRelayUrl&&\"string\"==typeof a&&URL.canParse(a)&&new URL(a).origin===\"https://www.workbuddy.ai\"&&\"/v2/chat/completions\"===new URL(a).pathname){let $h=new Headers(b.headers||{}),$v=\"5.11.7\",$w=\"2.176.0\",$o={\"User-Agent\":\"WorkBuddy/\"+$v+\" workbuddy-ai/\"+$v+\" CLI/\"+$w,\"X-IDE-Type\":\"WorkBuddy\",\"X-IDE-Name\":\"WorkBuddy\",\"X-IDE-Version\":$v,\"X-Client-Version\":$v,\"X-Client-Platform\":\"win32\"===process.platform?\"windows\":\"darwin\"===process.platform?\"darwin\":\"linux\",\"X-Client-Product\":\"workbuddy-ai\",\"X-Product\":\"SaaS\",\"X-Agent-Intent\":\"craft\",\"X-Agent-Purpose\":\"conversation\",\"X-Agent-Type\":\"main\"};for(let $n of Object.keys($o))$h.has($n)||$h.set($n,$o[$n]);b={...b,headers:$h}}let k=\"string\"==typeof a?a:a.toString(),l=t(i?.vercelRelayUrl);if(l){"
 
 [[patch]]
 id = "anthropic-compatible-xingchi-ua-executor"
@@ -1235,55 +1212,55 @@ id = "transport-cli-ua-legacy-copy"
 order = 98
 summary = "Transport bản cũ (module 99198): UA client cho AgentRouter + Xingchi + KeyRuo (Codex CLI trên /responses, claude-cli còn lại), danh tính client WorkBuddy"
 why = "Build có HAI bản transport cùng tự gán globalThis.fetch: 39609 ($9rClientIdentity, app routes) và 99198 (middleware + bản lồng trong 7525). Bản nào load sau thắng, nên patch ở mỗi bản một chỗ; cùng một anchor phủ cả chunks/9198.js lẫn bản lồng trong chunks/7525.js. Chỉ các origin trong danh sách (biến môi trường, xem comment r5), không đụng xác thực/session."
-find = 'let e="string"==typeof a?a:a.toString(),f=I(c?.vercelRelayUrl);if(f){'
-replace = 'if(!b.$9rClientIdentity&&"string"==typeof a&&URL.canParse(a)){let $u=(globalThis.$9rUa??=($a,$b)=>{try{let $e=process.env,$t=$x=>($x||"").trim(),$u=new URL($a),$o=$u.origin,$r=/\/responses(\/|$)/.test($u.pathname),$f=$t($e["9R_UA_OFF"]);if($f&&!/^(0|false|no|off)$/i.test($f))return"";let $n=$x=>{try{return new URL($x).origin}catch{return""}};for(let $x of $t($e["9R_UA_SKIP"]).split(",")){if($n($x.trim())===$o)return""}let $m={};try{$m=JSON.parse($t($e["9R_UA_MAP"])||"{}")}catch{}let $q=$m&&"object"==typeof $m?$m[$o]:null;if($q==null&&$m&&"object"==typeof $m)for(let $x of Object.keys($m))if($n($x)===$o){$q=$m[$x];break}let $l=["https://agentrouter.org","https://api.xingchiapi.com","https://xingchiapi.com","https://www.xingchiapi.com","https://api.keyruo.com"];for(let $x of $t($e["9R_UA_ORIGINS"]).split(",")){$x=$x.trim();let $d=$x.startsWith("-"),$i=$n($x.slice($d?1:0));$i&&($d?$l=$l.filter($y=>$y!==$i):$l.includes($i)||$l.push($i))}let $c=$q==null?"":"string"==typeof $q?$q:$r?$q.responses:$q.other,$g=$l.includes($o),$p=!/^(0|false|no|off)$/i.test($t($e["9R_UA_RESPONSES_ALL"]));return $t($c)||($r?(!$b&&$p||$g)&&($t($e["9R_UA_CODEX"])||"codex_cli_rs/0.177.4 (Windows 10.0.26300; x86_64) WindowsTerminal"):$g&&($t($e["9R_UA_CLI"])||"claude-cli/2.1.288 (external, cli)"))||""}catch{return""}})(a,!0);if($u){let $h=new Headers(b.headers||{});$h.set("User-Agent",$u);b={...b,headers:$h}}}if(!c?.vercelRelayUrl&&"string"==typeof a&&URL.canParse(a)&&new URL(a).origin==="https://www.workbuddy.ai"&&"/v2/chat/completions"===new URL(a).pathname){let $h=new Headers(b.headers||{}),$v="5.11.7",$w="2.176.0",$o={"User-Agent":"WorkBuddy/"+$v+" workbuddy-ai/"+$v+" CLI/"+$w,"X-IDE-Type":"WorkBuddy","X-IDE-Name":"WorkBuddy","X-IDE-Version":$v,"X-Client-Version":$v,"X-Client-Platform":"win32"===process.platform?"windows":"darwin"===process.platform?"darwin":"linux","X-Client-Product":"workbuddy-ai","X-Product":"SaaS","X-Agent-Intent":"craft","X-Agent-Purpose":"conversation","X-Agent-Type":"main"};for(let $n of Object.keys($o))$h.has($n)||$h.set($n,$o[$n]);b={...b,headers:$h}}let e="string"==typeof a?a:a.toString(),f=I(c?.vercelRelayUrl);if(f){'
+find = "let r=\"string\"==typeof a?a:a.toString(),s=B(h?.vercelRelayUrl);if(s){"
+replace = "if(!b.$9rClientIdentity&&\"string\"==typeof a&&URL.canParse(a)){let $u=(globalThis.$9rUa??=($a,$b)=>{try{let $e=process.env,$t=$x=>($x||\"\").trim(),$u=new URL($a),$o=$u.origin,$r=/\\/responses(\\/|$)/.test($u.pathname),$f=$t($e[\"9R_UA_OFF\"]);if($f&&!/^(0|false|no|off)$/i.test($f))return\"\";let $n=$x=>{try{return new URL($x).origin}catch{return\"\"}};for(let $x of $t($e[\"9R_UA_SKIP\"]).split(\",\")){if($n($x.trim())===$o)return\"\"}let $m={};try{$m=JSON.parse($t($e[\"9R_UA_MAP\"])||\"{}\")}catch{}let $q=$m&&\"object\"==typeof $m?$m[$o]:null;if($q==null&&$m&&\"object\"==typeof $m)for(let $x of Object.keys($m))if($n($x)===$o){$q=$m[$x];break}let $l=[\"https://agentrouter.org\",\"https://api.xingchiapi.com\",\"https://xingchiapi.com\",\"https://www.xingchiapi.com\",\"https://api.keyruo.com\"];for(let $x of $t($e[\"9R_UA_ORIGINS\"]).split(\",\")){$x=$x.trim();let $d=$x.startsWith(\"-\"),$i=$n($x.slice($d?1:0));$i&&($d?$l=$l.filter($y=>$y!==$i):$l.includes($i)||$l.push($i))}let $c=$q==null?\"\":\"string\"==typeof $q?$q:$r?$q.responses:$q.other,$g=$l.includes($o),$p=!/^(0|false|no|off)$/i.test($t($e[\"9R_UA_RESPONSES_ALL\"]));return $t($c)||($r?(!$b&&$p||$g)&&($t($e[\"9R_UA_CODEX\"])||\"codex_cli_rs/0.177.4 (Windows 10.0.26300; x86_64) WindowsTerminal\"):$g&&($t($e[\"9R_UA_CLI\"])||\"claude-cli/2.1.288 (external, cli)\"))||\"\"}catch{return\"\"}})(a,!0);if($u){let $h=new Headers(b.headers||{});$h.set(\"User-Agent\",$u);b={...b,headers:$h}}}if(!c?.vercelRelayUrl&&\"string\"==typeof a&&URL.canParse(a)&&new URL(a).origin===\"https://www.workbuddy.ai\"&&\"/v2/chat/completions\"===new URL(a).pathname){let $h=new Headers(b.headers||{}),$v=\"5.11.7\",$w=\"2.176.0\",$o={\"User-Agent\":\"WorkBuddy/\"+$v+\" workbuddy-ai/\"+$v+\" CLI/\"+$w,\"X-IDE-Type\":\"WorkBuddy\",\"X-IDE-Name\":\"WorkBuddy\",\"X-IDE-Version\":$v,\"X-Client-Version\":$v,\"X-Client-Platform\":\"win32\"===process.platform?\"windows\":\"darwin\"===process.platform?\"darwin\":\"linux\",\"X-Client-Product\":\"workbuddy-ai\",\"X-Product\":\"SaaS\",\"X-Agent-Intent\":\"craft\",\"X-Agent-Purpose\":\"conversation\",\"X-Agent-Type\":\"main\"};for(let $n of Object.keys($o))$h.has($n)||$h.set($n,$o[$n]);b={...b,headers:$h}}let r=\"string\"==typeof a?a:a.toString(),s=B(h?.vercelRelayUrl);if(s){"
 
 [[patch]]
 id = "compatible-test-connection-url"
 order = 100
 summary = "Nút Test: ghép đúng /v1/messages và chỉ coi 2xx là hợp lệ"
 why = "Bug upstream 0.5.123 (8896.js): test luôn nối `${baseUrl}/v1/messages`, nhưng connection anthropic-compatible lưu baseUrl đã có /v1 -> POST https://api.xingchiapi.com/v1/v1/messages (đo 2026-12-01: 404 '404 page not found', còn /v1/messages tra 401). Code chỉ loại 401/403 nên 404 vẫn báo valid:true -> nút Test xanh giả. Patch: khử /v1 thừa. Model mặc định claude-3-haiku-20240307 không tồn tại trên các node compatible -> 404 model_not_found (đo 2026-12-01: haiku 404, claude-opus-5-5 200), nên 404 cũng phải tính là key hợp lệ: chỉ 401/403 mới là key sai. GO KHI UPSTREAM TỰ FIX."
-find = "let d=`${c}/v1/messages`,e=a.defaultModel||\"claude-3-haiku-20240307\",f=await E(d,{method:\"POST\",headers:{\"x-api-key\":a.apiKey,\"anthropic-version\":\"2023-06-01\",\"content-type\":\"application/json\",Authorization:`Bearer ${a.apiKey}`},body:JSON.stringify({model:e,max_tokens:1,messages:[{role:\"user\",content:\"test\"}]})},b),g=401!==f.status&&403!==f.status;"
-replace = "let d=`${c.replace(/\\/v1\\/?$/,\"\")}/v1/messages`,e=a.defaultModel||\"claude-3-haiku-20240307\",f=await E(d,{method:\"POST\",headers:{\"x-api-key\":a.apiKey,\"anthropic-version\":\"2023-06-01\",\"content-type\":\"application/json\",Authorization:`Bearer ${a.apiKey}`},body:JSON.stringify({model:e,max_tokens:1,messages:[{role:\"user\",content:\"test\"}]})},b),g=f.ok||404===f.status;"
+find = "let d=`${c}/v1/messages`,e=a.defaultModel||\"claude-3-haiku-20240307\",f=await C(d,{method:\"POST\",headers:{\"x-api-key\":a.apiKey,\"anthropic-version\":\"2023-06-01\",\"content-type\":\"application/json\",Authorization:`Bearer ${a.apiKey}`},body:JSON.stringify({model:e,max_tokens:1,messages:[{role:\"user\",content:\"test\"}]})},b),g=401!==f.status&&403!==f.status;"
+replace = "let d=`${c.replace(/\\/v1\\/?$/,\"\")}/v1/messages`,e=a.defaultModel||\"claude-3-haiku-20240307\",f=await C(d,{method:\"POST\",headers:{\"x-api-key\":a.apiKey,\"anthropic-version\":\"2023-06-01\",\"content-type\":\"application/json\",Authorization:`Bearer ${a.apiKey}`},body:JSON.stringify({model:e,max_tokens:1,messages:[{role:\"user\",content:\"test\"}]})},b),g=f.ok||404===f.status;"
 [[patch]]
 id = "claude-thinking-to-reasoning-content"
 order = 101
 summary = "Claude→OpenAI: giữ thinking của client thành reasoning_content để replay"
 why = "Claude Code gửi assistant turn có block {type:'thinking'}; converter claude->openai trong chunks/9777.js chỉ map TEXT/IMAGE/TOOL_USE/TOOL_RESULT nên suy luận bị bỏ ngay tại đây. Bước openai->responses sau đó dựng item reasoning từ reasoning_content (rỗng) nên payload thiếu reasoning_text và AgentRouter trả 400 'The reasoning_text in the thinking mode must be passed back to the API'. Patch chỉ chuyển tiếp đúng text client đã sinh, không tự tạo suy luận."
-find = 'if(f.length>0)return c.length>0?[...f,{role:k.z7.USER,content:(0,t.z)(c,b)}]:f;if(e.length>0){let a={role:k.z7.ASSISTANT};return c.length>0&&(a.content=(0,t.z)(c,b)),a.tool_calls=e,a}if(c.length>0)return{role:d,content:(0,t.z)(c,b)};'
-replace = 'let $9rThink=Array.isArray(a.content)?a.content.filter($x=>$x&&($x.type===k.R4.THINKING||$x.type===k.R4.REDACTED_THINKING)&&"string"==typeof $x.thinking&&$x.thinking.trim()).map($x=>$x.thinking).join(String.fromCharCode(10)):"";if(f.length>0)return c.length>0?[...f,{role:k.z7.USER,content:(0,t.z)(c,b)}]:f;if(e.length>0){let a={role:k.z7.ASSISTANT};return c.length>0&&(a.content=(0,t.z)(c,b)),a.tool_calls=e,$9rThink&&(a.reasoning_content=$9rThink),a}if(c.length>0)return $9rThink&&"assistant"===d?{role:d,content:(0,t.z)(c,b),reasoning_content:$9rThink}:{role:d,content:(0,t.z)(c,b)};'
+find = "if(f.length>0)return c.length>0?[...f,{role:k.z7.USER,content:(0,w.z)(c,b)}]:f;if(e.length>0){let a={role:k.z7.ASSISTANT};return c.length>0&&(a.content=(0,w.z)(c,b)),a.tool_calls=e,a}if(c.length>0)return{role:d,content:(0,w.z)(c,b)};"
+replace = "let $9rThink=Array.isArray(a.content)?a.content.filter($x=>$x&&($x.type===k.R4.THINKING||$x.type===k.R4.REDACTED_THINKING)&&\"string\"==typeof $x.thinking&&$x.thinking.trim()).map($x=>$x.thinking).join(String.fromCharCode(10)):\"\";if(f.length>0)return c.length>0?[...f,{role:k.z7.USER,content:(0,w.z)(c,b)}]:f;if(e.length>0){let a={role:k.z7.ASSISTANT};return c.length>0&&(a.content=(0,w.z)(c,b)),a.tool_calls=e,$9rThink&&(a.reasoning_content=$9rThink),a}if(c.length>0)return $9rThink&&\"assistant\"===d?{role:d,content:(0,w.z)(c,b),reasoning_content:$9rThink}:{role:d,content:(0,w.z)(c,b)};"
 
 [[patch]]
 id = "responses-reasoning-text-delta"
 order = 102
 summary = "Responses SSE: reasoning_text.delta cũng thành thinking (AgentRouter 400)"
 why = "Converter Responses→OpenAI→Claude chỉ nhận reasoning_summary_text.delta, làm mất reasoning_text.delta trước khi client có thể lưu và gửi lại ở lượt sau. Chuyển tiếp text có sẵn, không tự tạo suy luận."
-find = 'if("response.reasoning_summary_text.delta"===c){let a=d.delta||"";return a?(0,f.k)({id:b.chatId,created:b.created,model:b.model||j.rP},(0,i.B7)(a)):null}'
-replace = 'if("response.reasoning_text.delta"===c||"response.reasoning_summary_text.delta"===c){let a=d.delta||"";return a?(0,f.k)({id:b.chatId,created:b.created,model:b.model||j.rP},(0,i.B7)(a)):null}'
+find = "if(\"response.reasoning_summary_text.delta\"===c){let a=d.delta||\"\";return a?(0,f.k)({id:b.chatId,created:b.created,model:b.model||k.rP},(0,j.B7)(a)):null}"
+replace = "if(\"response.reasoning_text.delta\"===c||\"response.reasoning_summary_text.delta\"===c){let a=d.delta||\"\";return a?(0,f.k)({id:b.chatId,created:b.created,model:b.model||k.rP},(0,j.B7)(a)):null}"
 
 [[patch]]
 id = "responses-reasoning-text-replay"
 order = 103
 summary = "Responses: gửi lại reasoning_text khi replay lịch sử (AgentRouter 400)"
 why = "AgentRouter/deepseek trả 400 'The reasoning_text in the thinking mode must be passed back to the API'. Đo 2026-12-01 trong chunks/9777.js: item reasoning của converter claude->openai-responses chỉ đặt summary, không bao giờ đặt content:[{type:'reasoning_text'}] nên suy luận đã sinh bị mất ở lượt sau. Patch giữ nguyên summary và thêm content cùng text. GO KHI UPSTREAM TỰ FIX."
-find = 'let d={type:g.Du.REASONING};return c&&(d.summary=[{type:g.Du.SUMMARY_TEXT,text:c}]),b&&(d.encrypted_content=b),d}'
-replace = 'let d={type:g.Du.REASONING};return c&&(d.summary=[{type:g.Du.SUMMARY_TEXT,text:c}],d.content=[{type:"reasoning_text",text:c}]),b&&(d.encrypted_content=b),d}'
+find = "let d={type:h.Du.REASONING};return c&&(d.summary=[{type:h.Du.SUMMARY_TEXT,text:c}]),b&&(d.encrypted_content=b),d}"
+replace = "let d={type:h.Du.REASONING};return c&&(d.summary=[{type:h.Du.SUMMARY_TEXT,text:c}],d.content=[{type:\"reasoning_text\",text:c}]),b&&(d.encrypted_content=b),d}"
 
 [[patch]]
 id = "responses-tool-name-alias"
 order = 104
 summary = "Responses: giữ tên tool hợp lệ và reverse mapping khi replay ảnh"
 why = "Restore previously verified payload"
-find = "d?.debug?.(\"REQUEST\",`${ay.toUpperCase()} | ${az} | ${a9} msgs`);"
-replace = "d?.debug?.(\"REQUEST\",`${ay.toUpperCase()} | ${az} | ${a9} msgs`);if(aD===\"claude\"&&aL===\"openai-responses\"&&Array.isArray(ar?.input)){let $items=[...(Array.isArray(ar.tools)?ar.tools.filter($t=>$t?.type===\"function\"):[]),...ar.input.filter($t=>$t?.type===\"function_call\")];if(ar.tool_choice?.type===\"function\")$items.push(ar.tool_choice);let $used=new Set([...(as?.keys()||[]),...(as?.values()||[]),...$items.map($t=>$t.name)]),$aliases=new Map,$reverse=new Map,$n=0;for(let $item of $items){let $name=$item.name;if(typeof $name!==\"string\"||$name&&!/[^A-Za-z0-9_.-]/.test($name))continue;let $alias=$aliases.get($name);if(!$alias){do{$alias=`_9r_tool_${++$n}`}while($used.has($alias));$used.add($alias);$aliases.set($name,$alias);$reverse.set($alias,as?.get($name)??$name)}$item.name=$alias}if($reverse.size)as=new Map([...as||[],...$reverse])}"
+find = "S?.debug?.(\"REQUEST\",`${aD.toUpperCase()} | ${aE} | ${bj} msgs`);"
+replace = "S?.debug?.(\"REQUEST\",`${aD.toUpperCase()} | ${aE} | ${bj} msgs`);if(aD===\"claude\"&&aL===\"openai-responses\"&&Array.isArray(aw?.input)){let $items=[...(Array.isArray(aw.tools)?aw.tools.filter($t=>$t?.type===\"function\"):[]),...aw.input.filter($t=>$t?.type===\"function_call\")];if(aw.tool_choice?.type===\"function\")$items.push(aw.tool_choice);let $used=new Set([...(as?.keys()||[]),...(as?.values()||[]),...$items.map($t=>$t.name)]),$aliases=new Map,$reverse=new Map,$n=0;for(let $item of $items){let $name=$item.name;if(typeof $name!==\"string\"||$name&&!/[^A-Za-z0-9_.-]/.test($name))continue;let $alias=$aliases.get($name);if(!$alias){do{$alias=`_9r_tool_${++$n}`}while($used.has($alias));$used.add($alias);$aliases.set($name,$alias);$reverse.set($alias,as?.get($name)??$name)}$item.name=$alias}if($reverse.size)as=new Map([...as||[],...$reverse])}"
 
 [[patch]]
 id = "log-combo-stream-committed"
 order = 105
 summary = "Combo: ghi nhận stream committed, không báo thành công sớm"
 why = "Restore previously verified payload"
-find = 'if("content"===a.outcome)return i.info("COMBO",`Model ${f} succeeded${a.timedOut?" (peek deadline; committed)":""}`),a.response;'
-replace = 'if("content"===a.outcome)return i.info("COMBO",`Model ${f} stream committed${a.timedOut?" (peek deadline)":""}`),a.response;'
+find = "if(\"content\"===a.outcome)return i.info(\"COMBO\",`Model ${c} succeeded${a.timedOut?\" (peek deadline; committed)\":\"\"}`),a.response;"
+replace = "if(\"content\"===a.outcome)return i.info(\"COMBO\",`Model ${c} stream committed${a.timedOut?\" (peek deadline)\":\"\"}`),a.response;"
 
 [[patch]]
 id = "precontent-retry-once"
@@ -1291,8 +1268,8 @@ order = 106
 group = "precontent-retry"
 summary = "Retry đúng một lần khi stream lỗi/rỗng trước content; giữ request sạch, chờ 1s và tôn trọng client cancel"
 why = "Bounded pre-content recovery; never replay committed content or tool calls"
-find = "B=await (0,j.wk)({body:{...a,model:`${C}/${D}`},modelInfo:{provider:C,model:D},credentials:i,log:w,clientRawRequest:c,connectionId:b.connectionId,userAgent:E,apiKey:e,ccFilterNaming:!!q.ccFilterNaming,rtkEnabled:!!q.rtkEnabled,headroomEnabled:!!q.headroomEnabled,headroomUrl:q.headroomUrl||k.ag,headroomCompressUserMessages:!!q.headroomCompressUserMessages,headroomTimeoutMs:q.headroomTimeoutMs,cavemanEnabled:!!q.cavemanEnabled,cavemanLevel:q.cavemanLevel||\"full\",ponytailEnabled:!!q.ponytailEnabled,ponytailLevel:q.ponytailLevel||\"full\",customPromptEnabled:!!q.customPromptEnabled,customPrompt:z?.system??q.customPrompt??\"\",customPromptPairs:z?.pairs,reaAllowEnabled:!!q.reaAllowEnabled,pxpipeEnabled:!!q.pxpipeEnabled,pxpipeMinChars:q.pxpipeMinChars,pxpipeTimeoutMs:q.pxpipeTimeoutMs,pxpipeTransform:q.pxpipeEnabled?await (0,l.RG)():null,onPxpipeEvent:m.T0,providerThinking:A,providerOverrides:(q.providerOverrides||{})[C]||null,sourceFormatOverride:d?.url?(0,u.t)(new URL(d.url).pathname,a):null,onCredentialsRefreshed:async a=>{await (0,x.vN)(b.connectionId,{...a,existingProviderSpecificData:b.providerSpecificData,testStatus:\"active\"})},onRequestSuccess:async()=>{await (0,f.Pt)(b.connectionId,b,D),(0,g.vO)(b.connectionId,D)}});"
-replace = "B=await(async()=>{if(d?.signal?.aborted)return{success:!1,response:new Response(null,{status:499})};let $start=Date.now(),$reject=$r=>!$r.success&&[400,422,502,503,504].includes($r.status)&&($r.code===\"invalid_encrypted_content\"||/\\bencrypted content(?: +[^\\s]+)? +could not be (?:verified|decrypted)\\b/i.test(String($r.error||\"\"))),$strip=$body=>{if(!Array.isArray($body?.input))return $body;let $out=[],$hit=false,$drop=false;for(let $item of $body.input){if($item?.type===\"reasoning\"){if($drop=typeof $item.encrypted_content===\"string\"&&!!$item.encrypted_content){$hit=true;continue}}else if($item?.type===\"message\"||$item?.type===\"function_call_output\")$drop=false;else if($drop&&$item?.type===\"function_call\")$item=(({id:$id,...$rest})=>$rest)($item);$out.push($item)}return $hit?{...$body,input:$out}:$body},$run=async($body=a)=>(0,j.wk)({body:{...structuredClone($body),model:`${C}/${D}`},modelInfo:{provider:C,model:D},credentials:i,log:w,clientRawRequest:c,clientSignal:d?.signal,connectionId:b.connectionId,userAgent:E,apiKey:e,ccFilterNaming:!!q.ccFilterNaming,rtkEnabled:!!q.rtkEnabled,headroomEnabled:!!q.headroomEnabled,headroomUrl:q.headroomUrl||k.ag,headroomCompressUserMessages:!!q.headroomCompressUserMessages,headroomTimeoutMs:q.headroomTimeoutMs,cavemanEnabled:!!q.cavemanEnabled,cavemanLevel:q.cavemanLevel||\"full\",ponytailEnabled:!!q.ponytailEnabled,ponytailLevel:q.ponytailLevel||\"full\",customPromptEnabled:!!q.customPromptEnabled,customPrompt:z?.system??q.customPrompt??\"\",customPromptPairs:z?.pairs,reaAllowEnabled:!!q.reaAllowEnabled,pxpipeEnabled:!!q.pxpipeEnabled,pxpipeMinChars:q.pxpipeMinChars,pxpipeTimeoutMs:q.pxpipeTimeoutMs,pxpipeTransform:q.pxpipeEnabled?await (0,l.RG)():null,onPxpipeEvent:m.T0,providerThinking:A,providerOverrides:(q.providerOverrides||{})[C]||null,sourceFormatOverride:d?.url?(0,u.t)(new URL(d.url).pathname,a):null,onCredentialsRefreshed:async a=>{await (0,x.vN)(b.connectionId,{...a,existingProviderSpecificData:b.providerSpecificData,testStatus:\"active\"})},onRequestSuccess:async()=>{await (0,f.Pt)(b.connectionId,b,D),(0,g.vO)(b.connectionId,D)}}),$result=await $run(),$error=String($result.error||\"\"),$rejected=$reject($result),$body=$rejected?$strip(a):a,$json=!a?.stream,$budget=$json?Number(process.env[\"9R_JSON_RETRY_BUDGET_MS\"]??120000):30000;(!Number.isFinite($budget)||$budget>2147483647)&&($budget=$json?120000:30000);if(!$result.success&&!d?.signal?.aborted&&Date.now()-$start<$budget&&($rejected?$body!==a:([502,503,504].includes($result.status)&&(/^upstream (?:empty stream|stream failed|non-sse)/i.test($error)||$json&&/^upstream connection lost/i.test($error))&&!/rate.?limit|quota|authenticat|unauthorized|forbidden|invalid.?api.?key|payment/i.test($error)))){$result.response?.body?.cancel().catch(()=>{});w.info(\"RETRY\",`Pre-content ${$result.status}; retrying once in 1000ms`);await new Promise($resolve=>{let $signal=d?.signal,$timer;let $done=()=>{clearTimeout($timer);$signal?.removeEventListener(\"abort\",$done);$resolve()};$timer=setTimeout($done,1000);$signal?.addEventListener(\"abort\",$done,{once:!0});$signal?.aborted&&$done()});if(!d?.signal?.aborted)$result=await $run($body)}return $reject($result)?{...$result,$9rRequestFailure:!0}:$result})();if(d?.signal?.aborted)return new Response(null,{status:499});if(B.$9rRequestFailure)return B.response;"
+find = "I=await (0,k.wk)({body:{...a,model:`${A}/${B}`},modelInfo:{provider:A,model:B},accountChanged:D.size>0,credentials:c,log:x,clientRawRequest:e,connectionId:b.connectionId,userAgent:C,apiKey:r,ccFilterNaming:!!j.ccFilterNaming,rtkEnabled:!!j.rtkEnabled,headroomEnabled:!!j.headroomEnabled,headroomUrl:j.headroomUrl||l.ag,headroomCompressUserMessages:!!j.headroomCompressUserMessages,headroomTimeoutMs:j.headroomTimeoutMs,cavemanEnabled:!!j.cavemanEnabled,cavemanLevel:j.cavemanLevel||\"full\",ponytailEnabled:!!j.ponytailEnabled,ponytailLevel:j.ponytailLevel||\"full\",customPromptEnabled:!!j.customPromptEnabled,customPrompt:w?.system??j.customPrompt??\"\",customPromptPairs:w?.pairs,reaAllowEnabled:!!j.reaAllowEnabled,pxpipeEnabled:!!j.pxpipeEnabled,pxpipeMinChars:j.pxpipeMinChars,pxpipeTimeoutMs:j.pxpipeTimeoutMs,pxpipeTransform:j.pxpipeEnabled?await (0,m.RG)():null,onPxpipeEvent:n.T0,providerThinking:H,providerOverrides:(j.providerOverrides||{})[A]||null,sourceFormatOverride:i?.url?(0,v.t)(new URL(i.url).pathname,a):null,onCredentialsRefreshed:async a=>{await (0,y.vN)(b.connectionId,{...a,existingProviderSpecificData:b.providerSpecificData,testStatus:\"active\"})},onRequestSuccess:async()=>{await (0,f.Pt)(b.connectionId,b,B),(0,g.vO)(b.connectionId,B)}});"
+replace = "I=await(async()=>{if(i?.signal?.aborted)return{success:!1,response:new Response(null,{status:499})};let $start=Date.now(),$reject=$r=>!$r.success&&[400,422,502,503,504].includes($r.status)&&($r.code===\"invalid_encrypted_content\"||/\\bencrypted content(?: +[^\\s]+)? +could not be (?:verified|decrypted)\\b/i.test(String($r.error||\"\"))),$strip=$body=>{if(!Array.isArray($body?.input))return $body;let $out=[],$hit=false,$drop=false;for(let $item of $body.input){if($item?.type===\"reasoning\"){if($drop=typeof $item.encrypted_content===\"string\"&&!!$item.encrypted_content){$hit=true;continue}}else if($item?.type===\"message\"||$item?.type===\"function_call_output\")$drop=false;else if($drop&&$item?.type===\"function_call\")$item=(({id:$id,...$rest})=>$rest)($item);$out.push($item)}return $hit?{...$body,input:$out}:$body},$run=async($body=a)=>(0,k.wk)({body:{...structuredClone($body),model:`${A}/${B}`},modelInfo:{provider:A,model:B},accountChanged:D.size>0,credentials:c,log:x,clientRawRequest:e,clientSignal:i?.signal,connectionId:b.connectionId,userAgent:C,apiKey:r,ccFilterNaming:!!j.ccFilterNaming,rtkEnabled:!!j.rtkEnabled,headroomEnabled:!!j.headroomEnabled,headroomUrl:j.headroomUrl||l.ag,headroomCompressUserMessages:!!j.headroomCompressUserMessages,headroomTimeoutMs:j.headroomTimeoutMs,cavemanEnabled:!!j.cavemanEnabled,cavemanLevel:j.cavemanLevel||\"full\",ponytailEnabled:!!j.ponytailEnabled,ponytailLevel:j.ponytailLevel||\"full\",customPromptEnabled:!!j.customPromptEnabled,customPrompt:w?.system??j.customPrompt??\"\",customPromptPairs:w?.pairs,reaAllowEnabled:!!j.reaAllowEnabled,pxpipeEnabled:!!j.pxpipeEnabled,pxpipeMinChars:j.pxpipeMinChars,pxpipeTimeoutMs:j.pxpipeTimeoutMs,pxpipeTransform:j.pxpipeEnabled?await (0,m.RG)():null,onPxpipeEvent:n.T0,providerThinking:H,providerOverrides:(j.providerOverrides||{})[A]||null,sourceFormatOverride:i?.url?(0,v.t)(new URL(i.url).pathname,a):null,onCredentialsRefreshed:async a=>{await (0,y.vN)(b.connectionId,{...a,existingProviderSpecificData:b.providerSpecificData,testStatus:\"active\"})},onRequestSuccess:async()=>{await (0,f.Pt)(b.connectionId,b,B),(0,g.vO)(b.connectionId,B)}}),$result=await $run(),$error=String($result.error||\"\"),$rejected=$reject($result),$body=$rejected?$strip(a):a,$json=!a?.stream,$budget=$json?Number(process.env[\"9R_JSON_RETRY_BUDGET_MS\"]??120000):30000;(!Number.isFinite($budget)||$budget>2147483647)&&($budget=$json?120000:30000);if(!$result.success&&!i?.signal?.aborted&&Date.now()-$start<$budget&&($rejected?$body!==a:([502,503,504].includes($result.status)&&(/^upstream (?:empty stream|stream failed|non-sse)/i.test($error)||$json&&/^upstream connection lost/i.test($error))&&!/rate.?limit|quota|authenticat|unauthorized|forbidden|invalid.?api.?key|payment/i.test($error)))){$result.response?.body?.cancel().catch(()=>{});x.info(\"RETRY\",`Pre-content ${$result.status}; retrying once in 1000ms`);await new Promise($resolve=>{let $signal=i?.signal,$timer;let $done=()=>{clearTimeout($timer);$signal?.removeEventListener(\"abort\",$done);$resolve()};$timer=setTimeout($done,1000);$signal?.addEventListener(\"abort\",$done,{once:!0});$signal?.aborted&&$done()});if(!i?.signal?.aborted)$result=await $run($body)}return $reject($result)?{...$result,$9rRequestFailure:!0}:$result})();if(i?.signal?.aborted)return new Response(null,{status:499});if(I.$9rRequestFailure)return I.response;"
 
 [[patch]]
 id = "chatcore-client-signal"
@@ -1300,8 +1277,8 @@ order = 107
 group = "stream-cancel"
 summary = "Nhận client signal trong chat core"
 why = "Bounded pre-content recovery; never replay committed content or tool calls"
-find = "providerThinking:ap,providerOverrides:aq}){let ar,as,at,au,av,aw,ax,"
-replace = "providerThinking:ap,providerOverrides:aq,clientSignal:$clientSignal}){let ar,as,at,au,av,aw,ax,"
+find = "providerThinking:at,providerOverrides:au}){var av;let aw,ax,ay,az"
+replace = "providerThinking:at,providerOverrides:au,clientSignal:$clientSignal}){var av;let aw,ax,ay,az"
 
 [[patch]]
 id = "stream-controller-bind-client"
@@ -1309,8 +1286,8 @@ order = 108
 group = "stream-cancel"
 summary = "Truyền tín hiệu hủy vào controller upstream"
 why = "Bounded pre-content recovery; never replay committed content or tool calls"
-find = "log:d,provider:ay,model:az,reqTag:aC}),bb="
-replace = "log:d,provider:ay,model:az,reqTag:aC,clientSignal:$clientSignal}),bb="
+find = "log:S,provider:aD,model:aE,reqTag:aH}),bl="
+replace = "log:S,provider:aD,model:aE,reqTag:aH,clientSignal:$clientSignal}),bl="
 
 [[patch]]
 id = "stream-controller-compose-signal"
@@ -1358,16 +1335,16 @@ order = 113
 group = "stream-cancel"
 summary = "ResponseAborted là hủy request, không phải lỗi upstream"
 why = "Client cancellation exits before failure logging; genuine upstream errors keep their original status"
-find = "catch(c){if(a7?.finish(!0),"
-replace = "catch(c){if($clientSignal?.aborted)return ba.handleComplete(),(0,p.A1)(499,\"Request aborted\");if(a7?.finish(!0),"
+find = "catch(c){if(bh?.finish(!0),"
+replace = "catch(c){if($clientSignal?.aborted)return bk.handleComplete(),(0,p.A1)(499,\"Request aborted\");if(bh?.finish(!0),"
 
 [[patch]]
 id = "combo-stop-client-cancel"
 order = 114
 summary = "Client đã ngắt (499) thì combo dừng ngay, không fallback sang model khác"
 why = "Only the internal bodyless cancellation response stops fallback; upstream errors keep their body and fall back"
-find = 'let g=await c(a,f);if(g.ok)'
-replace = 'let g=await c(a,f);if(499===g.status&&!g.body)return g;if(g.ok)'
+find = "let k=g?await f(a,c,g):await f(a,c);if(k.ok)"
+replace = "let k=g?await f(a,c,g):await f(a,c);if(499===k.status&&!k.body)return k;if(k.ok)"
 
 [[patch]]
 id = "stream-controller-client-cancel-log"
@@ -1384,8 +1361,8 @@ order = 116
 group = "responses-read"
 summary = "Chuyển tín hiệu hủy của client vào converter Responses"
 why = "Responses non-stream phải kết thúc độc lập với việc socket đóng"
-find = "(0,x.I)({...bd,providerResponse:au"
-replace = "(0,x.I)({...bd,clientSignal:typeof $clientSignal===\"undefined\"?void 0:$clientSignal,providerResponse:au"
+find = "(0,x.I)({...bn,providerResponse:az"
+replace = "(0,x.I)({...bn,clientSignal:typeof $clientSignal===\"undefined\"?void 0:$clientSignal,providerResponse:az"
 
 [[patch]]
 id = "responses-read-input"
@@ -1393,8 +1370,8 @@ order = 117
 group = "responses-read"
 summary = "Nhận tín hiệu hủy trong converter"
 why = "Responses non-stream phải kết thúc độc lập với việc socket đóng"
-find = "appendLog:E,reqTag:F,log:G}){let H={"
-replace = "appendLog:E,reqTag:F,log:G,clientSignal:$client}){let H={"
+find = "appendLog:F,reqTag:G,log:H}){let I={"
+replace = "appendLog:F,reqTag:G,log:H,clientSignal:$client}){let I={"
 
 [[patch]]
 id = "responses-read-reader"
@@ -1402,8 +1379,8 @@ order = 118
 group = "responses-read"
 summary = "Dừng reader ở terminal frame, client cancel hoặc hết hạn"
 why = "Responses non-stream phải kết thúc độc lập với việc socket đóng"
-find = 'output:i,usage:h.usage}}var h=c(60210)'
-replace = "output:i,usage:h.usage}}async function $readResponses($body,$client){\nconst $reader=$body.getReader(),$decoder=new TextDecoder(),$state={responseId:\"\",created:Math.floor(Date.now()/1e3),status:\"in_progress\",usage:{...f},items:new Map};\nlet $buf=\"\",$timed=false,$ms=Number(process.env[\"9R_ATTEMPT_DEADLINE_MS\"]??240000);\nif(!Number.isFinite($ms))$ms=240000;\nconst $stop=()=>$reader.cancel().catch(()=>{}),$timer=$ms>0?setTimeout(()=>{$timed=true;$stop()},$ms):null,$beg=Date.now(),$wire={frames:0,bytes:0,content:0,first:null,last:$beg};\ntry{$client?.addEventListener(\"abort\",$stop,{once:true});for(;;){\n$client?.throwIfAborted();const {done:$done,value:$bytes}=await $reader.read();$client?.throwIfAborted();\nif($bytes)$wire.bytes+=$bytes.byteLength,$wire.last=Date.now();\nif($timed)throw Object.assign(Error(\"Responses SSE read deadline exceeded\"),{code:\"9R_RESPONSES_DEADLINE\"});\nconst $frames=($buf+=$decoder.decode($bytes,{stream:!$done})).split(/\\r?\\n\\r?\\n/);$buf=$done?\"\":$frames.pop();\nfor(const $frame of $frames){const $lines=$frame.split(/\\r?\\n/),$data=$lines.filter($l=>$l.startsWith(\"data:\")).map($l=>$l.slice(5).trimStart()).join(\"\\n\");if(!$data||$data===\"[DONE]\")continue;\nconst $obj=JSON.parse($data),$type=$lines.find($l=>$l.startsWith(\"event:\"))?.slice(6).trim()||$obj.type;\n$wire.frames++;if(\"response.output_item.added\"===$type||/^response\\.(?:output_text|refusal|reasoning_text|reasoning_summary_text|reasoning_summary_part\\.added|function_call_arguments|custom_tool_call_input|output_audio)\\.delta$/.test($type))$wire.content++,$wire.first??=Date.now()-$beg;if([\"response.failed\",\"response.incomplete\",\"error\"].includes($type)){let $er=$obj.response?.error||$obj.error||{},$msg=\"string\"==typeof $er?$er:$er.message||$obj.message||$type;throw Object.assign(Error($msg),{code:\"9R_RESPONSES_EVENT\",event:$type,status:$er.status??$er.status_code??$obj.status,providerCode:$er.code??$obj.code,reason:$obj.response?.incomplete_details?.reason})}\ne(\"event: \"+$type+\"\\ndata: \"+JSON.stringify($obj),$state);\nif($type===\"response.completed\"||$type===\"response.done\"){const $r=$obj.response||{};return {...$r,id:$r.id||$state.responseId||`resp_${Date.now()}`,created_at:$r.created_at??$state.created,object:\"response\",status:\"completed\",output:$r.output??Array.from($state.items.entries()).sort(([$a],[$b])=>$a-$b).map(([, $item])=>$item),usage:$r.usage??$state.usage}}}\nif($done)throw Object.assign(Error(\"Responses SSE ended before completion\"),{code:\"9R_RESPONSES_EOF\"})}}catch($err){throw Object.assign($err,{wire:{frames:$wire.frames,bytes:$wire.bytes,content:$wire.content,first:$wire.first,idle:Date.now()-$wire.last}})}\nfinally{clearTimeout($timer);$client?.removeEventListener(\"abort\",$stop);$stop();$reader.releaseLock()}}var h=c(60210)"
+find = "request:(0,m.Fo)(u,v),providerRequest:x||w||null};"
+replace = "request:(0,m.Fo)(u,v),providerRequest:x||w||null};async function $readResponses($body,$client){\nconst $reader=$body.getReader(),$decoder=new TextDecoder(),$state={responseId:\"\",created:Math.floor(Date.now()/1e3),status:\"in_progress\",usage:{...f},items:new Map};\nlet $buf=\"\",$timed=false,$ms=Number(process.env[\"9R_ATTEMPT_DEADLINE_MS\"]??240000);\nif(!Number.isFinite($ms))$ms=240000;\nconst $stop=()=>$reader.cancel().catch(()=>{}),$timer=$ms>0?setTimeout(()=>{$timed=true;$stop()},$ms):null,$beg=Date.now(),$wire={frames:0,bytes:0,content:0,first:null,last:$beg};\ntry{$client?.addEventListener(\"abort\",$stop,{once:true});for(;;){\n$client?.throwIfAborted();const {done:$done,value:$bytes}=await $reader.read();$client?.throwIfAborted();\nif($bytes)$wire.bytes+=$bytes.byteLength,$wire.last=Date.now();\nif($timed)throw Object.assign(Error(\"Responses SSE read deadline exceeded\"),{code:\"9R_RESPONSES_DEADLINE\"});\nconst $frames=($buf+=$decoder.decode($bytes,{stream:!$done})).split(/\\r?\\n\\r?\\n/);$buf=$done?\"\":$frames.pop();\nfor(const $frame of $frames){const $lines=$frame.split(/\\r?\\n/),$data=$lines.filter($l=>$l.startsWith(\"data:\")).map($l=>$l.slice(5).trimStart()).join(\"\\n\");if(!$data||$data===\"[DONE]\")continue;\nconst $obj=JSON.parse($data),$type=$lines.find($l=>$l.startsWith(\"event:\"))?.slice(6).trim()||$obj.type;\n$wire.frames++;if(\"response.output_item.added\"===$type||/^response\\.(?:output_text|refusal|reasoning_text|reasoning_summary_text|reasoning_summary_part\\.added|function_call_arguments|custom_tool_call_input|output_audio)\\.delta$/.test($type))$wire.content++,$wire.first??=Date.now()-$beg;if([\"response.failed\",\"response.incomplete\",\"error\"].includes($type)){let $er=$obj.response?.error||$obj.error||{},$msg=\"string\"==typeof $er?$er:$er.message||$obj.message||$type;throw Object.assign(Error($msg),{code:\"9R_RESPONSES_EVENT\",event:$type,status:$er.status??$er.status_code??$obj.status,providerCode:$er.code??$obj.code,reason:$obj.response?.incomplete_details?.reason})}\ne(\"event: \"+$type+\"\\ndata: \"+JSON.stringify($obj),$state);\nif($type===\"response.completed\"||$type===\"response.done\"){const $r=$obj.response||{};return {...$r,id:$r.id||$state.responseId||`resp_${Date.now()}`,created_at:$r.created_at??$state.created,object:\"response\",status:\"completed\",output:$r.output??Array.from($state.items.entries()).sort(([$a],[$b])=>$a-$b).map(([, $item])=>$item),usage:$r.usage??$state.usage}}}\nif($done)throw Object.assign(Error(\"Responses SSE ended before completion\"),{code:\"9R_RESPONSES_EOF\"})}}catch($err){throw Object.assign($err,{wire:{frames:$wire.frames,bytes:$wire.bytes,content:$wire.content,first:$wire.first,idle:Date.now()-$wire.last}})}\nfinally{clearTimeout($timer);$client?.removeEventListener(\"abort\",$stop);$stop();$reader.releaseLock()}}"
 
 [[patch]]
 id = "responses-read-read"
@@ -1411,8 +1388,8 @@ order = 119
 group = "responses-read"
 summary = "Ràng buộc reader với request hiện tại"
 why = "Responses non-stream phải kết thúc độc lập với việc socket đóng"
-find = 'let c,d=await g(a.body);'
-replace = 'let c,d=await $readResponses(a.body,$client);'
+find = "let c,h=await async function(a){if(!a||\"function\"!=typeof a.getReader)return{id:`resp_${Date.now()}`,object:\"response\",created_at:Math.floor(Date.now()/1e3),status:\"failed\",output:[],usage:{...f}};let b=a.getReader(),c=new TextDecoder,g=\"\",h={responseId:\"\",created:Math.floor(Date.now()/1e3),status:\"in_progress\",usage:{...f},items:new Map};try{for(;;){let{done:a,value:f}=await (0,d.A)(b);if(a)break;let i=(g+=c.decode(f,{stream:!0})).split(\"\\n\\n\");for(let a of(g=i.pop()||\"\",i))e(a,h)}g.trim()&&e(g,h)}finally{b.releaseLock()}let i=[],j=h.items.size>0?Math.max(...h.items.keys()):-1;for(let a=0;a<=j;a++)i.push(h.items.get(a)||{type:\"message\",content:[],role:\"assistant\"});return{id:h.responseId||`resp_${Date.now()}_${Math.random().toString(36).slice(2,8)}`,object:\"response\",created_at:h.created,status:h.status||\"completed\",output:i,usage:h.usage}}(a.body);"
+replace = "let c,h=await $readResponses(a.body,$client);let $9rOld=()=>async function(a){if(!a||\"function\"!=typeof a.getReader)return{id:`resp_${Date.now()}`,object:\"response\",created_at:Math.floor(Date.now()/1e3),status:\"failed\",output:[],usage:{...f}};let b=a.getReader(),c=new TextDecoder,g=\"\",h={responseId:\"\",created:Math.floor(Date.now()/1e3),status:\"in_progress\",usage:{...f},items:new Map};try{for(;;){let{done:a,value:f}=await (0,d.A)(b);if(a)break;let i=(g+=c.decode(f,{stream:!0})).split(\"\\n\\n\");for(let a of(g=i.pop()||\"\",i))e(a,h)}g.trim()&&e(g,h)}finally{b.releaseLock()}let i=[],j=h.items.size>0?Math.max(...h.items.keys()):-1;for(let a=0;a<=j;a++)i.push(h.items.get(a)||{type:\"message\",content:[],role:\"assistant\"});return{id:h.responseId||`resp_${Date.now()}_${Math.random().toString(36).slice(2,8)}`,object:\"response\",created_at:h.created,status:h.status||\"completed\",output:i,usage:h.usage}}(a.body);"
 
 [[patch]]
 id = "responses-read-classify"
@@ -1420,16 +1397,16 @@ order = 120
 group = "responses-read"
 summary = "Phân biệt client cancel, timeout và lỗi upstream"
 why = "Responses non-stream phải kết thúc độc lập với việc socket đóng"
-find = "catch(a){if(console.error(\"[ChatCore] Responses API SSE→JSON failed:\",a),a instanceof d.k)return E({status:`FAILED ${j.gx.GATEWAY_TIMEOUT}`}),(0,i.A1)(j.gx.GATEWAY_TIMEOUT,a.message);return(0,i.A1)(j.gx.BAD_GATEWAY,\"Failed to convert streaming response to JSON\")}"
-replace = "catch($e){if($client?.aborted)return(0,i.A1)(499,\"Request aborted\");if($e?.code===\"9R_RESPONSES_DEADLINE\")return(0,i.A1)(504,$e.message);if($e instanceof d.k)return E({status:`FAILED ${j.gx.GATEWAY_TIMEOUT}`}),(0,i.A1)(j.gx.GATEWAY_TIMEOUT,$e.message);let $m=(String($e?.message||$e||\"\").replace(/\\s+/g,\" \").trim().slice(0,200)||\"unknown error\")+(\"string\"==typeof $e?.cause?.code&&$e.cause.code?\" (\"+$e.cause.code+\")\":\"\"),$w=$e?.wire,$fail=($status,$error,$code)=>{let $out=(0,i.A1)($status,$error);return $code&&($out.code=$code),$out};if($e?.code===\"9R_RESPONSES_EVENT\"){if(\"response.incomplete\"===$e.event)return console.error(\"[ChatCore] Responses API SSE→JSON incomplete:\",$e.reason||$m),$fail(j.gx.BAD_GATEWAY,\"upstream incomplete: \"+$m+($e.reason?\" (\"+$e.reason+\")\":\"\"),\"9R_UPSTREAM_INCOMPLETE\");return console.error(\"[ChatCore] Responses API SSE→JSON failed:\",$m),$fail(Number.isInteger($e.status)&&$e.status>=400&&$e.status<=599?$e.status:j.gx.BAD_GATEWAY,\"upstream stream failed: \"+$m,\"string\"==typeof $e.providerCode&&$e.providerCode?$e.providerCode:void 0)}return console.error(\"[ChatCore] Responses API SSE→JSON failed:\",$e,$w?` · wire frames=${$w.frames} bytes=${$w.bytes} content=${$w.content} first_content=${null===$w.first?\"none\":$w.first+\"ms\"} idle=${$w.idle}ms`:\"\"),$fail(j.gx.BAD_GATEWAY,\"upstream connection lost: \"+$m,\"9R_UPSTREAM_DISCONNECTED\")}"
+find = "catch(a){if(console.error(\"[ChatCore] Responses API SSE→JSON failed:\",a),a instanceof d.k)return F({status:`FAILED ${i.gx.GATEWAY_TIMEOUT}`}),(0,h.A1)(i.gx.GATEWAY_TIMEOUT,a.message);return(0,h.A1)(i.gx.BAD_GATEWAY,\"Failed to convert streaming response to JSON\")}"
+replace = "catch($e){if($client?.aborted)return(0,h.A1)(499,\"Request aborted\");if($e?.code===\"9R_RESPONSES_DEADLINE\")return(0,h.A1)(504,$e.message);if($e instanceof d.k)return F({status:`FAILED ${i.gx.GATEWAY_TIMEOUT}`}),(0,h.A1)(i.gx.GATEWAY_TIMEOUT,$e.message);let $m=(String($e?.message||$e||\"\").replace(/\\s+/g,\" \").trim().slice(0,200)||\"unknown error\")+(\"string\"==typeof $e?.cause?.code&&$e.cause.code?\" (\"+$e.cause.code+\")\":\"\"),$w=$e?.wire,$fail=($status,$error,$code)=>{let $out=(0,h.A1)($status,$error);return $code&&($out.code=$code),$out};if($e?.code===\"9R_RESPONSES_EVENT\"){if(\"response.incomplete\"===$e.event)return console.error(\"[ChatCore] Responses API SSE→JSON incomplete:\",$e.reason||$m),$fail(i.gx.BAD_GATEWAY,\"upstream incomplete: \"+$m+($e.reason?\" (\"+$e.reason+\")\":\"\"),\"9R_UPSTREAM_INCOMPLETE\");return console.error(\"[ChatCore] Responses API SSE→JSON failed:\",$m),$fail(Number.isInteger($e.status)&&$e.status>=400&&$e.status<=599?$e.status:i.gx.BAD_GATEWAY,\"upstream stream failed: \"+$m,\"string\"==typeof $e.providerCode&&$e.providerCode?$e.providerCode:void 0)}return console.error(\"[ChatCore] Responses API SSE→JSON failed:\",$e,$w?` · wire frames=${$w.frames} bytes=${$w.bytes} content=${$w.content} first_content=${null===$w.first?\"none\":$w.first+\"ms\"} idle=${$w.idle}ms`:\"\"),$fail(i.gx.BAD_GATEWAY,\"upstream connection lost: \"+$m,\"9R_UPSTREAM_DISCONNECTED\")}"
 
 [[patch]]
 id = "first-content-next-model"
 order = 121
 summary = "Hết hạn nội dung đầu tiên: bỏ qua xoay account, chuyển model trong combo"
 why = "Không thử lại cùng model im lặng trên mọi account; giữ nguyên xử lý lỗi mạng, quota và auth"
-find = "if(B.success)return B.response;let G=\"claude\"===C?(0,o.h_)(B.status,B.error,B.response?.headers):null;"
-replace = "if(B.success||B.status===504&&B.code===\"9R_FIRST_CONTENT_TIMEOUT\")return B.response;let G=\"claude\"===C?(0,o.h_)(B.status,B.error,B.response?.headers):null;"
+find = "if(I.success)return I.response;let J=\"claude\"===A?(0,p.h_)(I.status,I.error,I.response?.headers):null;"
+replace = "if(I.success||I.status===504&&I.code===\"9R_FIRST_CONTENT_TIMEOUT\")return I.response;let J=\"claude\"===A?(0,p.h_)(I.status,I.error,I.response?.headers):null;"
 
 [[patch]]
 id = "first-content-cancel-cleanup"
@@ -1445,8 +1422,8 @@ order = 123
 group = "tunnel-registration-status"
 summary = "Report failed tunnel registration before checking alias health"
 why = "Fetch resolves for HTTP errors; a rejected registration must not be saved as successful"
-find = 'async function ab(a,b){await fetch(`${V}/api/tunnel/register`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({shortId:a,tunnelUrl:b})})}'
-replace = 'async function ab(a,b){let $r=await fetch(`${V}/api/tunnel/register`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({shortId:a,tunnelUrl:b})});if(!$r.ok)throw Error(`Tunnel registration HTTP ${$r.status}`)}'
+find = "async function $(a,b){await fetch(`${T}/api/tunnel/register`,{method:\"POST\",headers:{\"Content-Type\":\"application/json\"},body:JSON.stringify({shortId:a,tunnelUrl:b})})}"
+replace = "async function $(a,b){let $r=await fetch(`${T}/api/tunnel/register`,{method:\"POST\",headers:{\"Content-Type\":\"application/json\"},body:JSON.stringify({shortId:a,tunnelUrl:b})});if(!$r.ok)throw Error(`Tunnel registration HTTP ${$r.status}`)}"
 
 [[patch]]
 id = "tunnel-url-change-error"
@@ -1462,8 +1439,8 @@ id = "responses-reasoning-text-scope"
 order = 125
 summary = "Responses: chỉ bỏ reasoning.content khi gửi tới freegg.app (400 array_above_max_length)"
 why = "2026-12-04 freegg.app/v1/responses tra 400 'Invalid input[2].content: array too long. Expected an array with maximum length 0' cho moi request co lich su thinking; router thu lai cung body loi tren 4 key roi khoa key 5s. Nguyen nhan: responses-reasoning-text-replay them content:[{reasoning_text}] toan cuc vi AgentRouter/deepseek doi truong do, nen khong duoc go toan cuc. transformRequest cua executor openai-compatible (7373.js, module 96179) la diem moi lan gui va moi lan retry di qua, co san URL dich: chi bo content cua item type=reasoning khi origin dung la https://freegg.app. Giu nguyen summary, encrypted_content, message/function_call/function_call_output/input_image, tools va moi origin khac. GO KHI freegg CHAP NHAN reasoning.content hoac UPSTREAM TU PHAN LOAI THEO PROVIDER."
-find = 'transformRequest(a,b,c,d){let e=this.applyJsonSchemaFallback(this.applyNousAttribution(a,b,c,d));return e&&"object"==typeof e&&'
-replace = 'transformRequest(a,b,c,d){let e=this.applyJsonSchemaFallback(this.applyNousAttribution(a,b,c,d));if(e&&"object"==typeof e&&this.provider?.startsWith("openai-compatible-"))try{let $u=this.buildUrl(a,c,0,d);if(URL.canParse($u)&&"https:"===new URL($u).protocol&&"https://freegg.app"===new URL($u).origin&&Array.isArray(e.input)){let $hit=!1,$input=e.input.map($i=>{if($i?.type==="reasoning"&&Array.isArray($i.content)){return $hit=!0,(({content:$c,...$r})=>$r)($i)}return $i});$hit&&(e={...e,input:$input})}}catch{}return e&&"object"==typeof e&&'
+find = "transformRequest(a,b,c,d){let e=this.applyJsonSchemaFallback(this.applyNousAttribution(a,b,c,d));if(e&&\"object\"==typeof e){"
+replace = "transformRequest(a,b,c,d){let e=this.applyJsonSchemaFallback(this.applyNousAttribution(a,b,c,d));if(e&&\"object\"==typeof e&&this.provider?.startsWith(\"openai-compatible-\"))try{let $u=this.buildUrl(a,c,0,d);if(URL.canParse($u)&&\"https:\"===new URL($u).protocol&&\"https://freegg.app\"===new URL($u).origin&&Array.isArray(e.input)){let $hit=!1,$input=e.input.map($i=>{if($i?.type===\"reasoning\"&&Array.isArray($i.content)){return $hit=!0,(({content:$c,...$r})=>$r)($i)}return $i});$hit&&(e={...e,input:$input})}}catch{}if(e&&\"object\"==typeof e){"
 
 [[patch]]
 id = "payload-too-large-no-lock"
@@ -1570,8 +1547,8 @@ id = "response-header-timeout"
 order = 134
 summary = "Streaming request waits at most 120s for response headers (9R_RESPONSE_HEADER_TIMEOUT_MS), then the combo moves on"
 why = "Stock executor: FETCH_CONNECT_TIMEOUT_MS covers connect plus headers, 180s after connect-timeout-180s, and its retry loop repeats the same URL up to 3 times before the combo sees a failure. Measured 2026-12-12 over 3 days: 53 of 3544 healthy streams got their first token after 60s (max 257s), so a 60s cap would cut ~1.5% of good requests; one request waited 172.8s and then failed with ECONNRESET. Default 120s (p99.8). On expiry the fetch is aborted with an error carrying 9R_RESPONSE_HEADER_TIMEOUT; the combo treats it like any transport failure. Only streaming requests; <=0 disables"
-find = "signal:ba.signal,log:d,proxyOptions:bb,providerOverrides:aq});au=a.response,av=a.url,aw=a.headers,ax=a.transformedBody,bc=a.responseFormat||aL;let b=(0,C.g4)(ar);b?.size&&(as=new Map([...as||[],...b])),aX.logTargetRequest(av,aw,ax)}"
-replace = "signal:(()=>{let $9rh=aT?Number(process.env[\"9R_RESPONSE_HEADER_TIMEOUT_MS\"]||120000):0;if(!Number.isFinite($9rh)||$9rh>2147483647)$9rh=120000;if(!($9rh>0))return ba.signal;try{let $9rc=new AbortController,$9rt=setTimeout(()=>{try{$9rc.abort(Object.assign(Error(\"response header timeout after \"+$9rh+\"ms\"),{code:\"9R_RESPONSE_HEADER_TIMEOUT\",stack:\"\"}))}catch{}},$9rh);return ba.$9rl=()=>{clearTimeout($9rt);ba.$9rl=null},AbortSignal.any([ba.signal,$9rc.signal])}catch{return ba.signal}})(),log:d,proxyOptions:bb,providerOverrides:aq});ba.$9rl?.();au=a.response,av=a.url,aw=a.headers,ax=a.transformedBody,bc=a.responseFormat||aL;let b=(0,C.g4)(ar);b?.size&&(as=new Map([...as||[],...b])),aX.logTargetRequest(av,aw,ax)}"
+find = "signal:bk.signal,log:S,proxyOptions:bl,providerOverrides:au});az=a.response,aA=a.url,aB=a.headers,aC=a.transformedBody,bm=a.responseFormat||aQ;let b=(0,C.g4)(aw);b?.size&&(ax=new Map([...ax||[],...b])),a3.logTargetRequest(aA,aB,aC)}"
+replace = "signal:(()=>{let $9rh=aY?Number(process.env[\"9R_RESPONSE_HEADER_TIMEOUT_MS\"]||120000):0;if(!Number.isFinite($9rh)||$9rh>2147483647)$9rh=120000;if(!($9rh>0))return bk.signal;try{let $9rc=new AbortController,$9rt=setTimeout(()=>{try{$9rc.abort(Object.assign(Error(\"response header timeout after \"+$9rh+\"ms\"),{code:\"9R_RESPONSE_HEADER_TIMEOUT\",stack:\"\"}))}catch{}},$9rh);return bk.$9rl=()=>{clearTimeout($9rt);bk.$9rl=null},AbortSignal.any([bk.signal,$9rc.signal])}catch{return bk.signal}})(),log:S,proxyOptions:bl,providerOverrides:au});bk.$9rl?.();az=a.response,aA=a.url,aB=a.headers,aC=a.transformedBody,bm=a.responseFormat||aQ;let b=(0,C.g4)(aw);b?.size&&(ax=new Map([...ax||[],...b])),a3.logTargetRequest(aA,aB,aC)}"
 
 [[patch]]
 id = "response-header-timeout-no-retry"
@@ -1659,8 +1636,8 @@ id = "responses-incomplete-no-rotate"
 order = 138
 summary = "Responses request JSON kết thúc bằng response.incomplete: không khoá key, không xoay account, combo chuyển model ngay"
 why = "2026-12-10 18:05 and 07:54: one JSON request ended with response.incomplete on 4 and 2 consecutive accounts of the same model, 22–53s each, every account locked 30s and marked unavailable. The stream path already treats incomplete (reasoning using up the output budget) as a property of the request, not of the account (responses-incomplete-as-error); the non-stream path still threw it, the converter reported one generic 502 and the account loop rotated. The converter now tags it 9R_UPSTREAM_INCOMPLETE; the account loop returns that failure to the combo before any key state is written. Nothing is retried on another account of the same model"
-find = "let K=null,L=B.resetsAtMs||G?.resetsAtMs;if(\"antigravity\"===C&&(409===B.status||429===B.status)&&("
-replace = "let K=null,L=B.resetsAtMs||G?.resetsAtMs;if(\"9R_UPSTREAM_INCOMPLETE\"===B.code)return B.response;if(\"antigravity\"===C&&(409===B.status||429===B.status)&&("
+find = "let K=null,L=I.resetsAtMs||J?.resetsAtMs;if(\"antigravity\"===A&&(409===I.status||429===I.status)&&("
+replace = "let K=null,L=I.resetsAtMs||J?.resetsAtMs;if(\"9R_UPSTREAM_INCOMPLETE\"===I.code)return I.response;if(\"antigravity\"===A&&(409===I.status||429===I.status)&&("
 
 
 [[patch]]
@@ -1706,5 +1683,5 @@ id = "zcode-memory-extract-block"
 order = 144
 summary = "Chặn background project_memory_extract của ZCode ngay tại router, không gọi provider"
 why = "2026-12-22 logs: ZCode background project_memory_extract kept retrying a 605-message / 412-tool payload through the 9-model claude-opus-5-5 combo after the chat turn had finished (router logs showed repeated POSTs every few seconds; ZCode logs showed attempts 1-5 timing out after ~5 minutes, maxAttempts 11). The request carries x-zcode-query-source: project_memory_extract. Return 400 before reading the body or hitting any provider so the memory job fails fast without spending tokens; normal chat requests (main_turn and other query sources) pass unchanged. 9R_BLOCK_ZCODE_QUERY_SOURCES is read on every call: default project_memory_extract, comma-separated list, or off/empty to disable."
-find = 'async function F(a,b=null){let c;try{c=await a.json()}catch{return w.warn("CHAT","Invalid JSON body"),(0,n.yj)(t.gx.BAD_REQUEST,"Invalid JSON body")}'
-replace = 'async function F(a,b=null){let $qs=(a?.headers?.get?.("x-zcode-query-source")||"").trim(),$bl=process.env["9R_BLOCK_ZCODE_QUERY_SOURCES"];$bl==null&&($bl="project_memory_extract");if($qs&&$bl&&!/^(0|false|no|off)$/i.test($bl.trim())&&$bl.split(",").some($v=>$v.trim()===$qs))return (0,n.yj)(t.gx.BAD_REQUEST,"Blocked query source: "+$qs);let c;try{c=await a.json()}catch{return w.warn("CHAT","Invalid JSON body"),(0,n.yj)(t.gx.BAD_REQUEST,"Invalid JSON body")}'
+find = "async function G(a,b=null){let c;try{c=await a.json()}catch{return x.warn(\"CHAT\",\"Invalid JSON body\"),(0,o.yj)(u.gx.BAD_REQUEST,\"Invalid JSON body\")}"
+replace = "async function G(a,b=null){let $qs=(a?.headers?.get?.(\"x-zcode-query-source\")||\"\").trim(),$bl=process.env[\"9R_BLOCK_ZCODE_QUERY_SOURCES\"];$bl==null&&($bl=\"project_memory_extract\");if($qs&&$bl&&!/^(0|false|no|off)$/i.test($bl.trim())&&$bl.split(\",\").some($v=>$v.trim()===$qs))return (0,o.yj)(u.gx.BAD_REQUEST,\"Blocked query source: \"+$qs);let c;try{c=await a.json()}catch{return x.warn(\"CHAT\",\"Invalid JSON body\"),(0,o.yj)(u.gx.BAD_REQUEST,\"Invalid JSON body\")}"

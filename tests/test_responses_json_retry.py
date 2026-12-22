@@ -175,18 +175,18 @@ let calls,bodies,locks,waits,results,accounts,controller,abortOnWait,elapsed=0,j
 const now=Date.now;Date.now=()=>now()+elapsed;
 const setTimeout=(fn,ms)=>{waits.push(ms);queueMicrotask(()=>{if(abortOnWait)controller.abort();fn()});return 1};
 const clearTimeout=()=>{};
-const i={mA:async()=>({provider:'fixture',model:'model'})};
+const j={mA:async()=>({provider:'fixture',model:'model'}),d_:async()=>null};
 const f={c1:async(provider,excluded)=>accounts.find(a=>!excluded.has(a.connectionId))||null,
   vk:async(id,status,error)=>{locks.push([id,status,error]);return {shouldFallback:true}},Pt:async()=>{}};
-const x={checkAndRefreshToken:async(provider,account)=>account};
-const h={mt:async()=>({})},g={},k={},l={},m={},p={d:()=>({})},u={t:()=>null};
-const n={yj:(status,message)=>new Response(message,{status})};
-const t={gx:{NOT_FOUND:404,SERVICE_UNAVAILABLE:503}};
+const y={checkAndRefreshToken:async(provider,account)=>account,vN:async()=>{}};
+const h={mt:async()=>({})},g={XJ:async()=>null,vO:async()=>{}},m={RG:async()=>null},n={T0:null},p={h_:()=>null},q={d:()=>new Headers()},u={gx:{NOT_FOUND:404,SERVICE_UNAVAILABLE:503}},v={t:()=>null},z={eG:async()=>null},x={info:()=>{},warn:()=>{}};
+const l={ag:'http://fixture'};
+const o={yj:(status,message)=>new Response(message,{status}),wO:(status,message)=>new Response(message,{status})};
 const w={info:()=>{},warn:()=>{}};
 const failure=(status=502,error="upstream connection lost: terminated (ECONNRESET)",code="9R_UPSTREAM_DISCONNECTED")=>
   ({success:false,status,error,code,response:new Response(JSON.stringify({error:{message:error}}),{status})});
 const success=()=>({success:true,response:new Response('{}',{status:200,headers:{'content-type':'application/json'}})});
-const j={wk:async options=>{
+const k={wk:async options=>{
   calls.push(options.connectionId);bodies.push(JSON.stringify(options.body));
   assert.ok(calls.length<=8,'unbounded retry');
   elapsed+=jump;
@@ -196,7 +196,7 @@ async function run(request,sequence,{count=1,abort=false,first=0}={}){
   calls=[];bodies=[];locks=[];waits=[];results=sequence;controller=new AbortController();abortOnWait=abort;
   elapsed=0;jump=first;
   accounts=Array.from({length:count},(_,k)=>({connectionId:'account'+k,connectionName:'fixture'}));
-  return G(request,'fixture/model',null,{headers:new Headers(),signal:controller.signal});
+  return I(request,'fixture/model',{clientRawRequest:null,request:{headers:new Headers(),signal:controller.signal},apiKey:'key',path:null});
 }
 const prompt={role:'user',content:[{type:'text',text:'fixture'}]};
 const LOST='upstream connection lost: terminated (ECONNRESET)';
