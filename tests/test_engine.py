@@ -144,7 +144,7 @@ def test_load_patches_real_file(patches):
     # disconnect-fast-recover + responses-incomplete-no-rotate added 2026-12-12 (request JSON:
     #   mất kết nối thì khoá 5s, response.incomplete thì không xoay account)
     # count parity with enc blob loader (test_engine_enc) — bump BOTH when adding a patch
-    assert len(patches) == 136
+    assert len(patches) == 137
     assert [p.order for p in patches] == sorted(p.order for p in patches)
     assert patches[0].id == "connect-timeout-180s"
     # P62/P63 use the 2.2.25-compatible User-Agent on AgentRouter.
@@ -191,8 +191,9 @@ def test_load_patches_real_file(patches):
     # tools-cap-patchbay (2026-12-12) is its own standalone group, and so are the two
     # response-header-timeout patches (anchor of a group must sit in one file) and
     # turn-window-xingchi (two copies of the base executor, one standalone patch), and so are
-    # disconnect-fast-recover and responses-incomplete-no-rotate (request JSON failures).
-    assert len(grouped) == 114
+    # disconnect-fast-recover and responses-incomplete-no-rotate (request JSON failures),
+    # and sse-flush-passthrough-frame (2026-12-24, standalone passthrough flush guard).
+    assert len(grouped) == 115
     assert [p.id for p in grouped["workbuddy-refresh"]] == ["workbuddy-refresh", "workbuddy-refresh-fn"]
     assert [p.id for p in grouped["workbuddy-tool-choice-string"]] == [
         "workbuddy-tool-choice-string", "workbuddy-named-tool-choice",
@@ -376,13 +377,28 @@ def test_migrate_texts_rewrites_a_previous_payload_revision_in_place(patches, tm
         assert engine._migrate_texts(middle, patches) == 1 and middle["x"] == head + cur + "}"
 
 
-def test_0_6_5_migrations_are_only_the_auto_learn_payload_revisions():
-    # 2.2.28.4 wrote the first revision of the two auto-learn patches to the live 0.6.5 build;
-    # 2.2.28.5 revised the payload while the target stayed 0.6.5, so these two entries rewrite
-    # that revision in place. No other earlier payload may rewrite a 0.6.5 build (checked against
-    # the pristine 0.6.5 tarball: old bytes never occur there).
+def test_0_6_5_migrations_are_only_known_0_6_5_payload_revisions():
+    # 2.2.28.4 wrote r1 of the two auto-learn patches (revised in 2.2.28.5);
+    # 2.2.28.5 carried r1 of sse-close-passthrough and empty-stream-fallback (revised in 2.2.28.6).
+    # No other earlier payload may rewrite a 0.6.5 build (checked against the pristine 0.6.5
+    # tarball: old bytes never occur there).
     assert sorted(pid for pid, _, _ in engine._MIGRATIONS) == [
+        "empty-stream-fallback", "sse-close-passthrough",
         "turn-window-auto-learn-load", "turn-window-auto-learn-save"]
+
+
+def test_2_2_28_6_sse_and_peek_revisions_migrate_to_current_payload(patches):
+    by = {p.id: p for p in patches}
+    ps, p16 = by["sse-close-passthrough"], by["empty-stream-fallback"]
+    p16_old = p16.replace.replace(engine._EMPTY_FALLBACK_R2, engine._EMPTY_FALLBACK_R1)
+    assert p16_old != p16.replace and p16.replace not in p16_old
+    text = "HEAD," + engine._SSE_CLOSE_PS_R1 + "MID" + p16_old + "TAIL"
+    texts = {"8895.js": text}
+    assert engine._migrate_texts(texts, patches) == 2
+    assert engine._SSE_CLOSE_PS_R1 not in texts["8895.js"]
+    assert engine._EMPTY_FALLBACK_R1 not in texts["8895.js"]
+    assert ps.replace in texts["8895.js"] and p16.replace in texts["8895.js"]
+    assert engine._migrate_texts(texts, patches) == 0, "idempotent"
 
 
 def test_auto_learn_first_revision_migrates_to_the_current_payload(patches):
@@ -1619,8 +1635,13 @@ const mk = (frames) => { let i = 0; return { read: async () => i < frames.length
   r = await $pk({ getReader: () => mk(['data: {"type":"response.created","response":{"parallel_tool_calls":true,"max_tool_calls":null}}\\n\\n', 'data: {"type":"response.completed"}\\n\\n']) }, {});
   if (r.success !== false || r.status !== 502) throw new Error("response.created echo bi coi la content: " + JSON.stringify(r).slice(0, 140));
 
+  // thinking-only WITH real message_stop commits; truncated thinking-only EOF without
+  // output or real finish fails with 502 so the combo rotates instead of empty_model_response.
+  r = await $pk({ getReader: () => mk(['event: content_block_start\\n', 'data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}\\n\\n', 'data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"hmm"}}\\n\\n', 'data: {"type":"message_stop"}\\n\\n']) }, {});
+  if (!r.success) throw new Error("thinking-only co message_stop phai la stream song");
+
   r = await $pk({ getReader: () => mk(['event: content_block_start\\n', 'data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}\\n\\n', 'data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"hmm"}}\\n\\n']) }, {});
-  if (!r.success) throw new Error("thinking-only phai la stream song");
+  if (r.success !== false || r.status !== 502) throw new Error("thinking-only cut EOF khong finish phai tra 502: " + JSON.stringify(r).slice(0, 140));
 
   let threw = false;
   try { await $pk({ getReader: () => ({ read: async () => { throw new Error("boom"); } }) }, {}); } catch (e) { threw = true; }

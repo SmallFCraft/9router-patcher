@@ -307,3 +307,154 @@ assert.equal(empty.usage.prompt_tokens,2304,"missing usage still falls back to O
 """
     run_js(tmp_path, js)
 
+
+def test_passthrough_done_substring_does_not_terminate_and_flush_separates_frames(catalog, tmp_path):
+    """2026-12-24 live ZCode/subagent failures:
+    1) sse-close-passthrough checked b.indexOf('[DONE]')>=0, terminating any passthrough stream
+       (ZCode openai->openai, Claude Code claude->claude, Codex responses->responses) 50ms after
+       any chunk whose reasoning/text/tool payload mentioned '[DONE]' -> empty_model_response.
+    2) Missing blank line before [DONE] in transform() or flush() (or truncated trailing data:
+       in E) glued JSON and [DONE] into one SSE event -> JSONParseError at line 2 column 1."""
+    ps = catalog["sse-close-passthrough"]
+    fl = catalog.get("sse-flush-passthrough-frame")
+    assert fl is not None, "sse-flush-passthrough-frame patch must exist"
+    skeleton = (
+        '"use strict";\n'
+        'function makeStream(t="openai-compatible-test",onDone=()=>{}){'
+        'let E="",G=new Map,H=new TextDecoder("utf-8",{fatal:!1}),n=new TextEncoder,'
+        'M=null,T=!1,b="p",p="p",u=null,X=onDone;'
+        'return new TransformStream({'
+        'transform(a,f){M||(M=Date.now());let h=H.decode(a,{stream:!0});E+=h;'
+        'let r=E.split("\\n");for(let a of(E=r.pop()||"",r)){let h=a.trim();'
+        'if(b===p){let b,c=!1,d=!1;'
+        'if(h.startsWith("data:")&&"[DONE]"===h.slice(5).trim()&&(T=!0),'
+        'h.startsWith("data:")&&"[DONE]"!==h.slice(5).trim()){try{JSON.parse(h.slice(5).trim())}catch{continue}}'
+        'c||(b=a.startsWith("data:")&&!a.startsWith("data: ")?"data: "+a.slice(5)+"\\n":a+"\\n"),'
+        + ps.find +
+        '}},'
+        'flush(a){let f=H.decode();if(f&&(E+=f),b===p){let b=E.trim();'
+        'if(!(b.startsWith("data:")&&"[DONE]"===b.slice(5).trim())&&E){let b=E;'
+        + fl.find +
+        'u?.appendConvertedChunk?.(b),a.enqueue(n.encode(b))}X();return}}'
+        '})}\n'
+    )
+    assert skeleton.count(ps.find) == 1 and skeleton.count(fl.find) == 1
+    patched = skeleton.replace(ps.find, ps.replace).replace(fl.find, fl.replace)
+    run_js(tmp_path, patched + r'''
+const enc=new TextEncoder(),dec=new TextDecoder(),sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function parseSseStrict(raw){
+  const events=[];let ev,data=[];
+  for(const line of raw.split(/\r\n|\n|\r/)){
+    if(line===""){
+      if(data.length){events.push({event:ev,data:data.join("\n")});ev=undefined;data=[]}
+      continue;
+    }
+    if(line.startsWith("data:")){let v=line.slice(5);if(v.startsWith(" "))v=v.slice(1);data.push(v)}
+    else if(line.startsWith("event:")){let v=line.slice(6);if(v.startsWith(" "))v=v.slice(1);ev=v}
+  }
+  assert.equal(data.length,0,"trailing un-dispatched SSE data lines: "+JSON.stringify(data));
+  return events.map(e=>({...e,json:e.data==="[DONE]"?null:JSON.parse(e.data)}));
+}
+async function feed(steps,keepOpen=false,provider="openai-compatible-test"){
+  const rs=new ReadableStream({async start(c){for(const s of steps){if(s.wait)await sleep(s.wait);try{c.enqueue(enc.encode(s.text))}catch{break}}if(!keepOpen){try{c.close()}catch{}}}});
+  const rd=rs.pipeThrough(makeStream(provider)).getReader();
+  let out="";
+  const guard=setTimeout(()=>{throw Error("stream hung")},1200);
+  try{for(;;){const {done,value}=await rd.read();if(done)break;out+=dec.decode(value,{stream:!0})}out+=dec.decode()}finally{clearTimeout(guard)}
+  return out;
+}
+(async()=>{
+  const c1={id:"chatcmpl-1",object:"chat.completion.chunk",created:1,model:"m",choices:[{index:0,delta:{role:"assistant",reasoning_content:"error: ... [DONE]."},finish_reason:null}]};
+  const c2={id:"chatcmpl-1",object:"chat.completion.chunk",created:1,model:"m",choices:[{index:0,delta:{content:"real answer"},finish_reason:"stop"}]};
+  const oa=await feed([{text:"data: "+JSON.stringify(c1)+"\n\n"},{wait:90,text:"data: "+JSON.stringify(c2)+"\n\ndata: [DONE]\n\n"}]);
+  const oaEv=parseSseStrict(oa);
+  assert.equal(oaEv.length,3);assert.equal(oaEv[1].json.choices[0].delta.content,"real answer");assert.equal(oaEv[2].data,"[DONE]");
+
+  const cl=await feed([
+    {text:'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"checking [DONE] sentinel"}}\n\n'},
+    {wait:90,text:'event: content_block_delta\ndata: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"claude ok"}}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n'},
+  ]);
+  const clEv=parseSseStrict(cl);
+  assert.equal(clEv[0].event,"content_block_delta");assert.equal(clEv[1].json.delta.text,"claude ok");assert.equal(clEv[2].event,"message_stop");
+
+  const rp=await feed([
+    {text:'event: response.reasoning_text.delta\ndata: {"type":"response.reasoning_text.delta","delta":"mention [DONE]"}\n\n'},
+    {wait:90,text:'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"codex ok"}\n\nevent: response.completed\ndata: {"type":"response.completed","response":{"status":"completed"}}\n\n'},
+  ]);
+  const rpEv=parseSseStrict(rp);
+  assert.equal(rpEv[1].json.delta,"codex ok");assert.equal(rpEv[2].event,"response.completed");
+
+  const topTe={choices:[{delta:{reasoning_content:"top te"},finish_reason:null,index:0,logprobs:null}],created:1798095178,id:"chatcmpl-8cb7",model:"deepseek/deepseek-v4.1-flash-1214-free",object:"chat.completion.chunk"};
+  const eofNoBlank=await feed([{text:"data: "+JSON.stringify(topTe)+"\n"}]);
+  const eofEv=parseSseStrict(eofNoBlank);
+  assert.equal(eofEv.length,2);assert.equal(eofEv[0].json.choices[0].delta.reasoning_content,"top te");assert.equal(eofEv[1].data,"[DONE]");
+
+  const noBlankBeforeDone=await feed([{text:"data: "+JSON.stringify(topTe)+"\ndata: [DONE]\n\n"}]);
+  const nbEv=parseSseStrict(noBlankBeforeDone);
+  assert.equal(nbEv.length,2);assert.equal(nbEv[0].json.choices[0].delta.reasoning_content,"top te");assert.equal(nbEv[1].data,"[DONE]");
+
+  const trunc=await feed([{text:"data: "+JSON.stringify(topTe)+'\n\ndata: {"choices":[{"delta":{"content":"cut'}]);
+  const trEv=parseSseStrict(trunc);
+  assert.equal(trEv.length,2);assert.equal(trEv[1].data,"[DONE]");
+
+  const eofData=await feed([{text:"data: "+JSON.stringify(c1)+"\ndata: "+JSON.stringify(c2)}]);
+  const edEv=parseSseStrict(eofData);
+  assert.equal(edEv.length,3);assert.equal(edEv[1].json.choices[0].delta.content,"real answer");assert.equal(edEv[2].data,"[DONE]");
+
+  const clEof=await feed([{text:'event: message_stop\ndata: {"type":"message_stop"}'}]);
+  const clEofEv=parseSseStrict(clEof);
+  assert.equal(clEofEv[0].event,"message_stop");assert.equal(clEofEv[0].json.type,"message_stop");assert.equal(clEofEv[1].data,"[DONE]");
+
+  const normal="data: "+JSON.stringify(c2)+"\n\ndata: [DONE]\n\n";
+  assert.equal(await feed([{text:normal}]),normal);
+
+  const hung=await feed([{text:"data: "+JSON.stringify(c2)+"\n\ndata: [DONE]\n"}],true);
+  assert.equal(hung,normal);
+})().catch(e=>{console.error(e);process.exitCode=1});
+''')
+
+
+def test_thinking_only_premature_eof_fails_while_real_finish_commits(catalog, tmp_path):
+    """Inside the 16 KB commit window, a stream that ends cleanly after ONLY reasoning/thinking
+    with no text, no tool call, and no real upstream finish event must fail (502) so the combo
+    rotates instead of handing empty_model_response to ZCode/Claude Code/Codex. Real finish
+    events (length/max_tokens/completed/MAX_TOKENS) and >=16 KB live thinking still commit."""
+    peek = catalog["empty-stream-fallback"].replace.split("let $pk=", 1)[1].rsplit(";return await $pk(", 1)[0]
+    run_js(tmp_path, '"use strict";\nconst peek=' + peek + r''';
+const enc=new TextEncoder(),frame=v=>'data: '+JSON.stringify(v)+'\n\n';
+async function run(parts){
+  let i=0;
+  return peek({getReader:()=>({
+    read:async()=>i<parts.length?{done:false,value:enc.encode(parts[i++])}:{done:true},
+    cancel:async()=>{}
+  })},{});
+}
+(async()=>{
+  const oaThink=frame({choices:[{delta:{reasoning_content:'hmm let me check'},finish_reason:null}]});
+  const clThink=frame({type:'content_block_delta',delta:{type:'thinking_delta',thinking:'hmm'}});
+  const rpThink=frame({type:'response.reasoning_text.delta',delta:'hmm'});
+  for(const parts of [
+    [oaThink],
+    [oaThink,'data: [DONE]\n\n'],
+    [oaThink+'data: [DONE]\n\n'],
+    [clThink],
+    [rpThink],
+  ]){
+    const r=await run(parts);
+    assert.equal(r.success,false,'truncated thinking-only stream must fail: '+JSON.stringify(parts));
+    assert.equal(r.status,502);
+    assert.match(r.error,/reasoning without output/i);
+  }
+  for(const parts of [
+    [oaThink,frame({choices:[{delta:{},finish_reason:'length'}]}),'data: [DONE]\n\n'],
+    [clThink,frame({type:'message_delta',delta:{stop_reason:'max_tokens'}}),frame({type:'message_stop'})],
+    [rpThink,frame({type:'response.completed',response:{status:'completed'}})],
+    [frame({candidates:[{content:{parts:[{text:'thought',thought:true}]},finishReason:'MAX_TOKENS'}]})],
+    [frame({choices:[{delta:{reasoning_content:'x'.repeat(17000)},finish_reason:null}]})],
+  ]){
+    const r=await run(parts);
+    assert.equal(r.success,true,'valid finish or >=16KB thinking must commit: '+JSON.stringify(parts).slice(0,90));
+  }
+})().catch(e=>{console.error(e);process.exitCode=1});
+''', commit_bytes=None)
+

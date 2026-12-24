@@ -28,12 +28,12 @@ This repository does **not** contain the proxy. It manages a locally installed c
 - **`main.py`** — FastAPI dashboard (binds `127.0.0.1:20129`): provider / key / combo overview, live usage stats, patch apply and revert, an update job with a live console.
 - **`updater.py`** — update pipeline and stack lifecycle: version probe → lock probe → dry-run anchor gate → stop stack → `npm install` → re-apply patches → restart. Owns the router (`:20128`) and Headroom (`:8787`) processes.
 - **`engine.py`** — the patch engine: loads `patches.toml`, scans the installed build, applies and reverses find-and-replace patches atomically with per-operation backups, `node --check` verification and automatic rollback. Pure data and filesystem — no HTTP.
-- **`patches.toml`** — the single source of truth for all 136 patches, each measured byte-exact against one specific build of `9router`.
+- **`patches.toml`** — the single source of truth for all 137 patches, each measured byte-exact against one specific build of `9router`.
 
 ## Features
 
 - **Dashboard** — providers, keys and combos at a glance, live usage, per-group patch state, logs, and a guided update job.
-- **Patch engine** — 136 byte-exact patches in 114 groups. Groups apply and revert atomically, and payload revisions left by earlier manager releases on the same 9router build are migrated in place.
+- **Patch engine** — 137 byte-exact patches in 115 groups. Groups apply and revert atomically, and payload revisions left by earlier manager releases on the same 9router build are migrated in place.
 - **Stream watchdog** — a first-content deadline, a semantic idle budget, a bounded terminal drain, client-cancel propagation and a bounded Responses reader. Nothing reaches the client until a stream has produced 16 KB of real output, so one that stalls or drops before that falls back to the next combo model instead of failing the session.
 - **JSON requests** — a non-stream answer is assembled from SSE, so a stream that breaks before it is complete has sent nothing: the request is retried once on the same account, and a key is no longer locked for 30 s over a dropped connection.
 - **Failover** — transient upstream errors fall back to the next account or combo model with a short lock, instead of aborting the request or locking a key.
@@ -47,7 +47,7 @@ This repository does **not** contain the proxy. It manages a locally installed c
 
 - **Windows** — the stack lifecycle uses `taskkill /T /F` and drive-letter paths; other platforms are untested.
 - **Node.js + npm** — the managed stack runs on Node.
-- **9router `0.6.5`** — the target build pinned in [`config.py`](config.py) (`TARGET_9ROUTER_VERSION`) and [`patches.toml`](patches.toml) (`target_version`); catalogue: 136 patches in 114 groups.
+- **9router `0.6.5`** — the target build pinned in [`config.py`](config.py) (`TARGET_9ROUTER_VERSION`) and [`patches.toml`](patches.toml) (`target_version`); catalogue: 137 patches in 115 groups.
 - **Python 3.11+** (developed on 3.14) — only when running from source or building. Dependencies are listed in [`requirements.txt`](requirements.txt).
 
 ## Quick start
@@ -205,7 +205,7 @@ Changing a patch whose `replace` was already released also needs an entry in `en
 
 ### Patch catalogue
 
-136 patches in 114 groups, each measured against 9router 0.6.5. The table lists the families; every patch has its own `summary` and `why` in [`patches.toml`](patches.toml).
+137 patches in 115 groups, each measured against 9router 0.6.5. The table lists the families; every patch has its own `summary` and `why` in [`patches.toml`](patches.toml).
 
 | Family | What it covers | Examples |
 |--------|----------------|----------|
@@ -288,7 +288,7 @@ Upload both side by side to the hosting root (`https://phmyhu1710.dev/update/9ro
 Runtime properties of the executable:
 
 - **Zero install for recipients** — double-click, and it boots the dashboard on `127.0.0.1:20129` and opens the default browser.
-- **Source protection** — all 136 patches are AES-256-GCM encrypted into the binary at build time and decrypted in RAM only. Plaintext `patches.toml` is never unpacked to `%TEMP%`.
+- **Source protection** — all 137 patches are AES-256-GCM encrypted into the binary at build time and decrypted in RAM only. Plaintext `patches.toml` is never unpacked to `%TEMP%`.
 - **Headroom is optional** — boot waits at most 3 s for it and lets it finish starting in the background.
 
 ## Testing
@@ -326,7 +326,7 @@ config.py          update host, target 9router version, intervals
 console_ui.py      console rendering (spinner, progress, status line)
 engine.py          patch engine: scan / apply / revert, backups, node --check, migrations
 main.py            FastAPI dashboard (127.0.0.1:20129)
-patches.toml       136 patches / 114 groups (single source of truth)
+patches.toml       137 patches / 115 groups (single source of truth)
 self_update.py     self-update from version.json
 tray.py            system tray icon and menu
 updater.py         update pipeline + stack lifecycle (ports 20128 / 8787)
@@ -341,6 +341,12 @@ tools/             make_patches_blob.py (encrypter), export_patches.py (Node pan
 Backups live **outside** the repository (default `<repo-parent>/9router-backups/`). They are byte-exact snapshots used for rollback, never executed, and are kept out of the tree so that repo-wide security scanners do not flag them.
 
 ## What's new
+
+### 2.2.28.6
+
+- **Passthrough SSE `[DONE]` sentinel & frame-boundary fixes** — `sse-close-passthrough` (#7) previously checked `b.indexOf("[DONE]")>=0`, terminating any passthrough stream (ZCode `openai→openai`, Claude Code `claude→claude`, Codex `responses→responses`) 50 ms after any chunk whose `reasoning_content`/`content`/`thinking_delta` mentioned `[DONE]` (`empty_model_response`). It now matches only the exact `data: [DONE]` sentinel line and guarantees a blank-line separator before `[DONE]` without adding extra newlines to well-formed streams.
+- **Passthrough EOF flush framing** — new standalone patch `sse-flush-passthrough-frame` (order 150) drops truncated trailing JSON fragments in `E`, keeps `event:` + `data:` paired for Claude/Responses, and ensures a blank line separates a preceding `data:` frame from the synthesized `data: [DONE]\n\n` (fixes `JSON parsing failed: Text: {...} [DONE]` at line 2 column 1).
+- **Truncated thinking-only streams rotate combos** — `empty-stream-fallback` (#16) no longer commits a stream that ends inside the 16 KB commit window after *only* reasoning/thinking with no text, no tool call, and no real upstream finish event (`finish_reason` / `message_stop` / `response.completed` / Gemini `finishReason`), returning `502` so the combo falls back cleanly; legitimate thinking-only finishes and `>= 16 KB` live thinking still commit. `engine._MIGRATIONS` rewrites the 2.2.28.5 revisions of `#7` and `#16` in place; catalogue is **137 patches in 115 groups**.
 
 ### 2.2.28.5
 

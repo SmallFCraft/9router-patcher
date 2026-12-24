@@ -227,3 +227,38 @@ const watchdog=setTimeout(()=>{throw Error('combo never rotated')},4000);
   assert.equal(await response.text(),good);
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>clearTimeout(watchdog));
 ''', **SOFT)
+
+
+def test_thinking_only_eof_inside_window_rotates_to_next_combo_model(catalog, tmp_path):
+    """If model 1/3 emits < 16 KB of reasoning_content and closes without output or a real
+    finish_reason (only EOF or synthetic [DONE]), the combo rotates to model 2/3 instead of
+    committing an empty_model_response turn."""
+    guard = json.loads((FIXTURES / "retry_05123.json").read_text(encoding="utf-8"))["guard"]
+    for patch in catalog.values():
+        if patch.find in guard and patch.replace not in guard:
+            guard = guard.replace(patch.find, patch.replace)
+    combo = (FIXTURES / "combo_05123.js").read_text(encoding="utf-8")
+    for patch in catalog.values():
+        if patch.find in combo and patch.replace not in combo:
+            combo = combo.replace(patch.find, patch.replace)
+    run_js(tmp_path, '"use strict";\nconst peek=' + peek_source(catalog) + ";\nconst makeGuard=(()=>{const d={xM:1000},e={s:()=>{},T:false};" + guard + ";return {f,g}})();\n" + combo + r''';
+const o={Cf:100},j={JA:new Set()},l={},k={},C=new Map(),f={},w={};
+const d={hk:status=>({shouldFallback:status===502,cooldownMs:0})},h={Xh:model=>({provider:model.split('/')[0]})};
+const enc=new TextEncoder(),frame=x=>'data: '+JSON.stringify(x)+'\n\n';
+const truncated=frame({choices:[{delta:{reasoning_content:'short thought cut off'},finish_reason:null}]})+'data: [DONE]\n\n';
+const good=frame({choices:[{delta:{content:'OK from backup'},finish_reason:'stop'}]})+'data: [DONE]\n\n';
+const watchdog=setTimeout(()=>{throw Error('combo never rotated')},4000);
+(async()=>{
+  const calls=[];
+  const response=await H({body:{},models:['one/A','two/B','three/C'],comboStrategy:'fallback',autoSwitch:false,
+    log:{info:()=>{},warn:()=>{}},handleSingleModel:async(_,model)=>{
+      calls.push(model);
+      const sse={'content-type':'text/event-stream'};
+      const response=model==='one/A'?new Response(truncated,{headers:sse}):new Response(good,{headers:sse});
+      const controller=makeGuard.f({log:{line(){},errorLine(){}}});
+      return (await peek(makeGuard.g(response,new TransformStream(),controller,message=>new TextEncoder().encode('[Error] '+message)),sse,{controller})).response;
+    }});
+  assert.deepEqual(calls,['one/A','two/B'],'truncated thinking-only attempt rotates to next combo model');
+  assert.equal(await response.text(),good);
+})().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>clearTimeout(watchdog));
+''', **SOFT)
