@@ -264,6 +264,13 @@ All optional. They are read by the patched router process, on every request. To 
 | `9R_UA_MAP` | — | JSON `{origin: "UA"}` or `{origin: {"responses": "UA", "other": "UA"}}`: an identity of its own for one origin. |
 | `9R_UA_RESPONSES_ALL` | on | `0` keeps the Codex identity on `/responses` to the listed origins only. |
 | `9R_UA_OFF` | — | Any value other than `0`, `false`, `no`, `off` switches every User-Agent patch off. |
+| `9R_WB_APP_VERSION` | `5.12.5` | WorkBuddy desktop version stamped in chat (`WorkBuddy/<v> workbuddy-ai/<v> CLI/<cli>`, `X-IDE-Version`, `X-Client-Version`) and Electron billing/refresh User-Agent. |
+| `9R_WB_CLI_VERSION` | `2.181.0` | WorkBuddy bundled CLI version stamped in chat User-Agent (`CLI/<cli>`). |
+| `9R_WB_UA` | — | Full User-Agent override for WorkBuddy `/v2/chat/completions` requests (fill-only: caller-supplied `User-Agent` still wins). |
+| `9R_WB_ELECTRON_UA` | Electron 37.10.3 UA | Full Electron User-Agent override for WorkBuddy quota (`/v2/billing/meter/get-user-resource`) and token refresh requests. |
+| `9R_WB_AGENT_RUNTIME` | — | Optional default `X-Agent-Runtime` (e.g. `local-agent`) for WorkBuddy chat when the caller does not send one. |
+| `9R_WB_DESKTOP_COMPAT` | off | `1` enables `x-stainless-*` (Node SDK 7.2.0, without timeout), `baggage` (`codebuddy.session_id`/`conversation_request_id`), and `X-Agent-Runtime: local-agent` on WorkBuddy chat (fill-only). |
+| `9R_WB_SDK_VERSION` | `7.2.0` | `x-stainless-package-version` value when `9R_WB_DESKTOP_COMPAT=1`. |
 | `9R_BLOCK_ZCODE_QUERY_SOURCES` | `project_memory_extract` | Comma-separated `x-zcode-query-source` values to reject with `400` before any provider call. Blocks ZCode background `project_memory_extract` retry loops; `off`, `false`, `no`, or empty disables the guard. |
 
 Precedence of the `9R_UA_*` variables: `9R_UA_OFF`, then `9R_UA_SKIP`, then `9R_UA_MAP`, then the defaults. Keys and list entries are matched as origins; a broken value (invalid JSON, a blank, an unparsable origin) is ignored; the helper never throws, so a bad setting leaves the request as the router built it.

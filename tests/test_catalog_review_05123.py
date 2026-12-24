@@ -167,6 +167,27 @@ async function quota(a,b,c,g,h=null){
   assert.equal(seen.url,'https://www.workbuddy.ai/v2/billing/meter/get-user-resource');
   assert.equal(seen.options.redirect,'error');assert.equal(seen.options.strictTls,true);
   assert.equal(seen.options.headers.Authorization,'Bearer fixture-access');
+  assert.match(seen.options.headers['User-Agent'],/WorkBuddyAI\/5\.12\.5 workbuddy-ai\/5\.12\.5 .*Electron\/37\.10\.3/);
+  assert.equal(seen.options.headers.Origin,'https://www.workbuddy.ai');
+  assert.equal(seen.options.headers.Referer,'https://www.workbuddy.ai/');
+  assert.equal(seen.options.headers['X-Requested-With'],'XMLHttpRequest');
+  assert.equal(seen.options.headers['X-CodeBuddy-Request'],'1');
+  assert.equal(seen.options.headers['X-Domain'],'www.workbuddy.ai');
+  assert.equal(seen.options.headers['X-No-Enterprise-Id'],'1');
+  assert.match(seen.options.headers['X-Machine-ID'],/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.match(seen.options.headers['X-Session-ID'],/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.equal(seen.options.headers['X-API-Key'],undefined,'OAuth token does not send X-API-Key');
+  const firstMachine=seen.options.headers['X-Machine-ID'], firstSession=seen.options.headers['X-Session-ID'];
+  await quota('workbuddy','fixture-access',null,null,{proxy:'fixture'});
+  assert.equal(seen.options.headers['X-Machine-ID'],firstMachine,'stable per account');
+  assert.equal(seen.options.headers['X-Session-ID'],firstSession,'stable per account');
+  await quota('workbuddy','ck_static_key_test',null,null,{proxy:'fixture'});
+  assert.notEqual(seen.options.headers['X-Machine-ID'],firstMachine,'isolated across accounts');
+  assert.notEqual(seen.options.headers['X-Session-ID'],firstSession,'isolated across accounts');
+  assert.equal(seen.options.headers['X-API-Key'],'ck_static_key_test','static ck_ key sends X-API-Key');
+  await quota('codebuddy-intl','fixture-cb',null,null,{proxy:'fixture'});
+  assert.equal(seen.options.headers['User-Agent'],undefined,'codebuddy-intl untouched');
+  assert.equal(seen.options.headers['X-Machine-ID'],undefined,'codebuddy-intl untouched');
   assert.deepEqual(seen.proxy,{proxy:'fixture'});
 })();
 ''')

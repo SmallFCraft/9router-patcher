@@ -220,31 +220,68 @@ assert.equal(orig['User-Agent'], '9router', 'caller headers must not be mutated'
 @pytest.mark.parametrize("patch_id", ["transport-cli-ua-for-blocking-origins",
                                       "transport-cli-ua-legacy-copy"])
 def test_transport_stamps_workbuddy_client_identity_on_every_route(patch_id):
-    """Only exact WorkBuddy chat requests receive fill-only desktop identity."""
+    """Only exact WorkBuddy chat requests receive fill-only desktop 5.12.5 identity + trace."""
     patch = next(p for p in engine.load_patches(engine.PATCHES_FILE) if p.id == patch_id)
     statement = patch.replace[:-len(patch.find)]
     script = """
+'use strict';
 const assert = require('node:assert/strict');
-const run = (url, init, ctx = null) => {
-  let a = url, b = init, c = ctx, i = ctx, h = ctx, k = ctx;
-  %s
-  return new Headers(b.headers);
+const run = (url, init, ctx = null, env = {}) => {
+  const prev = {};
+  for (const [k, v] of Object.entries(env)) { prev[k] = process.env[k]; if (v == null) delete process.env[k]; else process.env[k] = v; }
+  try {
+    let a = url, b = init, c = null, i = ctx, h = ctx, k = ctx;
+    %s
+    return new Headers(b.headers);
+  } finally {
+    for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
 };
-const app = '5.11.7', cli = '2.176.0';
+const app = '5.12.5', cli = '2.181.0';
 const platform = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'darwin' : 'linux';
 const identity = {
   'User-Agent': `WorkBuddy/${app} workbuddy-ai/${app} CLI/${cli}`,
+  'Accept': 'application/json',
+  'X-Requested-With': 'XMLHttpRequest',
+  'x-codebuddy-request': '1',
+  'X-Private-Data': 'true',
+  'X-Domain': 'www.workbuddy.ai',
   'X-IDE-Type': 'WorkBuddy', 'X-IDE-Name': 'WorkBuddy', 'X-IDE-Version': app,
   'X-Client-Version': app, 'X-Client-Platform': platform, 'X-Client-Product': 'workbuddy-ai',
   'X-Product': 'SaaS'};
 const agent = {'X-Agent-Intent': 'craft', 'X-Agent-Purpose': 'conversation', 'X-Agent-Type': 'main'};
-// chat: the identity plus the agent headers, on top of what the executor already set
+// chat: the identity plus the agent + trace headers, on top of what the executor already set
 const chat = run('https://www.workbuddy.ai/v2/chat/completions',
                  {headers: {Authorization: 'Bearer fixture', 'X-Conversation-ID': 'conv-1'}});
 for (const [name, value] of Object.entries({...identity, ...agent}))
   assert.equal(chat.get(name), value, 'chat ' + name);
 assert.equal(chat.get('authorization'), 'Bearer fixture');
 assert.equal(chat.get('x-conversation-id'), 'conv-1');
+assert.equal(chat.get('x-stainless-lang'), null, 'desktop compat off by default');
+assert.equal(chat.get('baggage'), null, 'baggage off by default');
+const compat = run('https://www.workbuddy.ai/v2/chat/completions',
+                   {headers: {'X-Conversation-ID': 'conv-9', 'X-Conversation-Request-ID': 'req-9'}},
+                   null, {'9R_WB_DESKTOP_COMPAT': '1'});
+assert.equal(compat.get('x-stainless-lang'), 'js');
+assert.equal(compat.get('x-stainless-package-version'), '7.2.0');
+assert.equal(compat.get('x-stainless-timeout'), null, 'desktop compat omits timeout');
+assert.equal(compat.get('x-agent-runtime'), 'local-agent');
+assert.equal(compat.get('baggage'), 'buddyId=,buddyName=,codebuddy.session_id=conv-9,codebuddy.conversation_request_id=req-9');
+assert.match(chat.get('traceparent') || '', /^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
+assert.match(chat.get('b3') || '', /^[0-9a-f]{32}-[0-9a-f]{16}-1-[0-9a-f]{16}$/);
+assert.equal(chat.get('x-b3-traceid'), chat.get('x-trace-id'));
+assert.equal(chat.get('x-b3-sampled'), '1');
+// chat must NOT carry billing-only headers
+for (const forbidden of ['x-machine-id', 'x-session-id', 'x-device-token'])
+  assert.equal(chat.get(forbidden), null, 'chat must not carry ' + forbidden);
+// env overrides work without rebuilding
+const overridden = run('https://www.workbuddy.ai/v2/chat/completions', {headers: {}}, null,
+                       {'9R_WB_APP_VERSION': '5.13.0', '9R_WB_CLI_VERSION': '2.190.0'});
+assert.equal(overridden.get('user-agent'), 'WorkBuddy/5.13.0 workbuddy-ai/5.13.0 CLI/2.190.0');
+assert.equal(overridden.get('x-ide-version'), '5.13.0');
+const customUa = run('https://www.workbuddy.ai/v2/chat/completions', {headers: {}}, null,
+                     {'9R_WB_UA': 'WorkBuddy/5.12.5 WorkBuddy/5.12.5 CLI/2.181.0'});
+assert.equal(customUa.get('user-agent'), 'WorkBuddy/5.12.5 WorkBuddy/5.12.5 CLI/2.181.0');
 assert.equal(chat.get('user-agent'), identity['User-Agent'], 'an exact chat URL with a query is still chat');
 const queried = run('https://www.workbuddy.ai/v2/chat/completions?trace=1', {headers: {}});
 assert.equal(queried.get('user-agent'), identity['User-Agent']);
@@ -253,21 +290,24 @@ for (const path of ['/v2/billing/meter/get-user-resource', '/v2/plugin/auth/toke
                     '/v2/plugin/auth/state?platform=workbuddy-ai', '/v2/models']) {
   const src = {'X-Refresh-Token': 'fixture'};
   const h = run('https://www.workbuddy.ai' + path, {headers: src});
-  for (const name of [...Object.keys(identity), ...Object.keys(agent)])
+  for (const name of [...Object.keys(identity), ...Object.keys(agent), 'traceparent', 'b3'])
     assert.equal(h.get(name), null, path + ' must not carry ' + name);
   assert.equal(h.get('x-refresh-token'), 'fixture');
   assert.deepEqual(Object.fromEntries(h), {'x-refresh-token': 'fixture'}, path + ' headers unchanged');
 }
-// a header the operator configured for the provider is left alone
-const kept = run('https://www.workbuddy.ai/v2/chat/completions', {headers: {'User-Agent': 'override/1'}});
+// a header the operator/executor configured for the provider is left alone (fill-only)
+const kept = run('https://www.workbuddy.ai/v2/chat/completions',
+                 {headers: {'User-Agent': 'override/1', 'Accept': 'text/event-stream', 'traceparent': '00-fixed'}});
 assert.equal(kept.get('user-agent'), 'override/1');
+assert.equal(kept.get('accept'), 'text/event-stream');
+assert.equal(kept.get('traceparent'), '00-fixed');
 assert.equal(kept.get('x-ide-type'), 'WorkBuddy');
 const lower = run('https://www.workbuddy.ai/v2/chat/completions',
                   {headers: {'user-agent': 'override/2', 'x-agent-intent': 'custom'}});
 assert.equal(lower.get('user-agent'), 'override/2');
 assert.equal(lower.get('x-agent-intent'), 'custom');
 assert.equal(lower.get('x-agent-purpose'), 'conversation');
-// a relay hop, a non-chat path, another origin, a lookalike host and a bad URL stay untouched
+// a relay hop (c=null verifies legacy copy checks h, not c), a non-chat path, another origin, a lookalike host and a bad URL stay untouched
 assert.equal(run('https://www.workbuddy.ai/v2/chat/completions', {headers: {}},
                  {vercelRelayUrl: 'https://relay'}).get('user-agent'), null);
 for (const url of ['https://www.workbuddy.ai/v1/chat/completions', 'https://www.workbuddy.ai/v2/chat/completions/',

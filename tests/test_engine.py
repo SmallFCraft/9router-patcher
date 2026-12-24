@@ -379,12 +379,54 @@ def test_migrate_texts_rewrites_a_previous_payload_revision_in_place(patches, tm
 
 def test_0_6_5_migrations_are_only_known_0_6_5_payload_revisions():
     # 2.2.28.4 wrote r1 of the two auto-learn patches (revised in 2.2.28.5);
-    # 2.2.28.5 carried r1 of sse-close-passthrough and empty-stream-fallback (revised in 2.2.28.6).
+    # 2.2.28.5 carried r1 of sse-close-passthrough and empty-stream-fallback (revised in 2.2.28.6);
+    # workbuddy-identity upgrades the 5 WorkBuddy header/identity payloads from 2.2.28.6 to 5.12.5.
     # No other earlier payload may rewrite a 0.6.5 build (checked against the pristine 0.6.5
     # tarball: old bytes never occur there).
-    assert sorted(pid for pid, _, _ in engine._MIGRATIONS) == [
-        "empty-stream-fallback", "sse-close-passthrough",
-        "turn-window-auto-learn-load", "turn-window-auto-learn-save"]
+    assert sorted({pid for pid, _, _ in engine._MIGRATIONS}) == [
+        "empty-stream-fallback",
+        "sse-close-passthrough",
+        "transport-cli-ua-for-blocking-origins",
+        "transport-cli-ua-legacy-copy",
+        "turn-window-auto-learn-load",
+        "turn-window-auto-learn-save",
+        "workbuddy-conversation-headers",
+        "workbuddy-quota-fetch-security",
+        "workbuddy-refresh-fn",
+    ]
+
+
+def test_workbuddy_5_12_5_revisions_migrate_to_current_payload(patches):
+    by = {p.id: p for p in patches}
+    cases = [
+        ("workbuddy-conversation-headers", engine._WB_CONV_R1, engine._WB_CONV_R3),
+        ("workbuddy-conversation-headers", engine._WB_CONV_R2, engine._WB_CONV_R3),
+        ("workbuddy-quota-fetch-security", engine._WB_QUOTA_R1, engine._WB_QUOTA_R3),
+        ("workbuddy-quota-fetch-security", engine._WB_QUOTA_R2, engine._WB_QUOTA_R3),
+        ("workbuddy-refresh-fn", engine._WB_REFRESH_R1, engine._WB_REFRESH_R3),
+        ("workbuddy-refresh-fn", engine._WB_REFRESH_R2, engine._WB_REFRESH_R3),
+        ("transport-cli-ua-for-blocking-origins",
+         "if(!i?.vercelRelayUrl" + engine._WB_TRANS_BODY_R1,
+         "if(!i?.vercelRelayUrl" + engine._WB_TRANS_BODY_R3),
+        ("transport-cli-ua-for-blocking-origins",
+         "if(!i?.vercelRelayUrl" + engine._WB_TRANS_BODY_R2,
+         "if(!i?.vercelRelayUrl" + engine._WB_TRANS_BODY_R3),
+        ("transport-cli-ua-legacy-copy",
+         "if(!c?.vercelRelayUrl" + engine._WB_TRANS_BODY_R1,
+         "if(!h?.vercelRelayUrl" + engine._WB_TRANS_BODY_R3),
+        ("transport-cli-ua-legacy-copy",
+         "if(!h?.vercelRelayUrl" + engine._WB_TRANS_BODY_R2,
+         "if(!h?.vercelRelayUrl" + engine._WB_TRANS_BODY_R3),
+    ]
+    for pid, old, new in cases:
+        p = by[pid]
+        assert new in p.replace, pid
+        old_full = p.replace.replace(new, old)
+        assert old_full != p.replace and p.replace not in old_full, pid
+        texts = {"x.js": "HEAD" + old_full + "TAIL"}
+        assert engine._migrate_texts(texts, patches) == 1, pid
+        assert texts["x.js"] == "HEAD" + p.replace + "TAIL", pid
+        assert engine._migrate_texts(texts, patches) == 0, f"{pid} idempotent"
 
 
 def test_2_2_28_6_sse_and_peek_revisions_migrate_to_current_payload(patches):
@@ -2822,15 +2864,33 @@ assert.deepEqual(headers('workbuddy',wb,new Headers(input)),tracing);
 assert.deepEqual(headers('workbuddy',wb+'?trace=1',input),tracing);   // query keeps the exact path
 const generated=headers('workbuddy',wb,{});
 assert.match(generated['X-Conversation-ID'],/^[0-9a-f-]{16,128}$/i);
-assert.match(generated['X-Conversation-Request-ID'],/^[0-9a-f-]{36}$/i);
-assert.match(generated['X-Conversation-Message-ID'],/^[0-9a-f]{32}$/i);
+assert.match(generated['X-Conversation-Request-ID'],/^[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$/i);
+assert.equal(generated['X-Root-Request-ID'],generated['X-Conversation-Request-ID']);
+assert.match(generated['X-Conversation-Message-ID'],/^[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$/i);
 assert.equal(generated['X-Request-ID'],generated['X-Conversation-Message-ID']);
 assert.equal(generated['X-Agent-Runtime'],undefined);
-assert.equal(generated['X-Root-Request-ID'],undefined);
 assert.equal(generated['X-Parent-Conversation-ID'],undefined);
+// stable conversation ID derived from credential + optional session header (never from prompt/body)
+function headersCred(cred, rawHeaders={}){
+  const a={...cred,rawHeaders,providerSpecificData:{baseUrl:wb}},h={Authorization:'server-fixture'},c=wb;
+  (function(){%s
+%s}).call({provider:'workbuddy'}); return h;
+}
+const s1a=headersCred({refreshToken:'acct-A-ref',accessToken:'tok-1'});
+const s1b=headersCred({refreshToken:'acct-A-ref',accessToken:'tok-2-after-refresh'});
+const s2=headersCred({refreshToken:'acct-B-ref',accessToken:'tok-1'});
+const s1sess=headersCred({refreshToken:'acct-A-ref'},{'x-session-id':'sess-42'});
+const sStatic=headersCred({apiKey:'ck_static_fixture'});
+assert.match(s1a['X-Conversation-ID'],/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+assert.equal(s1a['X-Conversation-ID'],s1b['X-Conversation-ID'],'stable across access token refresh');
+assert.notEqual(s1a['X-Conversation-ID'],s2['X-Conversation-ID'],'isolated per account');
+assert.notEqual(s1a['X-Conversation-ID'],s1sess['X-Conversation-ID'],'isolated per client session header');
+assert.notEqual(s1a['X-Conversation-Message-ID'],s1b['X-Conversation-Message-ID'],'fresh message ID per request');
+assert.equal(s1a['X-API-Key'],undefined,'OAuth token omits X-API-Key');
+assert.equal(sStatic['X-API-Key'],'ck_static_fixture','static ck_ key sets X-API-Key');
 const repaired=headers('workbuddy',wb,{'X-Conversation-ID':'bad\nvalue'});
 assert.match(repaired['X-Conversation-ID'],/^[0-9a-f-]{16,128}$/i);
-assert.match(repaired['X-Conversation-Request-ID'],/^[0-9a-f-]{36}$/i);
+assert.match(repaired['X-Conversation-Request-ID'],/^[0-9a-f]{32}$/i);
 assert.match(repaired['X-Conversation-Message-ID'],/^[0-9a-f]{32}$/i);
 assert.deepEqual(headers('workbuddy','https://other.invalid/',input,wb),base);
 assert.deepEqual(headers('another-provider',wb,input),base);
@@ -2843,7 +2903,7 @@ for(const dest of ['https://www.workbuddy.ai/v1/chat/completions',
   'https://www.workbuddy.ai.evil.example/v2/chat/completions','not a URL'])
   assert.deepEqual(headers('workbuddy',dest,input),base,dest);
 '''
-    probe = write(tmp_path, "headers.cjs", script % (insertion(ua), insertion(conv)))
+    probe = write(tmp_path, "headers.cjs", script % (insertion(ua), insertion(conv), insertion(ua), insertion(conv)))
     subprocess.run(["node", str(probe)], check=True, timeout=15)
 
 def test_workbuddy_provider_patches_exist(patches):
@@ -2950,8 +3010,22 @@ const quota={%s};
     assert.equal(got.accessToken,'fixture-result');
     const [dest,opts]=calls.at(-1);assert.equal(dest,url);assert.equal(keys.at(-1),realm);
     assert.equal(opts.headers['X-Refresh-Token'],connection.refreshToken);
-    assert.equal(opts.redirect,'error');assert.equal(opts.headers['User-Agent'],undefined);
+    assert.equal(opts.redirect,'error');
+    assert.match(opts.headers['User-Agent'],/WorkBuddyAI\\/5\\.12\\.5 workbuddy-ai\\/5\\.12\\.5 .*Electron\\/37\\.10\\.3/);
+    assert.equal(opts.headers['Origin'],'https://www.workbuddy.ai');
+    assert.equal(opts.headers['Referer'],'https://www.workbuddy.ai/');
+    assert.equal(opts.headers['X-Requested-With'],'XMLHttpRequest');
+    assert.equal(opts.headers['X-CodeBuddy-Request'],'1');
+    assert.equal(opts.headers['X-Domain'],'www.workbuddy.ai');
+    assert.equal(opts.headers['X-No-Enterprise-Id'],'1');
+    assert.match(opts.headers['X-Machine-ID'],/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    assert.match(opts.headers['X-Session-ID'],/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   }
+  const got2=await refresh.workbuddy({...connection,refreshToken:'fixture-refresh-2'},null);
+  assert.equal(got2.accessToken,'fixture-result');
+  const prevOpts=calls.at(-2)[1], nextOpts=calls.at(-1)[1];
+  assert.notEqual(prevOpts.headers['X-Machine-ID'],nextOpts.headers['X-Machine-ID'],'per-account machine ID');
+  assert.notEqual(prevOpts.headers['X-Session-ID'],nextOpts.headers['X-Session-ID'],'per-account session ID');
   d.sr.workbuddy.refreshUrl=cb;
   assert.equal(await refresh.workbuddy(connection,null),null);
   for(const [realm,url] of [['workbuddy',wb],['codebuddy-intl',cb]]){
