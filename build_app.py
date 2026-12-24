@@ -79,6 +79,10 @@ def prune_stale_artifacts(folder: Path, keep: set[str],
 
 
 def get_nuitka_cmd(output_dir: Path, fast: bool = False) -> list[str]:
+    # --low-memory: onefile compressor mac dinh zstd level 22 + threads=--jobs (14),
+    # fail "Allocation error: not enough memory" khi may con it RAM (2026-12-23, 16 GB
+    # dang chay ZCode/Claude/Edge). Co nay doi sang level 3, don luong (payload ~23.7 MB
+    # thay vi 19.2 MB, nen 0.4s); compile C van song song vi --jobs truyen tuong minh.
     enc_source = ROOT / "assets" / "patches.enc"
     tpl_source = ROOT / "templates"
     ico_source = ROOT / "assets" / "app.ico"
@@ -113,6 +117,7 @@ def get_nuitka_cmd(output_dir: Path, fast: bool = False) -> list[str]:
         "-m",
         "nuitka",
         "--onefile",
+        "--low-memory",
         "--assume-yes-for-downloads",
         "--windows-console-mode=force",
         f"--jobs={jobs}",

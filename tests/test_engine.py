@@ -125,7 +125,6 @@ def test_load_patches_real_file(patches):
     #             netlify SSO-off + deploy-meta added 2026-10-10
     # P54 opencode-transport-thinking-format-openai added 2026-10-17 (400 unknown field thinking)
     # P55 bg-token-refresh-flag-guard added 2026-10-18 (chan refresh nen, toggle dashboard)
-    # P56-P59 combos-picker-kilo-free-models added 2026-10-20 (combos picker thieu free models Kilo)
     # P60 provider-suggested-free-dedupe added 2026-10-20 (suggested list lai model da co)
     # P61 provider-custom-vs-free-dedupe added 2026-10-20 (custom trung free list hien 2 the)
     # P62-P63 agentrouter UA (executor + models route) added 2026-10-20
@@ -145,7 +144,7 @@ def test_load_patches_real_file(patches):
     # disconnect-fast-recover + responses-incomplete-no-rotate added 2026-12-12 (request JSON:
     #   mất kết nối thì khoá 5s, response.incomplete thì không xoay account)
     # count parity with enc blob loader (test_engine_enc) — bump BOTH when adding a patch
-    assert len(patches) == 135
+    assert len(patches) == 136
     assert [p.order for p in patches] == sorted(p.order for p in patches)
     assert patches[0].id == "connect-timeout-180s"
     # P62/P63 use the 2.2.25-compatible User-Agent on AgentRouter.
@@ -193,7 +192,7 @@ def test_load_patches_real_file(patches):
     # response-header-timeout patches (anchor of a group must sit in one file) and
     # turn-window-xingchi (two copies of the base executor, one standalone patch), and so are
     # disconnect-fast-recover and responses-incomplete-no-rotate (request JSON failures).
-    assert len(grouped) == 111
+    assert len(grouped) == 114
     assert [p.id for p in grouped["workbuddy-refresh"]] == ["workbuddy-refresh", "workbuddy-refresh-fn"]
     assert [p.id for p in grouped["workbuddy-tool-choice-string"]] == [
         "workbuddy-tool-choice-string", "workbuddy-named-tool-choice",
@@ -377,11 +376,27 @@ def test_migrate_texts_rewrites_a_previous_payload_revision_in_place(patches, tm
         assert engine._migrate_texts(middle, patches) == 1 and middle["x"] == head + cur + "}"
 
 
-def test_0_6_5_starts_without_pre_target_migrations():
-    # No released patch manager wrote to 0.6.5 before this re-anchor, so no earlier payload may
-    # rewrite its build: the table is empty. A payload revision made while the target stays 0.6.5
-    # gets its entry here again (with old/new bytes checked against the pristine 0.6.5 tarball).
-    assert engine._MIGRATIONS == []
+def test_0_6_5_migrations_are_only_the_auto_learn_payload_revisions():
+    # 2.2.28.4 wrote the first revision of the two auto-learn patches to the live 0.6.5 build;
+    # 2.2.28.5 revised the payload while the target stayed 0.6.5, so these two entries rewrite
+    # that revision in place. No other earlier payload may rewrite a 0.6.5 build (checked against
+    # the pristine 0.6.5 tarball: old bytes never occur there).
+    assert sorted(pid for pid, _, _ in engine._MIGRATIONS) == [
+        "turn-window-auto-learn-load", "turn-window-auto-learn-save"]
+
+
+def test_auto_learn_first_revision_migrates_to_the_current_payload(patches):
+    by = {p.id: p for p in patches}
+    save, load = by["turn-window-auto-learn-save"], by["turn-window-auto-learn-load"]
+    text = ("let x=1;" + engine._TW_SAVE_R1 + save.find + ";"
+            + 'let{provider:A,model:B}=w,C=i?.headers?.get("user-agent")||"",'
+            + "D=new Set,E=null,F=null,G=null;" + engine._TW_LOAD_R1 + ";TAIL")
+    texts = {"x": text}
+    assert engine._migrate_texts(texts, patches) == 2
+    assert engine._TW_SAVE_R1 not in texts["x"] and engine._TW_LOAD_R1 not in texts["x"]
+    assert save.replace in texts["x"] and load.replace in texts["x"]
+    assert texts["x"].count(";$9rTWLoaded") == 0  # sanity: no duplicated inline IIFE
+    assert engine._migrate_texts(texts, patches) == 0, "idempotent"
 
 
 @pytest.mark.parametrize("pid, current, previous", [
@@ -2518,7 +2533,7 @@ def test_netlify_drops_content_encoding(patches):
 def test_netlify_deploy_meta_keeps_token_and_site_id(patches):
     """P48: deployMeta phai chua netlifyToken + siteId thi $teardown moi xoa duoc site."""
     p = by_id(patches, "proxy-pool-netlify-deploy-meta")
-    for field in ("type:\"netlify\"", "netlifyToken:q", "siteId:w", "projectName:r"):
+    for field in ("type:\"netlify\"", "netlifyToken:q", "siteId:v", "projectName:r"):
         assert field in p.replace, field
     assert p.find != p.replace, "replace phai dai hon find"
     # replace noi dai tu find (append deployMeta vao ZO call) chu khong viet lai anchor
@@ -2674,59 +2689,6 @@ def test_openai_content_text_blocks_flatten(patches, tmp_path):
     r = subprocess.run([node, str(path)], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr or r.stdout
     assert "P53 OK" in r.stdout
-
-
-def test_combos_picker_kilo_free_roundtrip_and_dedupe(patches, tmp_path):
-    """P56-P59: picker cua combos phai hien ca free models Kilo. Roundtrip apply/revert
-    giu nguyen byte; logic merge phai dedupe theo value (kc/<id>) de custom model va
-    free list khong sinh dong thu hai."""
-    ps = [by_id(patches, i) for i in (
-        "combos-picker-kilo-free-models", "combos-picker-kilo-free-fetch",
-        "combos-picker-kilo-free-merge", "combos-picker-kilo-free-deps")]
-    # each patch must actually change bytes (find != replace) and stay byte-exact
-    for p in ps:
-        assert p.find != p.replace
-        assert p.find in p.replace or p.replace.startswith(p.find[:20])
-    b = tmp_path / "build"
-    b.mkdir()
-    joined = "".join(p.find for p in ps)
-    write(b, "static/chunks/5497.js", f"PRE;{joined};POST")
-    apply(b, patches, ids=["combos-picker-kilo-free-models"], check=ok_check())
-    t = read(b / "static/chunks/5497.js")
-    for p in ps:
-        assert p.replace in t
-        assert state_for(scan(b, ps), p.id).state == "applied"
-    # merge branch: dedupe by value is a Set over list.map(value)
-    pm = by_id(patches, "combos-picker-kilo-free-merge")
-    assert re.search(r"\$9rSeen=new Set\(\w+\.map\(e=>e\.value\)\)", pm.replace)
-    assert re.search(r'"kilocode"===\w+', pm.replace)  # guard: only kilocode gets free list
-    assert 'kind:"llm"' in pm.replace              # picker filters non-llm otherwise
-    # deps memo includes the new state so async fetch re-renders
-    pd = by_id(patches, "combos-picker-kilo-free-deps")
-    assert pd.replace.endswith("$9rKilo])") and pd.find.endswith("])")
-    # fetch hits the same endpoint the provider detail page uses (single source of truth)
-    pf = by_id(patches, "combos-picker-kilo-free-fetch")
-    assert '"/api/providers/kilo/free-models"' in pf.replace
-    # revert restores original bytes
-    reverted = revert(b, patches, group="combos-picker-kilo-free-models", check=ok_check())
-    assert reverted == ["static/chunks/5497.js"]
-    t2 = read(b / "static/chunks/5497.js")
-    for p in ps:
-        assert p.find in t2 and p.replace not in t2
-        assert state_for(scan(b, ps), p.id).state == "clean"
-
-
-def test_combos_picker_kilo_free_merge_no_duplicate(db_check=None):
-    """Simulate the merge on real shapes: static registry + free list -> no value twice."""
-    p = next(p for p in engine.load_patches() if p.id == "combos-picker-kilo-free-merge")
-    # extract the dedupe predicate and run it: seeded-o + free ids must dedupe
-    static = ["anthropic/claude-sonnet-4-20250514", "deepseek/deepseek-chat"]
-    free = ["anthropic/claude-sonnet-4-20250514", "minimax/minimax-m3.1-flash:free"]
-    o_vals = [f"kc/{m}" for m in static]
-    seen = set(o_vals)
-    added = [f"kc/{m}" for m in free if f"kc/{m}" not in seen]
-    assert added == ["kc/minimax/minimax-m3.1-flash:free"]
-    assert p.find != p.replace
 
 
 def test_provider_suggested_free_dedupe_skips_models_already_shown(patches, tmp_path):

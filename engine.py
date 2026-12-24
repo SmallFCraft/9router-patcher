@@ -414,7 +414,34 @@ def _group_order(patches: list[Patch], undo: bool = False) -> list[Patch]:
 # payload revision written to a 0.6.3 build, and no 0.6.5 build was ever patched by those releases.
 # A payload revision made while the target stays 0.6.5 gets its (id, old_bytes, new_bytes) here again;
 # before adding one, check old_bytes against the pristine 0.6.5 tarball AND against every earlier entry.
-_MIGRATIONS: list[tuple[str, str, str]] = []
+# 2026-12-24 — the auto-learn patches were written once with the first revision (array-only
+# file, no opt-out, logger x.info) to the live 0.6.5 build by 2.2.28.4; that revision is
+# rewritten in place to the current payload so apply never leaves a second IIFE next to the old.
+_TW_SAVE_R1 = (
+    ';(()=>{try{if(!I||I.success||400!==I.status)return;let $m=String(I.error||"").toLowerCase();if(!($m.'
+    'includes("session_turn_limit_exceeded")||/reached \\d+ model turns/.test($m)||$m.includes("会话模型已回复"))'
+    ')return;let $u="";try{$u=new URL((b.providerSpecificData&&b.providerSpecificData.baseUrl)||"").origi'
+    'n}catch{return}if(!$u||"string"!=typeof A||!A.startsWith("openai-compatible-"))return;let $fs=requir'
+    'e("fs"),$d=(process.env.APPDATA||process.env.HOME||"")+"/9router-patch";try{$fs.mkdirSync($d,{recurs'
+    'ive:!0})}catch{}let $f=$d+"/turn-window-origins.json",$l=[];try{$l=JSON.parse($fs.readFileSync($f,"u'
+    'tf8")||"[]")}catch{}if(!Array.isArray($l))$l=[];if(!$l.includes($u)){$l.push($u);try{$fs.writeFileSy'
+    'nc($f,JSON.stringify($l))}catch{}let $cur=(process.env["9R_TURN_WINDOW_ORIGINS"]||"").split(",").map'
+    '(x=>x.trim()).filter(Boolean);$cur.includes($u)||(process.env["9R_TURN_WINDOW_ORIGINS"]=[...$cur,$u]'
+    '.join(","),x.info&&x.info("TURN-WINDOW",`learned ${$u} (session_turn_limit_exceeded); window applies'
+    ' from the next request`))}}catch{}})();'
+)
+_TW_LOAD_R1 = (
+    '(()=>{try{if(globalThis.$9rTWLoaded)return;globalThis.$9rTWLoaded=1;let $fs=require("fs"),$d=(proces'
+    's.env.APPDATA||process.env.HOME||"")+"/9router-patch",$f=$d+"/turn-window-origins.json",$l=[];try{$l'
+    '=JSON.parse($fs.readFileSync($f,"utf8")||"[]")}catch{}if(Array.isArray($l)){let $cur=(process.env["9'
+    'R_TURN_WINDOW_ORIGINS"]||"").split(",").map(x=>x.trim()).filter(Boolean),$ch=false;for(let $o of $l)'
+    'if(typeof $o==="string"&&$o&&!$cur.includes($o)){$cur.push($o);$ch=true}$ch&&(process.env["9R_TURN_W'
+    'INDOW_ORIGINS"]=$cur.join(","))}}catch{}})();'
+)
+_MIGRATIONS: list[tuple[str, str, str]] = [
+    ("turn-window-auto-learn-save", _TW_SAVE_R1, r""";(()=>{try{if(!I||I.success||400!==I.status)return;let $raw=String(I.error||""),$m=$raw.toLowerCase();if(!($m.includes("session_turn_limit_exceeded")||/reached \d+ model turns/.test($m)||$m.includes("会话模型已回复")))return;let $u="";try{$u=new URL((b.providerSpecificData&&b.providerSpecificData.baseUrl)||"").origin}catch{return}if(!$u||!/^https?:\/\//.test($u)||"string"!=typeof A||!A.startsWith("openai-compatible-"))return;let $norm=$x=>{try{return new URL($x).origin}catch{return ""}};let $cur=(process.env["9R_TURN_WINDOW_ORIGINS"]||"").split(",").map(x=>x.trim()).filter(Boolean);if($cur.some(x=>x.charAt(0)==="-"&&$norm(x.slice(1))===$u))return;let $mm=$raw.match(/reached (\d+) model turns/i),$n=$mm?Number($mm[1])-1:NaN;let $by={};try{$by=JSON.parse(process.env["9R_TURN_WINDOW_BY_ORIGIN"]||"{}")||{}}catch{$by={}}if(!$by||"object"!=typeof $by||Array.isArray($by))$by={};let $ek=Object.keys($by).find(x=>$norm(x)===$u),$v=$ek?Number($by[$ek]):NaN;let $w=Number.isFinite($v)&&$v>1?$v:(Number(process.env["9R_XINGCHI_TURN_WINDOW"]||80)||80);if(!Number.isFinite($w)||$w>1e4)$w=80;let $learnN=Number.isFinite($n)&&$n>1&&$n<$w;let $fs=require("fs"),$d=(process.env.APPDATA||process.env.HOME||"")+"/9router-patch";try{$fs.mkdirSync($d,{recursive:!0})}catch{}let $f=$d+"/turn-window-origins.json",$data=null;try{if($fs.existsSync($f)){let $p=JSON.parse($fs.readFileSync($f,"utf8")||"null");$data=Array.isArray($p)?{origins:$p,turns:{}}:$p&&"object"==typeof $p?$p:null}}catch{return}$data=$data||{origins:[],turns:{}};if(!Array.isArray($data.origins))$data.origins=[];if(!$data.turns||"object"!=typeof $data.turns||Array.isArray($data.turns))$data.turns={};let $changed=false;if(!$data.origins.includes($u)){$data.origins=$data.origins.slice(-255).concat($u);$changed=true}if($learnN){let $tk=Object.keys($data.turns).find(x=>$norm(x)===$u)||$u;if($data.turns[$tk]!==$n){$data.turns[$tk]=$n;$changed=true}}if($changed){try{let $tmp=$f+"."+process.pid+".tmp";$fs.writeFileSync($tmp,JSON.stringify($data));$fs.renameSync($tmp,$f)}catch{return}}if(!$cur.includes($u))process.env["9R_TURN_WINDOW_ORIGINS"]=[...$cur,$u].join(",");if($learnN){$by[$ek||$u]=$n;try{process.env["9R_TURN_WINDOW_BY_ORIGIN"]=JSON.stringify($by)}catch{}}if($changed&&x.warn)x.warn("TURN-WINDOW",`learned ${$u} (session_turn_limit_exceeded)${$learnN?" window="+$n:""}; applies from the next request`)}catch{}})();"""),
+    ("turn-window-auto-learn-load", _TW_LOAD_R1, r"""(()=>{try{if(globalThis.$9rTWLoaded)return;let $fs=require("fs"),$d=(process.env.APPDATA||process.env.HOME||"")+"/9router-patch",$f=$d+"/turn-window-origins.json";if(!$fs.existsSync($f)){globalThis.$9rTWLoaded=1;return}let $p=JSON.parse($fs.readFileSync($f,"utf8")||"null");let $l=Array.isArray($p)?$p:$p&&Array.isArray($p.origins)?$p.origins:[];let $t=!Array.isArray($p)&&$p&&$p.turns&&"object"==typeof $p.turns&&!Array.isArray($p.turns)?$p.turns:{};let $norm=$x=>{try{return new URL($x).origin}catch{return ""}};let $cur=(process.env["9R_TURN_WINDOW_ORIGINS"]||"").split(",").map(x=>x.trim()).filter(Boolean);let $off=$o=>$cur.some(x=>x.charAt(0)==="-"&&$norm(x.slice(1))===$o);let $ch=false;for(let $o of $l){if(typeof $o!=="string"||!/^https?:\/\//.test($o)||$cur.includes($o)||$off($o))continue;$cur.push($o);$ch=true}if($ch)process.env["9R_TURN_WINDOW_ORIGINS"]=$cur.join(",");let $by={};try{$by=JSON.parse(process.env["9R_TURN_WINDOW_BY_ORIGIN"]||"{}")||{}}catch{$by={}}if(!$by||"object"!=typeof $by||Array.isArray($by))$by={};let $bc=false;for(let $k of Object.keys($t)){let $v=Number($t[$k]);if(!Number.isFinite($v)||$v<=1||$v>1e4||$off($k))continue;if(Object.keys($by).some(x=>$norm(x)===$norm($k)))continue;$by[$k]=$v;$bc=true}if($bc)process.env["9R_TURN_WINDOW_BY_ORIGIN"]=JSON.stringify($by);globalThis.$9rTWLoaded=1}catch{}})();"""),
+]
 
 
 def _migrate_texts(texts: dict, patches: list[Patch]) -> int:

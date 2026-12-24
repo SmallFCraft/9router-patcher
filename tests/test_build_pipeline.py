@@ -23,7 +23,7 @@ def test_requirements_file_exists_and_contains_deps():
                   "python-multipart"):  # Form() routes chết khi boot nếu thiếu (đo 2026-09-22)
         assert dep in text.lower()
     # Keep the compiler pin explicit; 4.3.0 had a PEP 649 annotation boot crash.
-    assert "nuitka==4.4.3" in text, "requirements.txt must pin Nuitka 4.4.3"
+    assert "nuitka==4.4.4" in text, "requirements.txt must pin Nuitka 4.4.4"
 
 
 
@@ -34,6 +34,7 @@ def test_build_app_command_assembly():
     assert "--windows-console-mode=force" in cmd
     assert "--assume-yes-for-downloads" in cmd
     assert "--onefile-no-compression" not in cmd, "production build must compress payload"
+    assert "--low-memory" in cmd, "zstd level 22 + 14 threads fails Allocation error on a loaded 16 GB machine"
     assert any("templates=templates" in arg for arg in cmd)
     assert any("patches.enc" in arg for arg in cmd)
     assert cmd[-1] == "app.py"

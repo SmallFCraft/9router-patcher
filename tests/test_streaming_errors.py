@@ -282,3 +282,28 @@ async function run(streams){
   assert.deepEqual(committed.calls,['one/first']);
 })().catch(error=>{console.error(error);process.exitCode=1});
 ''')
+
+def test_usage_client_keeps_cache_in_stream_and_nonstream(catalog, tmp_path):
+    """ZCode (OpenAI client) saw inputTokens 2304 / cacheRead 0 while router recorded CTX 252848.
+    The finish-chunk override replaced converter usage with O9(+2000)+WL(openai) (drops
+    cache_read_input_tokens), and message_stop/non-stream paths dropped cache too."""
+    stream = catalog["usage-client-keeps-cache"].replace
+    msgstop = catalog["usage-client-keeps-cache-msgstop"].replace
+    nonstream = catalog["usage-client-keeps-cache-nonstream"].replace
+    assert "!a.usage" in stream and "(0,h.B)(" in msgstop and "prompt_tokens_details" in nonstream
+    js = r"""
+let I={finishReason:"stop",usage:{prompt_tokens:304,completion_tokens:904,cache_read_input_tokens:252544}};
+const i={Gh:u=>!!u&&(u.prompt_tokens>0||u.input_tokens>0),O9:u=>({...u,prompt_tokens:(u.prompt_tokens||0)+2000}),WL:(u,s)=>u,OF:()=>({prompt_tokens:1})};
+let z=0,J=1;
+const conv={finish_reason:"stop",usage:{prompt_tokens:252848,completion_tokens:904,total_tokens:253752,prompt_tokens_details:{cached_tokens:252544}}};
+function apply(a,s){let b="message_delta"===a.type||a.choices?.[0]?.finish_reason;
+if(I.finishReason&&b&&!(0,i.Gh)(a.usage)&&J>0){let b=(0,i.OF)(z,J,s);a.usage=(0,i.WL)(b,s),I.usage=b}
+""" + stream + r"""
+return a}
+let a=JSON.parse(JSON.stringify(conv));apply(a,"openai");
+assert.deepEqual(a.usage,conv.usage,"converter usage with cached_tokens is not overwritten");
+J=0;let empty={choices:[{finish_reason:"stop"}],finish_reason:"stop"};apply(empty,"openai");
+assert.equal(empty.usage.prompt_tokens,2304,"missing usage still falls back to O9(I.usage)");
+"""
+    run_js(tmp_path, js)
+

@@ -537,3 +537,94 @@ const send=async(u,b)=>{url=u;seen=[];await new Exec().execute({model:'m',body:b
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{server.closeAllConnections?.();server.close()});
 ''')
 
+
+
+
+def test_turn_window_auto_learns_an_origin_from_session_turn_limit(catalog, tmp_path):
+    """OmniAI (sub.omniai.cc, 2026-12-24) answers 400 session_turn_limit_exceeded at 100 model
+    turns but is not in the default origin list. The save patch learns the connection's baseUrl
+    origin into %APPDATA%/9router-patch/turn-window-origins.json and 9R_TURN_WINDOW_ORIGINS, so
+    the turn-window helper cuts the next request; the load patch restores it after a restart.
+    A lower turn limit in the message ("reached 50 model turns") also tightens the origin's
+    window; "reached 100" leaves the default 80 alone. A leading `-origin` opt-out is honoured
+    by both patches, a broken file is never overwritten, and old array-format files still load.
+    Other 400s, other providers and a missing baseUrl change nothing."""
+    save = catalog["turn-window-auto-learn-save"].replace
+    load = catalog["turn-window-auto-learn-load"].replace
+    save_stmt = save[save.index(";(()=>{"):save.index("})();", save.index(";(()=>{")) + 5]
+    load_stmt = load[load.index("(()=>{"):load.index("})();", load.index("(()=>{")) + 5]
+    assert save.startswith(save_stmt)
+    assert "if(J?.requestScoped)return I.response;let K=null,L=I.resetsAtMs||J?.resetsAtMs;" in save
+    assert load.startswith('let{provider:A,model:B}=w,C=i?.headers?.get("user-agent")||"",D=new Set,E=null,F=null,G=null;')
+    node_script = (
+        "const win=(b,u,p='openai-compatible-responses-x')=>(" + window_function(catalog["turn-window-xingchi"]) + ")(b,u,p);\n"
+        + "let A='openai-compatible-responses-ae533293-e6f1-4641-b110-9a805a7256f3',B='gpt-6.3-astra',"
+        + "b={providerSpecificData:{baseUrl:'https://sub.omniai.cc/v1'}},"
+        + "I={success:false,status:400,error:''},x={warn:(tag,msg)=>{if(tag==='TURN-WINDOW')globalThis.learned=msg}};\n"
+        + "function learn(){" + save_stmt + "}\n"
+        + "function loadLearned(){globalThis.$9rTWLoaded=0;" + load_stmt + "}\n"
+        + r'''
+const fs=require('fs'),path=require('path'),os=require('os');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'tw-auto-'));
+process.env.APPDATA=dir;delete process.env['9R_TURN_WINDOW_ORIGINS'];delete process.env['9R_TURN_WINDOW_BY_ORIGIN'];
+const file=path.join(dir,'9router-patch','turn-window-origins.json');
+const user=()=>({type:'message',role:'user',content:[{type:'input_text',text:'task'}]});
+const call=i=>({type:'function_call',call_id:'c'+i,name:'Read',arguments:'{}'});
+const out=i=>({type:'function_call_output',call_id:'c'+i,output:'r'+i});
+const agent=n=>({model:'m',instructions:'sys',input:[user(),...Array.from({length:n},(_,i)=>[call(i),out(i)]).flat()],tools:[{type:'function',name:'Read',parameters:{}}],stream:true,store:false});
+const calls=b=>b.input.filter(x=>x.type==='function_call').length;
+const N='https://sub.omniai.cc/v1/responses',X='https://api.xingchiapi.com/v1/responses';
+const LIMIT100='[400]: {"error":{"code":"session_turn_limit_exceeded","message":"当前会话模型已回复 100 轮，达到上限。This conversation has reached 100 model turns."}}';
+const LIMIT50='[400]: {"error":{"code":"session_turn_limit_exceeded","message":"This conversation has reached 50 model turns."}}';
+let body=agent(140);assert.equal(calls(win(body,N)),140,'unknown origin untouched before learning');
+I={success:false,status:400,error:'[400]: {"error":{"code":"invalid_request"}}'};learn();
+assert.equal(fs.existsSync(file),false,'non-turn-limit 400 learns nothing');
+I={success:false,status:400,error:LIMIT100};
+b.providerSpecificData.baseUrl='';learn();assert.equal(fs.existsSync(file),false,'missing baseUrl learns nothing');
+b.providerSpecificData.baseUrl='https://sub.omniai.cc/v1';
+const realA=A;A='anthropic-compatible-abc';learn();assert.equal(fs.existsSync(file),false,'non openai-compatible provider learns nothing');A=realA;
+process.env['9R_TURN_WINDOW_ORIGINS']='-https://sub.omniai.cc';learn();
+assert.equal(fs.existsSync(file),false,'-origin opt-out blocks learning');
+delete process.env['9R_TURN_WINDOW_ORIGINS'];
+globalThis.learned=null;learn();
+assert.ok(globalThis.learned&&globalThis.learned.includes('https://sub.omniai.cc'),'learned log line');
+assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')),{origins:['https://sub.omniai.cc'],turns:{}},'100-turn limit keeps default 80 window');
+assert.equal(process.env['9R_TURN_WINDOW_ORIGINS'],'https://sub.omniai.cc');
+assert.equal(calls(win(agent(140),N)),140-4*16,'next request to the learned origin is windowed');
+assert.equal(calls(win(agent(140),X)),140-4*16,'Xingchi still windowed');
+assert.equal(calls(win(agent(140),'https://other.example/v1/responses')),140,'other origins untouched');
+delete process.env['9R_TURN_WINDOW_ORIGINS'];
+assert.equal(calls(win(agent(140),N)),140,'after a restart the env is gone');
+loadLearned();
+assert.equal(process.env['9R_TURN_WINDOW_ORIGINS'],'https://sub.omniai.cc');
+assert.equal(calls(win(agent(140),N)),140-4*16,'load patch restores learned origins');
+learn();
+assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')),{origins:['https://sub.omniai.cc'],turns:{}},'no duplicate entry');
+assert.equal(process.env['9R_TURN_WINDOW_ORIGINS'],'https://sub.omniai.cc','no duplicate env item');
+I={success:true,status:200};learn();
+I={success:false,status:502,error:'session_turn_limit_exceeded'};learn();
+assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')),{origins:['https://sub.omniai.cc'],turns:{}},'success and 502 learn nothing');
+I={success:false,status:400,error:LIMIT50};learn();
+assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')),{origins:['https://sub.omniai.cc'],turns:{'https://sub.omniai.cc':49}},'50-turn limit tightens the window');
+assert.deepEqual(JSON.parse(process.env['9R_TURN_WINDOW_BY_ORIGIN']),{'https://sub.omniai.cc':49});
+assert.equal(calls(win(agent(140),N)),41,'tighter window applies to the next request');
+delete process.env['9R_TURN_WINDOW_ORIGINS'];delete process.env['9R_TURN_WINDOW_BY_ORIGIN'];
+loadLearned();
+assert.deepEqual(JSON.parse(process.env['9R_TURN_WINDOW_BY_ORIGIN']),{'https://sub.omniai.cc':49},'load patch restores the learned size');
+assert.equal(calls(win(agent(140),N)),41);
+process.env['9R_TURN_WINDOW_ORIGINS']='-https://sub.omniai.cc';delete process.env['9R_TURN_WINDOW_BY_ORIGIN'];
+loadLearned();
+assert.equal(process.env['9R_TURN_WINDOW_ORIGINS'],'-https://sub.omniai.cc','load patch honours -origin opt-out');
+assert.equal(process.env['9R_TURN_WINDOW_BY_ORIGIN'],undefined,'opt-out also skips the learned size');
+delete process.env['9R_TURN_WINDOW_ORIGINS'];
+fs.writeFileSync(file,'not-json');I={success:false,status:400,error:LIMIT50};learn();
+assert.equal(fs.readFileSync(file,'utf8'),'not-json','broken file is never overwritten');
+assert.equal(process.env['9R_TURN_WINDOW_ORIGINS'],undefined,'broken file: env unchanged');
+loadLearned();
+fs.writeFileSync(file,JSON.stringify(['https://legacy.example']));loadLearned();
+assert.equal(process.env['9R_TURN_WINDOW_ORIGINS'],'https://legacy.example','old array-format file still loads');
+console.log('TURN-WINDOW-AUTO-LEARN-OK');
+'''
+    )
+    run_js(tmp_path, node_script)
+

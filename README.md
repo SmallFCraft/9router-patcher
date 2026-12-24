@@ -28,12 +28,12 @@ This repository does **not** contain the proxy. It manages a locally installed c
 - **`main.py`** — FastAPI dashboard (binds `127.0.0.1:20129`): provider / key / combo overview, live usage stats, patch apply and revert, an update job with a live console.
 - **`updater.py`** — update pipeline and stack lifecycle: version probe → lock probe → dry-run anchor gate → stop stack → `npm install` → re-apply patches → restart. Owns the router (`:20128`) and Headroom (`:8787`) processes.
 - **`engine.py`** — the patch engine: loads `patches.toml`, scans the installed build, applies and reverses find-and-replace patches atomically with per-operation backups, `node --check` verification and automatic rollback. Pure data and filesystem — no HTTP.
-- **`patches.toml`** — the single source of truth for all 135 patches, each measured byte-exact against one specific build of `9router`.
+- **`patches.toml`** — the single source of truth for all 136 patches, each measured byte-exact against one specific build of `9router`.
 
 ## Features
 
 - **Dashboard** — providers, keys and combos at a glance, live usage, per-group patch state, logs, and a guided update job.
-- **Patch engine** — 135 byte-exact patches in 111 groups. Groups apply and revert atomically, and payload revisions left by earlier manager releases on the same 9router build are migrated in place.
+- **Patch engine** — 136 byte-exact patches in 114 groups. Groups apply and revert atomically, and payload revisions left by earlier manager releases on the same 9router build are migrated in place.
 - **Stream watchdog** — a first-content deadline, a semantic idle budget, a bounded terminal drain, client-cancel propagation and a bounded Responses reader. Nothing reaches the client until a stream has produced 16 KB of real output, so one that stalls or drops before that falls back to the next combo model instead of failing the session.
 - **JSON requests** — a non-stream answer is assembled from SSE, so a stream that breaks before it is complete has sent nothing: the request is retried once on the same account, and a key is no longer locked for 30 s over a dropped connection.
 - **Failover** — transient upstream errors fall back to the next account or combo model with a short lock, instead of aborting the request or locking a key.
@@ -47,7 +47,7 @@ This repository does **not** contain the proxy. It manages a locally installed c
 
 - **Windows** — the stack lifecycle uses `taskkill /T /F` and drive-letter paths; other platforms are untested.
 - **Node.js + npm** — the managed stack runs on Node.
-- **9router `0.6.5`** — the target build pinned in [`config.py`](config.py) (`TARGET_9ROUTER_VERSION`) and [`patches.toml`](patches.toml) (`target_version`); catalogue: 135 patches in 111 groups.
+- **9router `0.6.5`** — the target build pinned in [`config.py`](config.py) (`TARGET_9ROUTER_VERSION`) and [`patches.toml`](patches.toml) (`target_version`); catalogue: 136 patches in 114 groups.
 - **Python 3.11+** (developed on 3.14) — only when running from source or building. Dependencies are listed in [`requirements.txt`](requirements.txt).
 
 ## Quick start
@@ -205,7 +205,7 @@ Changing a patch whose `replace` was already released also needs an entry in `en
 
 ### Patch catalogue
 
-135 patches in 111 groups, each measured against 9router 0.6.5. The table lists the families; every patch has its own `summary` and `why` in [`patches.toml`](patches.toml).
+136 patches in 114 groups, each measured against 9router 0.6.5. The table lists the families; every patch has its own `summary` and `why` in [`patches.toml`](patches.toml).
 
 | Family | What it covers | Examples |
 |--------|----------------|----------|
@@ -220,7 +220,7 @@ Changing a patch whose `replace` was already released also needs an entry in `en
 | Client identity | Forward the caller's real User-Agent; declare a CLI client only for endpoints that require one | `ua-*`, `transport-cli-ua-*`, `compatible-test-connection-url` |
 | WorkBuddy provider | Registration, OAuth device consent, polling, token refresh, quota, tool choice | `workbuddy-*` |
 | Proxy pools and relays | Deploy metadata per host, remote teardown on delete, credential redaction, header filtering, tunnel errors | `proxy-pool-*`, `relay-*`, `tunnel-registration-status` |
-| Model discovery | Kilo free models in the combo picker, de-duplication of suggested models | `combos-picker-kilo-free-*`, `provider-*-dedupe` |
+| Model discovery | De-duplication of suggested models | `provider-*-dedupe` |
 | Platform and misc | Connect timeout, MCP spawn on Windows, background token-refresh guard | `connect-timeout-180s`, `mcp-spawn-*`, `bg-token-refresh-flag-guard` |
 
 ### Stream watchdog
@@ -272,7 +272,7 @@ Precedence of the `9R_UA_*` variables: `9R_UA_OFF`, then `9R_UA_SKIP`, then `9R_
 
 ```powershell
 pip install -r requirements.txt
-python build_app.py          # release build, ~18 MB (zstd-compressed)
+python build_app.py          # release build, ~24 MB (zstd level 3 via --low-memory)
 python build_app.py --fast   # development build, ~97 MB (no zstd compression)
 ```
 
@@ -288,12 +288,12 @@ Upload both side by side to the hosting root (`https://phmyhu1710.dev/update/9ro
 Runtime properties of the executable:
 
 - **Zero install for recipients** — double-click, and it boots the dashboard on `127.0.0.1:20129` and opens the default browser.
-- **Source protection** — all 135 patches are AES-256-GCM encrypted into the binary at build time and decrypted in RAM only. Plaintext `patches.toml` is never unpacked to `%TEMP%`.
+- **Source protection** — all 136 patches are AES-256-GCM encrypted into the binary at build time and decrypted in RAM only. Plaintext `patches.toml` is never unpacked to `%TEMP%`.
 - **Headroom is optional** — boot waits at most 3 s for it and lets it finish starting in the background.
 
 ## Testing
 
-9router 0.6.5 scratch (2026-12-23, Patch Manager 2.2.28.2): **640 passed, 7 skipped, 1 deselected** with `n9r_scratch`, excluding `tests/test_e2e_binary.py`; `tests/test_launch_source.py` separately without the plugin: **15 passed**.
+9router 0.6.5 scratch (2026-12-24, Patch Manager 2.2.28.5): **642 passed, 6 skipped, 1 deselected** with `n9r_scratch`, excluding `tests/test_e2e_binary.py`; `tests/test_launch_source.py` separately without the plugin: **15 passed**.
 
 9router 0.6.3 scratch (2026-12-16, Patch Manager 2.2.28): **634 passed, 4 skipped, 1 deselected** with `n9r_scratch`, excluding `tests/test_e2e_binary.py`. The plugin replaces `engine.install_dir`, so the executable lookup test fails under it. Run `tests/test_launch_source.py` separately without the plugin: **15 passed**, including that test.
 
@@ -326,7 +326,7 @@ config.py          update host, target 9router version, intervals
 console_ui.py      console rendering (spinner, progress, status line)
 engine.py          patch engine: scan / apply / revert, backups, node --check, migrations
 main.py            FastAPI dashboard (127.0.0.1:20129)
-patches.toml       135 patches / 111 groups (single source of truth)
+patches.toml       136 patches / 114 groups (single source of truth)
 self_update.py     self-update from version.json
 tray.py            system tray icon and menu
 updater.py         update pipeline + stack lifecycle (ports 20128 / 8787)
@@ -342,9 +342,29 @@ Backups live **outside** the repository (default `<repo-parent>/9router-backups/
 
 ## What's new
 
+### 2.2.28.5
+
+- **Auto-learn hardening (code-review fixes)** — `turn-window-auto-learn-save` / `-load` now honour a `-origin` opt-out in `9R_TURN_WINDOW_ORIGINS` (never learned, never re-added by the loader), store `{origins, turns}` in `%APPDATA%/9router-patch/turn-window-origins.json` while still loading the old array file, write via temp+rename with a 256-origin cap, never overwrite a broken file, and learn the window size from the message's "reached N model turns" (`N-1`, only when smaller than the current window) into `9R_TURN_WINDOW_BY_ORIGIN`. `engine._MIGRATIONS` rewrites the 2.2.28.4 revision in place so an already-patched 0.6.5 build ends with exactly one payload.
+- **Tests** — the auto-learn test covers opt-out, broken file, legacy array file, learned window and restart restore; `tests/test_engine.py` pins the migration entries. Full 0.6.5 scratch suite: **642 passed, 6 skipped, 1 deselected**.
+- **Nuitka 4.4.4** — `requirements.txt` pin and guard test moved 4.4.3 → 4.4.4 (sdist diff vs 4.4.3: version bump, refcount fixes in `CompiledCodeHelpers.c`, standalone onefile path refactor; no module-graph change). Build with 4.4.4: 686 s cold cache, 23.9 MB exe, `build-report.xml` identical to the 4.4.3 report (838 modules, 25 extensions, 10 DLLs, 8 data files).
+
+### 2.2.28.4
+
+- **Turn-window auto-learns new origins** — `turn-window-auto-learn-save` / `-load` (order 148–149): a 400 `session_turn_limit_exceeded` (or "reached N model turns" / "会话模型已回复") from any `openai-compatible-*` origin outside the default list (OmniAI `sub.omniai.cc`, 2026-12-24) records that origin in `%APPDATA%/9router-patch/turn-window-origins.json` and adds it to `9R_TURN_WINDOW_ORIGINS` in-process, so the turn window cuts the next request to that origin; after a restart the load patch restores the learned origins. No provider is hardcoded.
+- **Build: `--low-memory` for the Nuitka onefile payload** — 4.4.3 compresses with zstd level 22 and `threads=--jobs` (14 here), which fails `ZstdError: Allocation error: not enough memory` on 16 GB when ZCode/Claude/Edge are open. `--low-memory` selects level 3 single-threaded (payload 19.2 → 23.7 MB, 0.4 s); `--jobs` is explicit so C compilation stays parallel. Verified: 226 s build, 23.9 MB exe, exit 0.
+- **Retired 4 Kilo combo-picker patches** — upstream 0.6.5's combo picker already reads `/api/providers?include=models` (live `kilocode` models: all 479 incl. 15 free), so `combos-picker-kilo-free-{models,fetch,merge,deps}` are obsolete and removed; catalogue is 136 patches in 114 groups. Live chunk `2734-3a1d7309b99add2a.js` reverted to pristine apart from `workbuddy-ui-whitelist`.
+
+### 2.2.28.3
+
+- **Two more 0.6.5 remap bugs** — `openai-content-text-blocks-flatten` tested `a$` (imageGen flag in 0.6.5) instead of effective format `a8`; `proxy-pool-netlify-deploy-meta` passed `siteId:w` (URL) instead of `siteId:v` (site id). Found with acorn scope-binding comparison of every context-only identifier between 0.6.3 and 0.6.5.
+- **Dashboard provider page (0.6.5)** — `provider-suggested-free-dedupe` / `provider-custom-vs-free-dedupe` referenced `e1` (in 0.6.5 a timestamp state, not the free-models list) → `e1 is not iterable` on every provider page; now uses `e6`.
+- **Responses tool-name alias (0.6.5)** — `responses-tool-name-alias` had wrong remapped bindings (`as`/`aD`/`aL` instead of `ax`/`aQ`) and allowed `.`; Xingchi rejects tool names with `.` (`mcp.fs.read` → 400 upstream_error). Now aliases to `[A-Za-z0-9_-]{1,64}` on every `openai-responses` target, any client (ZCode 409 MCP tools previously hit 400; Claude Code 71 clean tools did not).
+- **Usage client OpenAI giữ cache** — ZCode (client OpenAI) thấy `inputTokens 2304 / cacheRead 0` trong khi router ghi `CACHE 252544 / CTX 252848`: finish-chunk override ghi đè usage converter bằng `O9` (+2000) + `WL(openai)` làm mất `cache_read_input_tokens`; nhánh `message_stop` và non-stream claude→openai cũng bỏ cache. Ba patch mới `usage-client-keeps-cache`, `-msgstop`, `-nonstream` (order 145–147, group chung); catalogue 136 patches / 114 groups.
+
+
 ### 2.2.28.2
 
-- **Target 9router 0.6.5** — re-anchor 54 anchors for the new upstream build; `relay-strip-client-headers-cf` retired because upstream 0.6.5 strips hop-by-hop headers itself; `engine._MIGRATIONS` emptied for the new target; catalogue totals are 135 patches in 111 groups.
+- **Target 9router 0.6.5** — re-anchor 54 anchors for the new upstream build; `relay-strip-client-headers-cf` retired because upstream 0.6.5 strips hop-by-hop headers itself; `engine._MIGRATIONS` emptied for the new target; catalogue totals are 136 patches in 114 groups.
 
 ### 2.2.28.1
 
@@ -353,7 +373,7 @@ Backups live **outside** the repository (default `<repo-parent>/9router-backups/
 
 ### 2.2.28
 
-- **Target 9router 0.6.3** — remap the 131 existing patch anchors for the new upstream build; catalogue totals are 134 patches in 110 groups.
+- **Target 9router 0.6.3** — remap the 131 existing patch anchors for the new upstream build; catalogue totals are 136 patches in 110 groups.
 - **Streaming and Responses errors** — a failed SSE event wins over buffered content whether reads are split or coalesced, and upstream HTTP status/code survive Responses conversion instead of becoming a retryable 502.
 - **WorkBuddy quota hardening** — quota refresh uses WorkBuddy's dedicated dispatcher, with redirects blocked and strict TLS verification retained.
 - **WorkBuddy chat profile** — the prior 5.11.7 / CLI 2.176.0 chat-only payload is restored. Missing conversation request IDs use UUIDs; runtime is forwarded only if supplied. OAuth, refresh, quota and model-list requests are unchanged. Offline checks do not establish whether WorkBuddy accepts the request.

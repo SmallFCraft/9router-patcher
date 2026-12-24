@@ -644,8 +644,7 @@ order = 48
 summary = "Luu netlifyToken/siteId cua Netlify site vao proxy pool"
 why = "DELETE /api/v1/sites/{site_id} can bearer token va siteId de xoa site tren Netlify khi user xoa proxy pool."
 find = "let G=`${String(w||\"\").replace(/\\/$/,\"\")}/.netlify/functions/relay`,H=await (0,e.ZO)({name:r,proxyUrl:G,type:\"netlify\",noProxy:\"\",isActive:!0,strictProxy:!1});"
-replace = "let G=`${String(w||\"\").replace(/\\/$/,\"\")}/.netlify/functions/relay`,H=await (0,e.ZO)({name:r,proxyUrl:G,type:\"netlify\",noProxy:\"\",isActive:!0,strictProxy:!1,deployMeta:{type:\"netlify\",netlifyToken:q,siteId:w,projectName:r}});"
-
+replace = "let G=`${String(w||\"\").replace(/\\/$/,\"\")}/.netlify/functions/relay`,H=await (0,e.ZO)({name:r,proxyUrl:G,type:\"netlify\",noProxy:\"\",isActive:!0,strictProxy:!1,deployMeta:{type:\"netlify\",netlifyToken:q,siteId:v,projectName:r}});"
 [[patch]]
 id = "proxy-pool-remote-teardown-on-delete"
 order = 49
@@ -694,7 +693,7 @@ order = 53
 summary = "Flatten content dang mang text blocks thanh string don cho request OpenAI-format (tranh 422 Devora/DeepSeek)"
 why = "Devora deepseek-v4.1-flash va mot so provider openai-compatible tu choi (422 upstream_rejected_request) khi message content la mang text blocks thay vi string. Hop nhat text blocks thanh string neu tat ca block deu la text, giu nguyen array neu co image_url."
 find = "let bm=aQ;try{let a=await bg.execute({"
-replace = "(function(){try{if(aw&&Array.isArray(aw.messages)&&(\"openai\"===a$||!a$)){for(let $m of aw.messages){if($m&&Array.isArray($m.content)){let $all=$m.content.every($b=>$b&&(\"string\"==typeof $b||\"text\"===$b.type||(\"string\"==typeof $b.text&&!$b.type)));if($all){$m.content=$m.content.map($b=>\"string\"==typeof $b?$b:$b.text||\"\").join(\"\\n\\n\")}}}}}catch(d){}})();let bm=aQ;try{let a=await bg.execute({"
+replace = "(function(){try{if(aw&&Array.isArray(aw.messages)&&(\"openai\"===a8||!a8)){for(let $m of aw.messages){if($m&&Array.isArray($m.content)){let $all=$m.content.every($b=>$b&&(\"string\"==typeof $b||\"text\"===$b.type||(\"string\"==typeof $b.text&&!$b.type)));if($all){$m.content=$m.content.map($b=>\"string\"==typeof $b?$b:$b.text||\"\").join(\"\\n\\n\")}}}}}catch(d){}})();let bm=aQ;try{let a=await bg.execute({"
 
 # P54 - opencode free transport thieu thinkingFormat -> fallback nham "zai" -> 400 unknown field thinking.
 # Do 2026-10-17 tren 0.5.104, repro that:
@@ -726,7 +725,6 @@ replace = "(function(){try{if(aw&&Array.isArray(aw.messages)&&(\"openai\"===a$||
 #   grep -o 'id:"opencode",priority:40.\{0,600\}' <chunk>.js | grep thinkingFormat
 #   grep -o '"opencode":{"glm-5.3' <chunk24>.js
 # Neu ca hai co -> upstream da fix -> go patch, chay tools\make_patches_blob.py + pytest.
-
 [[patch]]
 id = "opencode-transport-thinking-format-openai"
 order = 54
@@ -744,54 +742,19 @@ find = 'function m(a,b=Date.now()){if(!Array.isArray(a)||0===a.length)return[];'
 replace = 'function m(a,b=Date.now()){try{if(require("fs").existsSync((process.env.APPDATA||process.env.HOME||"")+"/9router-patch/disable-bg-refresh.flag"))return[]}catch{}if(!Array.isArray(a)||0===a.length)return[];'
 
 [[patch]]
-id = "combos-picker-kilo-free-models"
-order = 56
-defines = "$9rKilo"
-summary = "Combos picker hien them free models cua Kilo (fetch free-models API, dedupe theo value)"
-why = "Trang provider detail fetch live /api/providers/kilo/free-models nen list model Kilo dong du; bang combos chi build tu static registry 8 model trong 5497-*.js (module 28011 ModelSelectModal) nen thieu toan bo model :free (minimax/minimax-m3.1-flash:free...). Patch them state $9rKilo + fetch khi mo modal, merge vao nhanh passthroughModels cua provider kilocode voi dedupe theo value (kc/<id>) - khong ghi DB, khong trung lap voi trang provider. GO KHI UPSTREAM TU FIX: picker doc them endpoint free-models hoac registry dong -> go patch."
-find = "[V,B]=(0,m.useState)([]),[G,J]=(0,m.useState)({});"
-replace = "[V,B]=(0,m.useState)([]),[G,J]=(0,m.useState)({}),[$9rKilo,$9rSetKilo]=(0,m.useState)([]);"
-
-[[patch]]
-id = "combos-picker-kilo-free-fetch"
-order = 57
-group = "combos-picker-kilo-free-models"
-summary = "Fetch free-models cua Kilo khi mo modal picker"
-why = "Picker khong goi endpoint nay o bat ky dau (chi trang provider detail goi); thieu fetch thi $9rKilo luon rong va buoc merge khong co gi de them."
-find = "console.error(\"Error fetching custom models:\",e),B([])}})()},[e]),"
-replace = "console.error(\"Error fetching custom models:\",e),B([])}})()},[e]),(0,m.useEffect)(()=>{if(!e)return;(async()=>{try{let t=await fetch(\"/api/providers/kilo/free-models\",{cache:\"no-store\"});if(!t.ok)return;let a=await t.json();$9rSetKilo(Array.isArray(a.models)?a.models:[])}catch{}})()},[e]),"
-
-[[patch]]
-id = "combos-picker-kilo-free-merge"
-order = 58
-group = "combos-picker-kilo-free-models"
-summary = "Merge free models vao nhanh passthrough cua kilocode, dedupe theo value"
-why = "Nhanh passthroughModels dung chung cho moi provider co co nay; guard theo ten provider de chi kilocode nhan free list. Dedupe bang Set tren value (kc/<id>) nen custom model hoac alias cung tro toi model do khong sinh dong thu hai."
-find = "s=[...e,...t.filter(t=>!e.some(e=>e.value===t.value)),...i]}"
-replace = "s=[...e,...t.filter(t=>!e.some(e=>e.value===t.value)),...i];if(\"kilocode\"===i){let $9rSeen=new Set(s.map(e=>e.value)),$9rAdd=$9rKilo.map(e=>({id:e.id,name:e.name||e.id,value:`${a}/${e.id}`,kind:\"llm\"})).filter(e=>e.value&&!$9rSeen.has(e.value));s=[...s,...$9rAdd]}}"
-
-[[patch]]
-id = "combos-picker-kilo-free-deps"
-order = 59
-group = "combos-picker-kilo-free-models"
-summary = "Them $9rKilo vao deps cua memo ed de re-render khi free models ve"
-why = "useMemo ed chi tinh lai khi deps doi; free models ve sau lan render dau (async), thieu $9rKilo trong deps thi danh sach khong cap nhat cho den khi user doi filter."
-find = "},[D,p,H,L,V,G,h,M,E,P])"
-replace = "},[D,p,H,L,V,G,h,M,E,P,$9rKilo])"
-[[patch]]
 id = "provider-suggested-free-dedupe"
 order = 60
 summary = "Suggested free models (provider page) khong list lai model da co trong Available"
 why = "Bug upstream 0.5.104: bo loc suggested chi tru static registry (tw) ma quen danh sach free models fetch live (eQ) dang hien ben tren -> moi model free xuat hien 2 lan: 1 o Available Models, 1 o hang Suggested free models bam vao de add them. Fix 1 dong: them eQ vao Set loai tru. GO KHI UPSTREAM TU FIX: upstream them eQ vao bo loc -> go patch."
 find = "t=new Set(tM.map(e=>e.id))"
-replace = "t=new Set([...tM,...e1].map(e=>e.id))"
+replace = "t=new Set([...tM,...e6].map(e=>e.id))"
 [[patch]]
 id = "provider-custom-vs-free-dedupe"
 order = 61
 summary = "Trung lap free model taiAvailable khi cung ton tai lam custom model (builtInModels thieu eG)"
 why = "Bug upstream 0.5.104 chuoi 2: ham $ loc custom/alias theo builtInModels nhung chi truyen tw (8 model static). Khi mot free model (vd nvidia/nemotron-3-ultra-550b-a55b:free) duoc bam add o Suggested -> no thanh customModel, nhung eQ van chua no bang id giong het -> render Available xuat HAI the: the custom (o.map) va the free (r.map vi $ khong biet eQ da co no). Fix: truyen builtInModels=[...tw,...eQ] de ham $ loai custom trung voi free list. Patch 60 chi lo suggested hang duoi; patch nay lo duplicate trong Available. GO KHI UPSTREAM TU FIX: upstream truyen eQ vao builtInModels -> go patch."
 find = "builtInModels:tM,type:\"llm\""
-replace = "builtInModels:[...tM,...e1],type:\"llm\""
+replace = "builtInModels:[...tM,...e6],type:\"llm\""
 
 [[patch]]
 id = "openai-compatible-agentrouter-ua-executor"
@@ -1252,7 +1215,7 @@ order = 104
 summary = "Responses: giữ tên tool hợp lệ và reverse mapping khi replay ảnh"
 why = "Restore previously verified payload"
 find = "S?.debug?.(\"REQUEST\",`${aD.toUpperCase()} | ${aE} | ${bj} msgs`);"
-replace = "S?.debug?.(\"REQUEST\",`${aD.toUpperCase()} | ${aE} | ${bj} msgs`);if(aD===\"claude\"&&aL===\"openai-responses\"&&Array.isArray(aw?.input)){let $items=[...(Array.isArray(aw.tools)?aw.tools.filter($t=>$t?.type===\"function\"):[]),...aw.input.filter($t=>$t?.type===\"function_call\")];if(aw.tool_choice?.type===\"function\")$items.push(aw.tool_choice);let $used=new Set([...(as?.keys()||[]),...(as?.values()||[]),...$items.map($t=>$t.name)]),$aliases=new Map,$reverse=new Map,$n=0;for(let $item of $items){let $name=$item.name;if(typeof $name!==\"string\"||$name&&!/[^A-Za-z0-9_.-]/.test($name))continue;let $alias=$aliases.get($name);if(!$alias){do{$alias=`_9r_tool_${++$n}`}while($used.has($alias));$used.add($alias);$aliases.set($name,$alias);$reverse.set($alias,as?.get($name)??$name)}$item.name=$alias}if($reverse.size)as=new Map([...as||[],...$reverse])}"
+replace = "S?.debug?.(\"REQUEST\",`${aD.toUpperCase()} | ${aE} | ${bj} msgs`);if(aQ===\"openai-responses\"&&Array.isArray(aw?.input)){let $items=[...(Array.isArray(aw.tools)?aw.tools.filter($t=>$t?.type===\"function\"):[]),...aw.input.filter($t=>$t?.type===\"function_call\")];if(aw.tool_choice?.type===\"function\")$items.push(aw.tool_choice);let $used=new Set([...(ax?.keys()||[]),...(ax?.values()||[]),...$items.map($t=>$t.name)]),$aliases=new Map,$reverse=new Map,$n=0;for(let $item of $items){let $name=$item.name;if(typeof $name!==\"string\"||$name&&/^[A-Za-z0-9_-]{1,64}$/.test($name))continue;let $alias=$aliases.get($name);if(!$alias){do{$alias=`_9r_tool_${++$n}`}while($used.has($alias));$used.add($alias);$aliases.set($name,$alias);$reverse.set($alias,ax?.get($name)??$name)}$item.name=$alias}if($reverse.size)ax=new Map([...ax||[],...$reverse])}"
 
 [[patch]]
 id = "log-combo-stream-committed"
@@ -1685,3 +1648,70 @@ summary = "Chặn background project_memory_extract của ZCode ngay tại route
 why = "2026-12-22 logs: ZCode background project_memory_extract kept retrying a 605-message / 412-tool payload through the 9-model claude-opus-5-5 combo after the chat turn had finished (router logs showed repeated POSTs every few seconds; ZCode logs showed attempts 1-5 timing out after ~5 minutes, maxAttempts 11). The request carries x-zcode-query-source: project_memory_extract. Return 400 before reading the body or hitting any provider so the memory job fails fast without spending tokens; normal chat requests (main_turn and other query sources) pass unchanged. 9R_BLOCK_ZCODE_QUERY_SOURCES is read on every call: default project_memory_extract, comma-separated list, or off/empty to disable."
 find = "async function G(a,b=null){let c;try{c=await a.json()}catch{return x.warn(\"CHAT\",\"Invalid JSON body\"),(0,o.yj)(u.gx.BAD_REQUEST,\"Invalid JSON body\")}"
 replace = "async function G(a,b=null){let $qs=(a?.headers?.get?.(\"x-zcode-query-source\")||\"\").trim(),$bl=process.env[\"9R_BLOCK_ZCODE_QUERY_SOURCES\"];$bl==null&&($bl=\"project_memory_extract\");if($qs&&$bl&&!/^(0|false|no|off)$/i.test($bl.trim())&&$bl.split(\",\").some($v=>$v.trim()===$qs))return (0,o.yj)(u.gx.BAD_REQUEST,\"Blocked query source: \"+$qs);let c;try{c=await a.json()}catch{return x.warn(\"CHAT\",\"Invalid JSON body\"),(0,o.yj)(u.gx.BAD_REQUEST,\"Invalid JSON body\")}"
+
+# 2026-12-23 — Đường client OpenAI (ZCode gọi /v1/chat/completions) đến provider upstream:
+#   1) SSE translate pipe (8895.js) khi finish chunk đã có usage từ converter vẫn ghi đè bằng
+#      O9(I.usage) (+2000 vào prompt_tokens) rồi WL(..., "openai") — WL(openai) bỏ key
+#      cache_read_input_tokens/cache_creation_input_tokens nên client nhận prompt_tokens =
+#      fresh+2000, cached_tokens 0. ZCode hiển thị context ~2-4K thay vì ~250K (đo 2026-12-23:
+#      router DONE [NEW 304] CACHE ↻252544 CTX 252848, ZCode ghi inputTokens 2304 cacheRead 0 =
+#      304+2000). Bỏ ghi đè khi converter đã đặt a.usage.
+#   2) Claude→openai converter (9777.js + 6492.js) ở nhánh message_stop (khi message_delta không
+#      có stop_reason) dựng usage từ b.usage.input_tokens (fresh) và bỏ cache_read → client mất
+#      cache. Dựng bằng formatter "claude" như nhánh stop_reason để prompt_tokens inclusive và có
+#      prompt_tokens_details.cached_tokens.
+#   3) Nhánh non-stream claude→openai (8895.js) cũng bỏ cache_read khi dựng g.usage → thêm
+#      prompt_tokens_details.cached_tokens/cache_creation_tokens và prompt_tokens inclusive.
+#   GỠ KHI upstream tự giữ cache ở usage client OpenAI.
+
+[[patch]]
+id = "usage-client-keeps-cache"
+order = 145
+group = "usage-client-keeps-cache"
+summary = "Usage client OpenAI giữ cache_read: không ghi đè usage converter, message_stop và non-stream có prompt_tokens_details.cached_tokens"
+why = "ZCode (client OpenAI) ghi nhận inputTokens 2304 / cacheRead 0 trong khi router DONE ghi CACHE 252544 / CTX 252848: finish-chunk override thay usage converter bằng O9(+2000)+WL(openai) làm mất cache_read_input_tokens; message_stop và nhánh non-stream claude->openai cũng dựng usage từ fresh input mà bỏ cache. Sửa cả ba để client nhận prompt_tokens inclusive + prompt_tokens_details.cached_tokens như converter vốn đã phát ra."
+find = 'else if(I.finishReason&&b&&I.usage){let b=(0,i.O9)(I.usage);a.usage=(0,i.WL)(b,s)}'
+replace = 'else if(I.finishReason&&b&&I.usage&&!a.usage){let b=(0,i.O9)(I.usage);a.usage=(0,i.WL)(b,s)}'
+
+[[patch]]
+id = "usage-client-keeps-cache-msgstop"
+order = 146
+summary = "Claude→openai converter message_stop: usage giữ cache_read như nhánh stop_reason"
+why = "ZCode nhận context vài nghìn dù router báo ~200K: khi message_delta không kèm stop_reason, nhánh message_stop dựng usage từ b.usage.input_tokens (fresh) và bỏ cache_read_input_tokens/cache_creation_input_tokens. Dựng bằng formatter claude để prompt_tokens inclusive kèm prompt_tokens_details.cached_tokens; chạy trên cả bản 9777.js và 6492.js."
+find = 'let a=b.finishReason||(b.toolCalls?.size>0?f.bC.TOOL_CALLS:f.bC.STOP),d=b.usage&&"object"==typeof b.usage?{usage:{prompt_tokens:b.usage.input_tokens||0,completion_tokens:b.usage.output_tokens||0,total_tokens:(b.usage.input_tokens||0)+(b.usage.output_tokens||0)}}:{};c.push({...k(b,{},a),...d}),b.finishReasonSent=!0'
+replace = 'let a=b.finishReason||(b.toolCalls?.size>0?f.bC.TOOL_CALLS:f.bC.STOP),d=b.usage&&"object"==typeof b.usage?{usage:(0,h.B)({input_tokens:b.usage.input_tokens||0,output_tokens:b.usage.output_tokens||0,cache_read_input_tokens:b.usage.cache_read_input_tokens,cache_creation_input_tokens:b.usage.cache_creation_input_tokens},"claude")}:{};c.push({...k(b,{},a),...d}),b.finishReasonSent=!0'
+
+[[patch]]
+id = "usage-client-keeps-cache-nonstream"
+order = 147
+group = "usage-client-keeps-cache"
+summary = "Non-stream claude→openai usage giữ cache_read_input_tokens"
+why = "Cùng lỗi với ZCode context nhỏ: claude->openai non-stream dựng g.usage từ input_tokens (fresh) bỏ cache_read_input_tokens, client OpenAI thấy cached 0. Thêm prompt_tokens_details.cached_tokens/cache_creation_tokens và prompt_tokens inclusive như SSE converter."
+find = 'return b.usage&&(g.usage={prompt_tokens:b.usage.input_tokens||0,completion_tokens:b.usage.output_tokens||0,total_tokens:(b.usage.input_tokens||0)+(b.usage.output_tokens||0)}),g}'
+replace = 'if(b.usage){let $in=b.usage.input_tokens||0,$cr=b.usage.cache_read_input_tokens||0,$cw=b.usage.cache_creation_input_tokens||0,$pt=$in+$cr+$cw;g.usage={prompt_tokens:$pt,completion_tokens:b.usage.output_tokens||0,total_tokens:$pt+(b.usage.output_tokens||0)};($cr||$cw)&&(g.usage.prompt_tokens_details={},$cr>0&&(g.usage.prompt_tokens_details.cached_tokens=$cr),$cw>0&&(g.usage.prompt_tokens_details.cache_creation_tokens=$cw))}return g}'
+
+
+# 2026-12-24 — Tự học origin bị giới hạn lượt (session_turn_limit_exceeded) thay vì chỉ 4 origin
+# hardcode. Khi một request tới origin CHƯA trong danh sách nhận 400 session_turn_limit_exceeded
+# (hoặc "reached N model turns" / "会话模型已回复"), patch ghi origin (từ baseUrl của connection)
+# vào file %APPDATA%/9router-patch/turn-window-origins.json và thêm vào process.env
+# 9R_TURN_WINDOW_ORIGINS ngay trong process → window helper (turn-window-xingchi) đọc env mỗi lần
+# gọi nên request kế tiếp tới origin đó tự cắt còn 80 lượt. Lần khởi động sau, load-once đọc file
+# trước vòng account đưa lại vào env. Không hardcode thêm provider nào; áp cho mọi
+# openai-compatible-* có baseUrl là origin mới. Không đổi body, chỉ chủ động bật window.
+
+[[patch]]
+id = "turn-window-auto-learn-save"
+order = 148
+summary = "Tự học origin mới khi upstream trả 400 session_turn_limit_exceeded: ghi file + bật turn window (tôn trọng opt-out, ghi atomic)"
+why = "OmniAI (sub.omniai.cc) trả 400 session_turn_limit_exceeded y hệt Xingchi/KeyRuo nhưng không nằm trong danh sách origin mặc định, nên turn-window-xingchi không áp dụng. Thay vì hardcode từng provider, khi attempt trả 400 với dấu hiệu giới hạn lượt, lưu origin (từ providerSpecificData.baseUrl) vào %APPDATA%/9router-patch/turn-window-origins.json dạng {origins:[...],turns:{origin:n}} (vẫn đọc được mảng cũ) và thêm vào process.env 9R_TURN_WINDOW_ORIGINS; window helper đọc env mỗi request nên request kế tiếp đã được cắt. Nếu message ghi reached N model turns với N-1 nhỏ hơn cửa sổ hiện hành thì học luôn cỡ cửa sổ đó vào 9R_TURN_WINDOW_BY_ORIGIN. Tôn trọng opt-out -origin trong 9R_TURN_WINDOW_ORIGINS (không ghi, không nạp); file hỏng không bị ghi đè; ghi qua tmp+rename, tối đa 256 origin. Chỉ làm với provider openai-compatible-* có baseUrl origin; lỗi khác không đổi."
+find = 'if(J?.requestScoped)return I.response;let K=null,L=I.resetsAtMs||J?.resetsAtMs;'
+replace = ';(()=>{try{if(!I||I.success||400!==I.status)return;let $raw=String(I.error||""),$m=$raw.toLowerCase();if(!($m.includes("session_turn_limit_exceeded")||/reached \d+ model turns/.test($m)||$m.includes("会话模型已回复")))return;let $u="";try{$u=new URL((b.providerSpecificData&&b.providerSpecificData.baseUrl)||"").origin}catch{return}if(!$u||!/^https?:\/\//.test($u)||"string"!=typeof A||!A.startsWith("openai-compatible-"))return;let $norm=$x=>{try{return new URL($x).origin}catch{return ""}};let $cur=(process.env["9R_TURN_WINDOW_ORIGINS"]||"").split(",").map(x=>x.trim()).filter(Boolean);if($cur.some(x=>x.charAt(0)==="-"&&$norm(x.slice(1))===$u))return;let $mm=$raw.match(/reached (\d+) model turns/i),$n=$mm?Number($mm[1])-1:NaN;let $by={};try{$by=JSON.parse(process.env["9R_TURN_WINDOW_BY_ORIGIN"]||"{}")||{}}catch{$by={}}if(!$by||"object"!=typeof $by||Array.isArray($by))$by={};let $ek=Object.keys($by).find(x=>$norm(x)===$u),$v=$ek?Number($by[$ek]):NaN;let $w=Number.isFinite($v)&&$v>1?$v:(Number(process.env["9R_XINGCHI_TURN_WINDOW"]||80)||80);if(!Number.isFinite($w)||$w>1e4)$w=80;let $learnN=Number.isFinite($n)&&$n>1&&$n<$w;let $fs=require("fs"),$d=(process.env.APPDATA||process.env.HOME||"")+"/9router-patch";try{$fs.mkdirSync($d,{recursive:!0})}catch{}let $f=$d+"/turn-window-origins.json",$data=null;try{if($fs.existsSync($f)){let $p=JSON.parse($fs.readFileSync($f,"utf8")||"null");$data=Array.isArray($p)?{origins:$p,turns:{}}:$p&&"object"==typeof $p?$p:null}}catch{return}$data=$data||{origins:[],turns:{}};if(!Array.isArray($data.origins))$data.origins=[];if(!$data.turns||"object"!=typeof $data.turns||Array.isArray($data.turns))$data.turns={};let $changed=false;if(!$data.origins.includes($u)){$data.origins=$data.origins.slice(-255).concat($u);$changed=true}if($learnN){let $tk=Object.keys($data.turns).find(x=>$norm(x)===$u)||$u;if($data.turns[$tk]!==$n){$data.turns[$tk]=$n;$changed=true}}if($changed){try{let $tmp=$f+"."+process.pid+".tmp";$fs.writeFileSync($tmp,JSON.stringify($data));$fs.renameSync($tmp,$f)}catch{return}}if(!$cur.includes($u))process.env["9R_TURN_WINDOW_ORIGINS"]=[...$cur,$u].join(",");if($learnN){$by[$ek||$u]=$n;try{process.env["9R_TURN_WINDOW_BY_ORIGIN"]=JSON.stringify($by)}catch{}}if($changed&&x.warn)x.warn("TURN-WINDOW",`learned ${$u} (session_turn_limit_exceeded)${$learnN?" window="+$n:""}; applies from the next request`)}catch{}})();if(J?.requestScoped)return I.response;let K=null,L=I.resetsAtMs||J?.resetsAtMs;'
+
+[[patch]]
+id = "turn-window-auto-learn-load"
+order = 149
+summary = "Nạp danh sách origin đã học từ file vào 9R_TURN_WINDOW_ORIGINS (một lần mỗi process)"
+why = "Đối ứng của turn-window-auto-learn-save: sau khi router khởi động lại, env process mất nên origin đã học cần được nạp lại từ cùng file (cả origins lẫn turns → 9R_TURN_WINDOW_BY_ORIGIN) trước vòng account; origin bị opt-out bằng -origin thì bỏ qua. Một lần mỗi process (globalThis.$9rTWLoaded, chỉ đặt khi đọc thành công); file thiếu/hỏng thì bỏ qua, không bao giờ throw."
+find = 'let{provider:A,model:B}=w,C=i?.headers?.get("user-agent")||"",D=new Set,E=null,F=null,G=null;'
+replace = 'let{provider:A,model:B}=w,C=i?.headers?.get("user-agent")||"",D=new Set,E=null,F=null,G=null;(()=>{try{if(globalThis.$9rTWLoaded)return;let $fs=require("fs"),$d=(process.env.APPDATA||process.env.HOME||"")+"/9router-patch",$f=$d+"/turn-window-origins.json";if(!$fs.existsSync($f)){globalThis.$9rTWLoaded=1;return}let $p=JSON.parse($fs.readFileSync($f,"utf8")||"null");let $l=Array.isArray($p)?$p:$p&&Array.isArray($p.origins)?$p.origins:[];let $t=!Array.isArray($p)&&$p&&$p.turns&&"object"==typeof $p.turns&&!Array.isArray($p.turns)?$p.turns:{};let $norm=$x=>{try{return new URL($x).origin}catch{return ""}};let $cur=(process.env["9R_TURN_WINDOW_ORIGINS"]||"").split(",").map(x=>x.trim()).filter(Boolean);let $off=$o=>$cur.some(x=>x.charAt(0)==="-"&&$norm(x.slice(1))===$o);let $ch=false;for(let $o of $l){if(typeof $o!=="string"||!/^https?:\/\//.test($o)||$cur.includes($o)||$off($o))continue;$cur.push($o);$ch=true}if($ch)process.env["9R_TURN_WINDOW_ORIGINS"]=$cur.join(",");let $by={};try{$by=JSON.parse(process.env["9R_TURN_WINDOW_BY_ORIGIN"]||"{}")||{}}catch{$by={}}if(!$by||"object"!=typeof $by||Array.isArray($by))$by={};let $bc=false;for(let $k of Object.keys($t)){let $v=Number($t[$k]);if(!Number.isFinite($v)||$v<=1||$v>1e4||$off($k))continue;if(Object.keys($by).some(x=>$norm(x)===$norm($k)))continue;$by[$k]=$v;$bc=true}if($bc)process.env["9R_TURN_WINDOW_BY_ORIGIN"]=JSON.stringify($by);globalThis.$9rTWLoaded=1}catch{}})();'
