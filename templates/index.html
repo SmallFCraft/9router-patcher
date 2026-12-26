@@ -135,6 +135,44 @@
   {% endif %}
 </section>
 
+<section class="card panel" aria-label="Model Guard">
+  <div class="panel-head">
+    <h2>{{ icon('lock') }}Model Guard</h2>
+    <span class="muted small">chặn provider trả model khác model đã gọi</span>
+  </div>
+  <form id="model-guard-form" style="display:grid; gap:.7rem">
+    <div class="toolbar">
+      <label>Chế độ
+        <select name="mode" style="font:16px var(--font-mono); color:var(--text); background:var(--surface-2); border:2px solid var(--ink); padding:4px 6px">
+          {% for value, label in [('off','Tắt'),('monitor','Monitor — chỉ ghi log'),('balanced','Balanced — chặn + thử lại 1 lần'),('strict','Strict — chặn cả khi thiếu metadata')] %}
+          <option value="{{ value }}" {% if model_guard.mode == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="switch"><input type="checkbox" name="retry" {% if model_guard.retry %}checked{% endif %}> Thử lại 1 lần khi lệch model</label>
+    </div>
+    <div class="toolbar small">
+      <span class="muted">Bỏ qua khác biệt nhỏ khi so ID:</span>
+      <label class="switch"><input type="checkbox" name="norm_date" {% if model_guard.normalize.date %}checked{% endif %}> hậu tố ngày (<span class="mono">-2026-12-15</span>)</label>
+      <label class="switch"><input type="checkbox" name="norm_free" {% if model_guard.normalize.free %}checked{% endif %}> <span class="mono">:free</span></label>
+      <label class="switch"><input type="checkbox" name="norm_prefix" {% if model_guard.normalize.prefix %}checked{% endif %}> tiền tố <span class="mono">vendor/</span></label>
+    </div>
+    <label class="small">Model bị chặn (mỗi dòng một mẫu; <span class="mono">*</span> = bất kỳ chuỗi nào, mẫu không có <span class="mono">*</span> phải trọn ID — <span class="mono">luna</span> không khớp <span class="mono">gpt-6-luna</span>, dùng <span class="mono">*luna*</span>; deny thắng alias)
+      <textarea name="blocked" rows="3" style="width:100%; font:16px var(--font-mono); color:var(--text); background:var(--surface-2); border:2px solid var(--ink); padding:6px">{{ model_guard.blocked | join('\n') }}</textarea>
+    </label>
+    <label class="small">Alias hợp lệ — ID provider được phép trả cho model đã gọi (mỗi dòng một mẫu, <span class="mono">*</span> như trên, ví dụ <span class="mono">gpt-6.3-astra-*</span>)
+      <textarea name="aliases" rows="2" style="width:100%; font:16px var(--font-mono); color:var(--text); background:var(--surface-2); border:2px solid var(--ink); padding:6px">{{ model_guard.aliases | join('\n') }}</textarea>
+    </label>
+    <label class="small">Rules theo provider/model (JSON; key = <span class="mono">&lt;id provider&gt;/&lt;model&gt;</span> hoặc riêng <span class="mono">&lt;id provider&gt;</span> — id provider là phần cuối của URL trang provider trên dashboard, áp cho mọi tài khoản của provider đó — <span class="mono">aliases</span>, <span class="mono">blocked</span>, <span class="mono">mode</span>)
+      <textarea name="rules" rows="3" placeholder='{"openai-compatible-responses-1b2c3d4e-5f60-4718-9a0b-c1d2e3f4a5b6/gpt-6.3-astra":{"aliases":["gpt-6.3-astra-2026"]}}' style="width:100%; font:16px var(--font-mono); color:var(--text); background:var(--surface-2); border:2px solid var(--ink); padding:6px">{{ model_guard.rules | tojson(indent=2) if model_guard.rules else '' }}</textarea>
+    </label>
+    <div class="toolbar">
+      <button class="btn btn-primary" type="submit">{{ icon('save') }}Lưu Model Guard</button>
+      <span class="meta" id="model-guard-msg"></span>
+    </div>
+  </form>
+</section>
+
 <p class="small muted" style="display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; margin:0 0 14px">
   {{ icon('save') }}backup gần nhất: {% if backup_epoch %}<strong data-epoch="{{ backup_epoch }}">…</strong>{% else %}chưa có{% endif %}
 </p>
@@ -597,6 +635,51 @@
         toast("Lỗi mạng khi lưu cài đặt", "bad");
       })
       .then(function(){ el.disabled = false; });
+  });
+
+  document.addEventListener("submit", function(e){
+    if (!e.target || e.target.id !== "model-guard-form") return;
+    e.preventDefault();
+    var f = e.target, msg = q("model-guard-msg"), btn = f.querySelector('button[type="submit"]');
+    var body = new URLSearchParams();
+    body.set("mode", f.elements.mode.value);
+    body.set("retry", f.elements.retry.checked ? "1" : "0");
+    body.set("blocked", f.elements.blocked.value);
+    body.set("aliases", f.elements.aliases.value);
+    body.set("rules", f.elements.rules.value);
+    body.set("norm_date", f.elements.norm_date.checked ? "1" : "0");
+    body.set("norm_free", f.elements.norm_free.checked ? "1" : "0");
+    body.set("norm_prefix", f.elements.norm_prefix.checked ? "1" : "0");
+    if (btn) btn.disabled = true;
+    fetch("/settings/model-guard", {
+      method: "POST", credentials: "same-origin",
+      headers: {"Content-Type": "application/x-www-form-urlencoded"},
+      body: body.toString()
+    }).then(function(r){ return r.json(); })
+      .then(function(j){
+        if (j.ok) {
+          delete f.dataset.dirty;
+          if (msg) msg.textContent = "đã lưu";
+          toast("Đã lưu Model Guard");
+        } else {
+          if (msg) msg.textContent = j.error || "lỗi";
+          toast(j.error || "Lỗi lưu Model Guard", "bad");
+        }
+      })
+      .catch(function(){
+        if (msg) msg.textContent = "lỗi mạng";
+        toast("Lỗi mạng khi lưu Model Guard", "bad");
+      })
+      .then(function(){ if (btn) btn.disabled = false; });
+  });
+  // form guard đang gõ dở -> auto-refresh của base.html không ghi đè
+  document.addEventListener("input", function(e){
+    var f = e.target && e.target.closest && e.target.closest("#model-guard-form");
+    if (f) f.dataset.dirty = "1";
+  });
+  document.addEventListener("change", function(e){
+    var f = e.target && e.target.closest && e.target.closest("#model-guard-form");
+    if (f) f.dataset.dirty = "1";
   });
 
   document.addEventListener("keydown", function(e){

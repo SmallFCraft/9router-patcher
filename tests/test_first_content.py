@@ -441,3 +441,91 @@ process.env['9R_STREAM_PROGRESS_TIMEOUT_MS']='50';
  }
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>clearTimeout(watchdog));
 ''')
+
+
+def test_progress_watchdog_emits_stream_idle_timeout_and_locks_stalled_model(catalog, tmp_path):
+    run_js(tmp_path, "const peek=" + peek_source(catalog) + r''';
+const enc=new TextEncoder(),frame=x=>'data: '+JSON.stringify(x)+'\n\n';
+const watchdog=setTimeout(()=>{throw Error('watchdog recovery probe did not finish')},4000);
+process.env['9R_FIRST_CONTENT_TIMEOUT_MS']='0';process.env['9R_STREAM_PROGRESS_TIMEOUT_MS']='60';
+(async()=>{
+ // r5: a blank value (spaces only) falls back to the default instead of reading as 0
+ for(const [env, expected] of [[undefined,120000],['1234',1234],['0',0],['nope',120000],['-5',120000],['',120000],['   ',120000],[' 1500 ',1500]]){
+  if(env===undefined)delete process.env['9R_STALL_COOLDOWN_MS'];else process.env['9R_STALL_COOLDOWN_MS']=env;
+  const first=frame({choices:[{delta:{content:'partial'}}]});
+  const locks=[],errors=[];
+  const result=await peek(new ReadableStream({start(c){c.enqueue(enc.encode(first))}}),{}, {controller:{handleError:e=>errors.push(e)},model:'gpt-6.3-astra',onStall:(m,t)=>locks.push([m,t])});
+  const reader=result.response.body.getReader();
+  assert.equal(new TextDecoder().decode((await reader.read()).value),first);
+  await assert.rejects(reader.read(),e=>e.code==='9R_STREAM_PROGRESS_TIMEOUT'&&e.name==='ModelStreamIdleTimeoutError'&&/^stream idle timeout: no content progress for 60ms$/.test(e.message));
+  assert.equal(errors.length,1);assert.equal(errors[0].name,'ModelStreamIdleTimeoutError');
+  assert.match(errors[0].message,/\b(stream idle|stream stalled|timeout|timed out)\b/i,'ZCode Stream Recovery regex');
+  assert.deepEqual(locks,expected>0?[['gpt-6.3-astra',expected]]:[]);
+ }
+})().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>clearTimeout(watchdog));
+''')
+
+
+def test_watchdog_stall_locks_the_model_on_its_connection(catalog):
+    replacement = catalog["empty-stream-fallback"].replace
+    assert "connectionId:z,onStall:" in replacement
+    assert 'modelLock_"+$m' in replacement
+    assert "updateProviderConnection" in replacement
+
+
+def test_precommit_timeouts_lock_the_model_too(catalog, tmp_path):
+    """r6 (review 2026-12-26): the two exits before commit — no first content in time, and a stream
+    that goes quiet inside the commit window — took no cooldown lock, so the combo rotated to the
+    next candidate and came straight back to the stalled model. They now lock like the watchdog
+    after commit does; 9R_STALL_COOLDOWN_MS=0 switches it off."""
+    # the real 16 KB commit window: with "commit on first content" there is nothing before commit
+    run_js(tmp_path, "const peek=" + peek_source(catalog) + r''';
+const enc=new TextEncoder(),frame=x=>'data: '+JSON.stringify(x)+'\n\n';
+const watchdog=setTimeout(()=>{throw Error('pre-commit lock probe did not finish')},5000);
+process.env['9R_FIRST_CONTENT_TIMEOUT_MS']='80';process.env['9R_STREAM_PROGRESS_TIMEOUT_MS']='40';
+(async()=>{
+ for(const [env, ttl] of [[undefined,120000],['3210',3210],['0',0],['   ',120000],['nope',120000],['-5',120000]]){
+  if(env===undefined)delete process.env['9R_STALL_COOLDOWN_MS'];else process.env['9R_STALL_COOLDOWN_MS']=env;
+  // (a) first content never arrives
+  {const locks=[],errors=[];
+   const result=await peek(new ReadableStream({start(c){}}),{}, {controller:{handleError:e=>errors.push(e)},model:'m-timed',onStall:(m,t)=>locks.push([m,t])});
+   assert.equal(result.success,false);assert.equal(result.status,504);assert.equal(result.code,'9R_FIRST_CONTENT_TIMEOUT');
+   assert.equal(result.error,'upstream first content timeout after 80ms');
+   assert.equal(errors.length,1);assert.equal(errors[0].code,'9R_FIRST_CONTENT_TIMEOUT');
+   assert.deepEqual(locks,ttl>0?[['m-timed',ttl]]:[],String(env));
+  }
+  // (b) first content arrived, then the stream went quiet inside the commit window
+  {const locks=[],errors=[];
+   const first=frame({choices:[{delta:{content:'partial'}}]});
+   const result=await peek(new ReadableStream({start(c){c.enqueue(enc.encode(first))}}),{}, {controller:{handleError:e=>errors.push(e)},model:'m-stall',onStall:(m,t)=>locks.push([m,t])});
+   assert.equal(result.success,false);assert.equal(result.status,504);assert.equal(result.code,'9R_FIRST_CONTENT_TIMEOUT');
+   assert.equal(result.error,`upstream stream stalled at ${first.length}B before 16384B of content`);
+   assert.equal(errors.length,1);assert.equal(errors[0].code,'9R_FIRST_CONTENT_TIMEOUT');
+   assert.deepEqual(locks,ttl>0?[['m-stall',ttl]]:[],String(env));
+  }
+ }
+ // a model without the option, and a stream that commits normally, lock nothing
+ {const result=await peek(new ReadableStream({start(c){c.enqueue(enc.encode(frame({choices:[{delta:{content:'hi'}}]})))}}),{}, {});
+  assert.equal(result.success,false,'no lock code may throw without onStall');
+ }
+ {const locks=[];
+  const result=await peek(new ReadableStream({start(c){c.enqueue(enc.encode(frame({choices:[{delta:{content:'hello'}}]})));c.close()}}),{}, {model:'m-ok',onStall:(m,t)=>locks.push([m,t])});
+  assert.equal(result.success,true);assert.deepEqual(locks,[]);
+ }
+})().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>clearTimeout(watchdog));
+''', commit_bytes=None)
+
+
+def test_precommit_exits_carry_the_lock_call_once_each(catalog):
+    """The lock call sits in both pre-commit exits and nowhere else in the payload."""
+    replacement = catalog["empty-stream-fallback"].replace
+    assert replacement.count("if($stall){$lock();$status=504;") == 1
+    assert replacement.count("if($timed){$lock();$status=504;") == 1
+    assert replacement.count("$lock();") == 2
+    assert 'let $lock=()=>{try{let $raw=process.env["9R_STALL_COOLDOWN_MS"]' in replacement
+    # the guard codes come back as request failures: no same-account retry, no cooldown/rotation
+    tail = replacement[replacement.index('let $guard=$providerCode==="MODEL_MISMATCH"||$providerCode==="MODEL_UNVERIFIED";'):]
+    assert tail.startswith(
+        'let $guard=$providerCode==="MODEL_MISMATCH"||$providerCode==="MODEL_UNVERIFIED";'
+        'if($guard)$reason="model guard: "+$why;return{success:!1,status:$status,code:$code,error:$reason,'
+        '...($guard?{$9rRequestFailure:!0}:{}),response:')

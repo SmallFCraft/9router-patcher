@@ -33,12 +33,16 @@ def run_js(tmp_path, script, commit_bytes="0"):
     The catalogue hands nothing to the client until a stream has shown 16 KB of real
     output (9R_STREAM_COMMIT_BYTES). The synthetic streams here are a few frames long
     and were written for "commit on first content", so they pin that mode by default;
-    tests/test_soft_commit.py passes commit_bytes=None to exercise the real default."""
+    tests/test_soft_commit.py passes commit_bytes=None to exercise the real default.
+
+    The probe runs in strict mode because the patched bundle does: a webpack module body
+    that assigns an undeclared identifier throws there, while a sloppy probe would silently
+    create a global and stay green (the 2026-12-20 incident)."""
     node = app_paths.which_on_path("node")
     if not node:
         pytest.skip("node not installed")
     probe = tmp_path / "probe.cjs"
-    prelude = 'const assert=require("node:assert/strict");\n'
+    prelude = '"use strict";\nconst assert=require("node:assert/strict");\n'
     if commit_bytes is not None:
         prelude += 'process.env["9R_STREAM_COMMIT_BYTES"] ??= %s;\n' % json.dumps(commit_bytes)
     probe.write_text(prelude + script, encoding="utf-8")

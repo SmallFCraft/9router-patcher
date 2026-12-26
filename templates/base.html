@@ -649,6 +649,9 @@ document.documentElement.dataset.theme=t;})();
       var doc=new DOMParser().parseFromString(html,"text/html");
       var fresh=doc.querySelector("main"), cur=document.querySelector("main");
       if(!fresh||!cur) return;
+      // Form Model Guard đang gõ dở hoặc đang có focus: giữ lại, khỏi mất chữ chưa lưu.
+      var gf=cur.querySelector("#model-guard-form");
+      if(gf&&(gf.dataset.dirty||gf.contains(document.activeElement))) return;
       var open={};
       $$("details[open][data-key]",cur).forEach(function(d){open[d.getAttribute("data-key")]=1});
       cur.innerHTML=fresh.innerHTML;

@@ -144,7 +144,7 @@ def test_load_patches_real_file(patches):
     # disconnect-fast-recover + responses-incomplete-no-rotate added 2026-12-12 (request JSON:
     #   mất kết nối thì khoá 5s, response.incomplete thì không xoay account)
     # count parity with enc blob loader (test_engine_enc) — bump BOTH when adding a patch
-    assert len(patches) == 137
+    assert len(patches) == 142
     assert [p.order for p in patches] == sorted(p.order for p in patches)
     assert patches[0].id == "connect-timeout-180s"
     # P62/P63 use the 2.2.25-compatible User-Agent on AgentRouter.
@@ -192,8 +192,9 @@ def test_load_patches_real_file(patches):
     # response-header-timeout patches (anchor of a group must sit in one file) and
     # turn-window-xingchi (two copies of the base executor, one standalone patch), and so are
     # disconnect-fast-recover and responses-incomplete-no-rotate (request JSON failures),
-    # and sse-flush-passthrough-frame (2026-12-24, standalone passthrough flush guard).
-    assert len(grouped) == 115
+    # and sse-flush-passthrough-frame (2026-12-24, standalone passthrough flush guard), and
+    # responses-tool-schema-strip (2026-12-25, standalone Xingchi tool-schema sanitizer).
+    assert len(grouped) == 119
     assert [p.id for p in grouped["workbuddy-refresh"]] == ["workbuddy-refresh", "workbuddy-refresh-fn"]
     assert [p.id for p in grouped["workbuddy-tool-choice-string"]] == [
         "workbuddy-tool-choice-string", "workbuddy-named-tool-choice",
@@ -380,16 +381,27 @@ def test_migrate_texts_rewrites_a_previous_payload_revision_in_place(patches, tm
 def test_0_6_5_migrations_are_only_known_0_6_5_payload_revisions():
     # 2.2.28.4 wrote r1 of the two auto-learn patches (revised in 2.2.28.5);
     # 2.2.28.5 carried r1 of sse-close-passthrough and empty-stream-fallback (revised in 2.2.28.6);
+    # the unreleased 2026-12-25 catalogue left r4 of empty-stream-fallback and r1 of
+    # responses-tool-schema-strip on the installed build, and 2026-12-26 r5 of empty-stream-fallback
+    # with its r5 tail, r2 of responses-tool-schema-strip and r1 of model-guard and model-guard-combo
+    # (all revised after the reviews of 2026-12-26);
     # workbuddy-identity upgrades the 5 WorkBuddy header/identity payloads from 2.2.28.6 to 5.12.5.
     # No other earlier payload may rewrite a 0.6.5 build (checked against the pristine 0.6.5
     # tarball: old bytes never occur there).
     assert sorted({pid for pid, _, _ in engine._MIGRATIONS}) == [
         "empty-stream-fallback",
+        "model-guard",
+        "model-guard-combo",
+        "model-guard-stop",
+        "responses-incomplete-as-error",
+        "responses-incomplete-no-rotate",
+        "responses-tool-schema-strip",
         "sse-close-passthrough",
         "transport-cli-ua-for-blocking-origins",
         "transport-cli-ua-legacy-copy",
         "turn-window-auto-learn-load",
         "turn-window-auto-learn-save",
+        "workbuddy-chat-refresh",
         "workbuddy-conversation-headers",
         "workbuddy-quota-fetch-security",
         "workbuddy-refresh-fn",
@@ -432,15 +444,101 @@ def test_workbuddy_5_12_5_revisions_migrate_to_current_payload(patches):
 def test_2_2_28_6_sse_and_peek_revisions_migrate_to_current_payload(patches):
     by = {p.id: p for p in patches}
     ps, p16 = by["sse-close-passthrough"], by["empty-stream-fallback"]
-    p16_old = p16.replace.replace(engine._EMPTY_FALLBACK_R2, engine._EMPTY_FALLBACK_R1)
-    assert p16_old != p16.replace and p16.replace not in p16_old
-    text = "HEAD," + engine._SSE_CLOSE_PS_R1 + "MID" + p16_old + "TAIL"
-    texts = {"8895.js": text}
-    assert engine._migrate_texts(texts, patches) == 2
-    assert engine._SSE_CLOSE_PS_R1 not in texts["8895.js"]
-    assert engine._EMPTY_FALLBACK_R1 not in texts["8895.js"]
-    assert ps.replace in texts["8895.js"] and p16.replace in texts["8895.js"]
+    new_call = p16.replace[p16.replace.index(
+        "formatError:R,log:M,tag:L,started:y,provider:b,model:c,responses:s===d.h.OPENAI_RESPONSES,connectionId:z"
+    ):]
+    old_calls = (
+        "formatError:R,log:M,tag:L,started:y,provider:b,model:c,responses:s===d.h.OPENAI_RESPONSES})",
+        "formatError:R,log:M,tag:L,started:y,provider:b,model:c})",
+    )
+    # r1..r4 shipped in Patch Manager releases; r5 reached the installed build on 2026-12-26
+    for previous in (engine._EMPTY_FALLBACK_R1, engine._EMPTY_FALLBACK_R2, engine._EMPTY_FALLBACK_R3,
+                     engine._EMPTY_FALLBACK_R4, engine._EMPTY_FALLBACK_R5):
+        for old_call, expected in ((new_call, 2),) + tuple((old, 3) for old in old_calls):
+            p16_old = p16.replace.replace(engine._EMPTY_FALLBACK_R6, previous).replace(new_call, old_call)
+            assert p16_old != p16.replace and p16.replace not in p16_old
+            text = "HEAD," + engine._SSE_CLOSE_PS_R1 + "MID" + p16_old + "TAIL"
+            texts = {"8895.js": text}
+            assert engine._migrate_texts(texts, patches) == expected
+            assert texts["8895.js"] == "HEAD," + ps.replace + "MID" + p16.replace + "TAIL"
+            assert engine._migrate_texts(texts, patches) == 0, "idempotent"
+
+
+def test_installed_2026_12_25_revisions_migrate_to_current_payload(patches):
+    """r4 of empty-stream-fallback and r1 of responses-tool-schema-strip were applied to the
+    installed build on 2026-12-25, before the review fixes; their exact bytes rewrite in place."""
+    by = {p.id: p for p in patches}
+    strip = by["responses-tool-schema-strip"].replace
+    strip_r1 = strip.replace(
+        '"dependencies"]),$9vk=new Set(["default","examples","const","enum","dependentRequired"]),$9w=',
+        '"dependencies"]),$9w=')
+    strip_r1 = strip_r1.replace('if($9vk.has($j)){$r[$j]=$v;continue}', '')
+    assert strip_r1 != strip and strip not in strip_r1
+    # these new spans rewrite to text that no longer contains them (unlike pure suffix appends)
+    fresh = [e for e in engine._MIGRATIONS
+             if e[0] == "responses-tool-schema-strip" or e[1:] == (engine._EMPTY_FALLBACK_R4, engine._EMPTY_FALLBACK_R6)]
+    assert len(fresh) == 4
+    for pid, old, new in fresh:
+        assert old not in new, pid
+    texts = {"x.js": "HEAD" + strip_r1 + "MID" + engine._EMPTY_FALLBACK_R4 + "TAIL"}
+    assert engine._migrate_texts(texts, patches) == 3
+    assert texts["x.js"] == "HEAD" + strip + "MID" + engine._EMPTY_FALLBACK_R6 + "TAIL"
     assert engine._migrate_texts(texts, patches) == 0, "idempotent"
+    p16 = by["empty-stream-fallback"].replace
+    assert p16.count(engine._EMPTY_FALLBACK_R6) == 1 and engine._EMPTY_FALLBACK_R4 not in p16
+    assert p16.count(engine._EMPTY_TAIL_R6) == 1 and engine._EMPTY_TAIL_R5 not in p16
+    assert '$raw.trim()===""?120000' in engine._EMPTY_FALLBACK_R6
+    assert engine._EMPTY_FALLBACK_R6.count("$lock();") == 2
+
+
+def test_installed_2026_12_26_revisions_migrate_to_current_payload(patches):
+    """The build installed on 2026-12-26 before the review fixes carried model-guard r1,
+    model-guard-combo r1, model-guard-stop r1, empty-stream-fallback r5 with the r5 tail and
+    responses-tool-schema-strip r2. Each of those bytes rewrites in place, once, onto the current
+    payload."""
+    by = {p.id: p for p in patches}
+    guard, combo, strip_patch = by["model-guard"], by["model-guard-combo"], by["responses-tool-schema-strip"]
+    p16 = by["empty-stream-fallback"].replace
+    strip = strip_patch.replace
+    strip_r2 = strip.replace('"enum","dependentRequired"]),$9w=$n=>{', '"enum"]),$9w=$n=>{')
+    assert strip_r2 != strip
+    peek_r5 = p16.replace(engine._EMPTY_FALLBACK_R6, engine._EMPTY_FALLBACK_R5)
+    peek_r5 = peek_r5.replace(engine._EMPTY_TAIL_R6, engine._EMPTY_TAIL_R5)
+    # r1 of the combo hook sat in front of the status/error parse, anchored on the short statement,
+    # so the installed chunk carries the hook followed by the whole pristine statement and whatever
+    # the chunk has after it. A migration source that stops after the short statement leaves a
+    # second copy of the parse behind the new hook (caught 2026-12-26 against the pristine package).
+    after = 'if(m&&(!G||new Date(m)<new Date(G))&&(G=m),"string"!=typeof l)try{l=JSON.stringify(l)}catch{l=String(l)}'
+    assert engine._GUARD_COMBO_R1 == engine._GUARD_COMBO_HOOK_R1 + combo.find
+    assert combo.find.endswith(engine._GUARD_COMBO_PARSE) and combo.find.count(engine._GUARD_COMBO_PARSE) == 1
+    installed = {
+        "8895.js": "HEAD" + guard.replace.replace(engine._GUARD_R2, engine._GUARD_R1) + "MID" + peek_r5 + "TAIL",
+        "635.js": "HEAD" + engine._GUARD_COMBO_R1 + after + "TAIL",
+        "5330.js": "HEAD" + strip_r2 + "TAIL",
+    }
+    current = {
+        "8895.js": "HEAD" + guard.replace + "MID" + p16 + "TAIL",
+        "635.js": "HEAD" + combo.replace + after + "TAIL",
+        "5330.js": "HEAD" + strip + "TAIL",
+    }
+    assert all(installed[name] != current[name] for name in installed)
+    # model-guard-stop r1 only returned the early 502; its r2 adds the branch for the guard's
+    # first-content timeout. The migration span reaches into the statement that follows the hook.
+    after_stop = "if(!bg.noAuth&&(az.status===1)"
+    installed["8895.js"] += engine._GUARD_STOP_FIND + engine._GUARD_STOP_R1 + after_stop
+    current["8895.js"] += engine._GUARD_STOP_R2 + after_stop
+    assert engine._migrate_texts(installed, patches) == 6
+    assert installed == current
+    assert engine._migrate_texts(installed, patches) == 0, "idempotent"
+    assert installed["635.js"].count(engine._GUARD_COMBO_PARSE) == 1, "one error parse, not two"
+    assert installed["8895.js"].count("if(az?.$9rFirstContent){") == 1 and installed["8895.js"].count(
+        engine._GUARD_STOP_FIND + engine._GUARD_STOP_R1 + after_stop) == 0
+    # the pieces the installed build really carries, each once
+    assert peek_r5.count(engine._EMPTY_FALLBACK_R5) == 1 and peek_r5.count(engine._EMPTY_TAIL_R5) == 1
+    assert engine._EMPTY_TAIL_R5.endswith("error:$reason,response:") and "$9rRequestFailure" in engine._EMPTY_TAIL_R6
+    assert engine._GUARD_R2.count("/*end guard*/") == 1 and engine._GUARD_R2.endswith(
+        "/*end guard*/" + guard.find)
+    assert engine._GUARD_COMBO_R1 != engine._GUARD_COMBO_R2 and combo.replace.startswith(combo.find)
 
 
 def test_auto_learn_first_revision_migrates_to_the_current_payload(patches):

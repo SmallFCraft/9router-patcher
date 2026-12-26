@@ -1,4 +1,5 @@
 """Web UI tests: TestClient with engine + probes + updater faked — no build, network, npm."""
+import json
 import re
 import shutil
 import sys
@@ -1472,3 +1473,107 @@ def test_repeat_manual_update_keeps_pending_download_without_redownloading(web, 
     data = web["client"].post("/update/self", headers={"Origin": OWN}).json()
     assert data["ok"] is True
     assert data["state"]["applied_version"] == "9.0.0"
+
+
+NORM_ON = {"date": True, "free": True, "prefix": True}
+
+
+def test_model_guard_settings_roundtrip(web, monkeypatch, tmp_path):
+    """POST /settings/model-guard ghi model-guard.json đúng schema patch model-guard đọc."""
+    import app_paths
+
+    monkeypatch.setattr(app_paths, "get_app_data_dir", lambda: tmp_path)
+    client = web["client"]
+    headers = {"Origin": OWN}
+
+    assert client.get("/api/model-guard").json()["config"] == {
+        "mode": "balanced", "retry": True, "blocked": [], "aliases": [], "rules": {}, "normalize": NORM_ON}
+
+    assert client.post("/settings/model-guard", data={"mode": "strict"}).status_code == 403
+    assert client.post("/settings/model-guard", data={"mode": "strict"},
+                       headers={"Origin": EVIL}).status_code == 403
+
+    r = client.post("/settings/model-guard", data={
+        "mode": "strict", "retry": "0",
+        "blocked": "luna-*\n\nqwen3*\nluna-*",
+        "aliases": "gpt-6.3-astra-2026",
+        "rules": '{"openai-compatible-responses/gpt-6.3-astra":{"aliases":["astra-alt"],"mode":"monitor"}}',
+        "norm_date": "0", "norm_prefix": "0",
+    }, headers=headers)
+    assert r.status_code == 200 and r.json()["ok"] is True
+    saved = json.loads((tmp_path / "model-guard.json").read_text(encoding="utf-8"))
+    assert saved == {
+        "mode": "strict", "retry": False,
+        "blocked": ["luna-*", "qwen3*"], "aliases": ["gpt-6.3-astra-2026"],
+        "rules": {"openai-compatible-responses/gpt-6.3-astra": {"mode": "monitor", "aliases": ["astra-alt"]}},
+        "normalize": {"date": False, "free": True, "prefix": False},
+    }
+    assert client.get("/api/model-guard").json()["config"] == saved
+
+    r = client.post("/settings/model-guard", data={"mode": "off", "rules": "{bad"}, headers=headers)
+    assert r.status_code == 400 and r.json()["ok"] is False
+    assert json.loads((tmp_path / "model-guard.json").read_text(encoding="utf-8")) == saved
+
+    html = client.get("/").text
+    assert 'id="model-guard-form"' in html
+    assert "luna-*" in html and "gpt-6.3-astra-2026" in html
+    # ba ô tuỳ chọn chuẩn hoá ID, phản ánh đúng trạng thái đã lưu
+    assert 'name="norm_date"' in html and 'name="norm_free"' in html and 'name="norm_prefix"' in html
+    date_box = html.split('name="norm_date"', 1)[1].split(">", 1)[0]
+    free_box = html.split('name="norm_free"', 1)[1].split(">", 1)[0]
+    assert "checked" not in date_box and "checked" in free_box
+
+
+def test_model_guard_config_shape_is_repaired_on_read(web, monkeypatch, tmp_path):
+    """File sai hình dạng (sửa tay, hoặc router đọc bản cũ) không làm dashboard sập — đọc về default an toàn."""
+    import app_paths
+
+    monkeypatch.setattr(app_paths, "get_app_data_dir", lambda: tmp_path)
+    client = web["client"]
+    path = tmp_path / "model-guard.json"
+
+    path.write_text(json.dumps({"mode": "balanced", "retry": True, "blocked": [], "aliases": [],
+                                "rules": {}, "normalize": False}), encoding="utf-8")
+    cfg = client.get("/api/model-guard").json()["config"]
+    assert cfg["normalize"] == {"date": False, "free": False, "prefix": False}
+
+    for bad in ("x", [True], None, 3):
+        path.write_text(json.dumps({"normalize": bad, "mode": "strict"}), encoding="utf-8")
+        cfg = client.get("/api/model-guard").json()["config"]
+        assert cfg["normalize"] == NORM_ON and cfg["mode"] == "strict"
+
+    path.write_text(json.dumps({"normalize": {"date": 0, "free": False}}), encoding="utf-8")
+    cfg = client.get("/api/model-guard").json()["config"]
+    assert cfg["normalize"] == {"date": True, "free": False, "prefix": True} and cfg["mode"] == "balanced"
+    assert client.get("/").status_code == 200
+
+
+def test_model_guard_concurrent_saves_leave_one_whole_file(web, monkeypatch, tmp_path):
+    """Hai tab bấm Lưu cùng lúc: mỗi lần ghi một file tạm riêng rồi thay atomically — không file dở, không rác."""
+    import threading
+
+    import app_paths
+
+    monkeypatch.setattr(app_paths, "get_app_data_dir", lambda: tmp_path)
+    client = web["client"]
+    headers = {"Origin": OWN}
+    results = []
+    lock = threading.Lock()
+
+    def save(i):
+        r = client.post("/settings/model-guard", data={"mode": "monitor", "blocked": f"m{i}"}, headers=headers)
+        with lock:
+            results.append((r.status_code, r.json().get("ok")))
+
+    threads = [threading.Thread(target=save, args=(i,)) for i in range(12)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    assert all(t.is_alive() is False for t in threads)
+    assert len(results) == 12 and all(code == 200 and ok is True for code, ok in results), results
+    files = sorted(p.name for p in tmp_path.iterdir())
+    assert files == ["model-guard.json"], files
+    final = json.loads((tmp_path / "model-guard.json").read_text(encoding="utf-8"))
+    assert final["mode"] == "monitor" and len(final["blocked"]) == 1 and final["blocked"][0] in {
+        f"m{i}" for i in range(12)}

@@ -307,6 +307,19 @@ def test_incomplete_response_skips_key_state_and_account_rotation(catalog, tmp_p
   assert.equal((await response.json()).error.message,'upstream incomplete: response.incomplete (max_output_tokens)');
   assert.deepEqual(calls,['account0']);assert.deepEqual(waits,[]);assert.deepEqual(locks,[]);
 
+  const denied='[403]: '+JSON.stringify({error:{code:'client_not_allowed',type:'permission_error'}});
+  for(const request of [json,stream]){
+    for(const event of [failure(403,denied,null),failure(403,'denied','client_not_allowed'),incomplete()]){
+      response=await run(request,[event,success()],{count:2});
+      assert.equal(response.status,event.status);
+      assert.deepEqual(calls,['account0']);assert.deepEqual(waits,[]);assert.deepEqual(locks,[]);
+    }
+  }
+  for(const other of ['[403]: {bad JSON','[403]: {"error":{"message":"client_not_allowed"}}']){
+    response=await run(stream,[failure(403,other,null),success()],{count:2});
+    assert.equal(response.status,200);assert.equal(locks.length,1);
+  }
+
   // any other 502 still rotates: the early return keys on the code alone
   const upstream=()=>failure(502,'upstream stream failed: Upstream request failed',undefined);
   response=await run(json,[upstream(),upstream(),success()],{count:2});

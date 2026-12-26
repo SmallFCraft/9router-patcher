@@ -630,6 +630,7 @@ def index(request: Request):
         "backup_epoch": backup.timestamp() if backup else None,
         "bg_refresh_enabled": not _bg_refresh_flag().is_file(),
         "bg_refresh_applied": _bg_refresh_flag_applied(states),
+        "model_guard": _model_guard_config(),
     })
 
 
@@ -734,6 +735,134 @@ def _bg_refresh_flag_applied(states: list | None = None) -> bool:
             return False
     return any(s.patch.id == "bg-token-refresh-flag-guard"
                and s.state == "applied" for s in states)
+
+
+_MODEL_GUARD_MODES = ("off", "monitor", "balanced", "strict")
+_MODEL_GUARD_NORM = ("date", "free", "prefix")
+_MODEL_GUARD_DEFAULT = {
+    "mode": "balanced", "retry": True, "blocked": [], "aliases": [], "rules": {},
+    "normalize": {"date": True, "free": True, "prefix": True},
+}
+# The router reads model-guard.json on every request and two dashboard tabs may save at once:
+# one writer at a time, each through its own temp file, published by an atomic replace.
+_MODEL_GUARD_LOCK = threading.Lock()
+
+
+def _model_guard_path() -> Path:
+    return app_paths.get_app_data_dir() / "model-guard.json"
+
+
+def _model_guard_list(value) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    out: list[str] = []
+    for item in value:
+        if isinstance(item, str):
+            s = item.strip()[:200]
+            if s and s not in out:
+                out.append(s)
+    return out[:200]
+
+
+def _model_guard_rule(value) -> dict:
+    if not isinstance(value, dict):
+        return {}
+    rule = {}
+    if value.get("mode") in _MODEL_GUARD_MODES:
+        rule["mode"] = value["mode"]
+    for key in ("blocked", "aliases"):
+        items = _model_guard_list(value.get(key))
+        if items:
+            rule[key] = items
+    return rule
+
+
+def _model_guard_norm(value) -> dict:
+    """date / free / prefix compare on unless switched off; `false` switches all three off."""
+    if value is False:
+        return dict.fromkeys(_MODEL_GUARD_NORM, False)
+    value = value if isinstance(value, dict) else {}
+    return {key: value.get(key) is not False for key in _MODEL_GUARD_NORM}
+
+
+def _model_guard_clean(data) -> dict:
+    if not isinstance(data, dict):
+        data = {}
+    rules = {}
+    if isinstance(data.get("rules"), dict):
+        for key, value in data["rules"].items():
+            if isinstance(key, str) and key.strip():
+                rule = _model_guard_rule(value)
+                if rule:
+                    rules[key.strip()[:200]] = rule
+    return {
+        "mode": data.get("mode") if data.get("mode") in _MODEL_GUARD_MODES else "balanced",
+        "retry": data.get("retry") is not False,
+        "blocked": _model_guard_list(data.get("blocked")),
+        "aliases": _model_guard_list(data.get("aliases")),
+        "rules": rules,
+        "normalize": _model_guard_norm(data.get("normalize")),
+    }
+
+
+def _model_guard_config() -> dict:
+    try:
+        return _model_guard_clean(json.loads(_model_guard_path().read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return dict(_MODEL_GUARD_DEFAULT)
+
+
+@app.get("/api/model-guard")
+def model_guard_status():
+    return JSONResponse({"ok": True, "config": _model_guard_config()})
+
+
+@app.post("/settings/model-guard", dependencies=CSRF)
+def set_model_guard(
+    mode: Annotated[str, Form()] = "balanced",
+    retry: Annotated[str, Form()] = "1",
+    blocked: Annotated[str, Form()] = "",
+    aliases: Annotated[str, Form()] = "",
+    rules: Annotated[str, Form()] = "",
+    norm_date: Annotated[str, Form()] = "1",
+    norm_free: Annotated[str, Form()] = "1",
+    norm_prefix: Annotated[str, Form()] = "1",
+):
+    """Ghi model-guard.json — file mà patch model-guard đọc trong router."""
+    try:
+        parsed_rules = json.loads(rules) if rules.strip() else {}
+    except ValueError as e:
+        return JSONResponse({"ok": False, "error": f"rules JSON không hợp lệ: {e}"}, status_code=400)
+    if not isinstance(parsed_rules, dict):
+        return JSONResponse({"ok": False, "error": "rules phải là object JSON"}, status_code=400)
+    cfg = _model_guard_clean({
+        "mode": mode,
+        "retry": retry in ("1", "true", "True"),
+        "blocked": blocked.splitlines(),
+        "aliases": aliases.splitlines(),
+        "rules": parsed_rules,
+        "normalize": {"date": norm_date in ("1", "true", "True"),
+                      "free": norm_free in ("1", "true", "True"),
+                      "prefix": norm_prefix in ("1", "true", "True")},
+    })
+    path = _model_guard_path()
+    payload = json.dumps(cfg, ensure_ascii=False, indent=2)
+    with _MODEL_GUARD_LOCK:
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            tmp.write_text(payload, encoding="utf-8")
+            for attempt in range(4):          # Windows: the replace needs the destination briefly unopened
+                try:
+                    tmp.replace(path)         # atomic: a reader sees the old file or the new one, never a half
+                    break
+                except PermissionError:
+                    if attempt == 3:
+                        raise
+                    time.sleep(0.05)
+        except OSError as e:
+            tmp.unlink(missing_ok=True)
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+    return JSONResponse({"ok": True, "config": cfg})
 
 
 @app.post("/update/self", dependencies=CSRF)

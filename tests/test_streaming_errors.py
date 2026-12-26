@@ -140,8 +140,10 @@ async function run(parts){let index=0,cancelled=false;
 def test_responses_error_metadata_survives_conversion_and_peek(catalog, tmp_path):
     converter = catalog["responses-incomplete-as-error"].replace
     peek = catalog["empty-stream-fallback"].replace.split("let $pk=", 1)[1].rsplit(";return await $pk(", 1)[0]
-    run_js(tmp_path, "const peek=" + peek + ";function convert(c,d,b={}){"
-           "const f={k:(meta,delta,finish)=>({choices:[{delta,finish_reason:finish}]})},"
+    run_js(tmp_path, "'use strict';const peek=" + peek + ";function convert(c,d,b={}){"
+           "const g={c:({promptTokens,completionTokens,totalTokens,cachedTokens})=>({prompt_tokens:promptTokens,"
+           "completion_tokens:completionTokens,total_tokens:totalTokens,prompt_tokens_details:{cached_tokens:cachedTokens}})},"
+           "f={k:(meta,delta,finish)=>({choices:[{delta,finish_reason:finish}]})},"
            "k={rP:'fixture',bC:{STOP:'stop'}};" + converter + r'''return null;}
 const frame=value=>'data: '+JSON.stringify(value)+'\n\n';
 (async()=>{
@@ -163,8 +165,28 @@ const frame=value=>'data: '+JSON.stringify(value)+'\n\n';
   }
   const state={finishReasonSent:true};
   assert.equal(convert('response.failed',{response:{error:{message:'ignored'}}},state),null);
-  const incomplete=convert('response.incomplete',{response:{incomplete_details:{reason:'max_output_tokens'}}});
-  assert.match(incomplete.choices[0].delta.content,/^\[Error\] upstream incomplete/);
+  const event={response:{incomplete_details:{reason:'max_output_tokens'},usage:{
+    input_tokens:14,output_tokens:6,input_tokens_details:{cached_tokens:4},output_tokens_details:{reasoning_tokens:5}}}};
+  const session={},incomplete=convert('response.incomplete',event,session);
+  assert.equal(incomplete.choices[0].finish_reason,'length');
+  assert.deepEqual(incomplete.choices[0].delta,{});
+  assert.equal(incomplete.usage.total_tokens,20);assert.equal(incomplete.usage.prompt_tokens_details.cached_tokens,4);
+  assert.equal(incomplete.usage.completion_tokens_details.reasoning_tokens,5);
+  assert.equal(convert('response.incomplete',event,session),null);
+  const thinking=frame({choices:[{delta:{reasoning_content:'not visible'}}]});
+  const run=stream=>peek(new Response(stream).body,{},{responses:true});
+  for(const end of [incomplete,{type:'response.incomplete',...event},{type:'message_delta',delta:{stop_reason:'max_tokens'}}]){
+    for(const prefix of ['',thinking]){
+      const result=await run(prefix+frame(end));
+      assert.equal(result.success,false);assert.equal(result.code,'9R_UPSTREAM_INCOMPLETE');
+      assert.equal(result.status,502);assert.match(result.error,/^upstream incomplete: .*max_output_tokens/);
+    }
+    for(const delta of [{content:'partial'},{tool_calls:[{id:'call_1',function:{name:'once'}}]}]){
+      const stream=frame({choices:[{delta}]})+frame(end);
+      const result=await run(stream);
+      assert.equal(result.success,true);assert.equal(await result.response.text(),stream);
+    }
+  }
 })().catch(error=>{console.error(error);process.exitCode=1});
 ''', commit_bytes="16384")
 

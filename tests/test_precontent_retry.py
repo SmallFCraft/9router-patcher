@@ -319,3 +319,84 @@ const genuine=run(false);
 assert.equal(genuine.errors.length,1);assert.match(genuine.errors[0],/ERROR:/);
 assert.deepEqual(genuine.failures,[disconnected]);
 ''')
+
+
+def test_guard_rejections_return_at_once_without_retry_or_cooldown(catalog, tmp_path):
+    """A Model Guard rejection is a verdict on the model, not a hiccup of the account. The wrapper
+    hands it straight back — no second attempt on the same account, no vk (cooldown lock and
+    rotation) — both for the early 502 that model-guard-stop builds and for a cut inside the
+    commit window, where $pk marks the failure itself (r6)."""
+    source = json.loads(FIXTURE.read_text(encoding="utf-8"))["account"]
+    for patch in catalog.values():
+        # first-content-next-model carries the early return for the watchdog's own 504
+        if patch.group in {"precontent-retry", "stream-cancel", "first-content-next-model"} and patch.find in source:
+            source = source.replace(patch.find, patch.replace)
+    peek = catalog["empty-stream-fallback"].replace.split("let $pk=", 1)[1].rsplit(";return await $pk(", 1)[0]
+    # commit_bytes=None keeps the real 16 KB window, so the cut below really lands before commit
+    run_js(tmp_path, "const peek=" + peek + ";" + source + r'''
+let calls,locks,waits,results,controller,accounts;
+const realSetTimeout=globalThis.setTimeout,realClearTimeout=globalThis.clearTimeout;
+// only the wrapper's own 1 s retry wait is shortened; the peek's timers stay real
+const setTimeout=(fn,ms)=>{if(ms===1000){waits.push(ms);queueMicrotask(fn);return 1}return realSetTimeout(fn,ms)};
+const j={mA:async()=>({provider:'fixture',model:'model'}),d_:async()=>null};
+const f={c1:async(provider,excluded)=>accounts.find(a=>!excluded.has(a.connectionId))||null,
+  vk:async(id,status)=>{locks.push([id,status]);return {shouldFallback:true}},Pt:async()=>{}};
+const y={checkAndRefreshToken:async(provider,account)=>account,vN:async()=>{}};
+const h={mt:async()=>({})},k={wk:async options=>{calls.push(options.connectionId);return results.shift()}};
+const l={ag:'http://fixture'},m={RG:async()=>null},n={T0:null};
+const o={yj:(status,message)=>new Response(message,{status}),wO:(status,message)=>new Response(message,{status})};
+const p={h_:()=>null},q={d:()=>new Headers()},u={gx:{NOT_FOUND:404,SERVICE_UNAVAILABLE:503}},v={t:()=>null};
+const w={info:()=>{},warn:()=>{}},g={XJ:async()=>null,vO:async()=>{}},z={eG:async()=>null},x={info:()=>{},warn:()=>{}};
+const body={stream:true,messages:[{role:'user',content:[{type:'text',text:'fixture'}]}]};
+process.env['9R_FIRST_CONTENT_TIMEOUT_MS']='0';process.env['9R_STREAM_PROGRESS_TIMEOUT_MS']='400';
+// what model-guard-stop returns when the guard wrapper hands back a 502 carrying $9guard
+const guardEarly=code=>({success:false,status:502,$9rRequestFailure:true,
+  response:Object.assign(Response.json({error:{code,message:code}},{status:502}),{$9guard:'model'})});
+// what $pk returns when the guard cuts the stream inside the commit window with an in-band error
+const guardLate=async code=>peek(new ReadableStream({start(c){
+  c.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"hello"}}]}\n\nevent: error\ndata: '
+    +JSON.stringify({type:'error',error:{code,message:'upstream served another model'}})+'\n\n'));c.close()}}),
+  {'content-type':'text/event-stream'},{});
+const emptyStream=()=>({success:false,status:502,error:'upstream empty stream (no content)',
+  response:new Response(JSON.stringify({error:{message:'upstream empty stream (no content)'}}),{status:502})});
+const success=()=>({success:true,response:new Response('data: {"choices":[{"delta":{"content":"OK"}}]}\n\n',
+  {headers:{'content-type':'text/event-stream'}})});
+function run(sequence){
+  calls=[];locks=[];waits=[];results=sequence;controller=new AbortController();
+  accounts=[{connectionId:'account0',connectionName:'fixture'}];
+  return I(body,'fixture/model',{clientRawRequest:null,request:{headers:new Headers(),signal:controller.signal},apiKey:'key',path:null});
+}
+(async()=>{
+  for(const code of ['MODEL_MISMATCH','MODEL_UNVERIFIED']){
+    const early=await run([guardEarly(code),success()]);
+    assert.equal(early.status,502);assert.equal(early.$9guard,'model');
+    assert.equal((await early.json()).error.code,code);
+    assert.deepEqual(calls,['account0'],'no second attempt on the same account');
+    assert.deepEqual(waits,[]);assert.deepEqual(locks,[],'no cooldown lock, no rotation');
+  }
+  for(const code of ['MODEL_MISMATCH','MODEL_UNVERIFIED']){
+    const cut=await guardLate(code);
+    assert.equal(cut.success,false);assert.equal(cut.$9rRequestFailure,true);
+    assert.equal(cut.error,'model guard: upstream served another model');
+    const late=await run([cut,success()]);
+    assert.equal(late.status,502);assert.equal((await late.json()).error.code,code);
+    assert.deepEqual(calls,['account0']);assert.deepEqual(waits,[]);assert.deepEqual(locks,[]);
+  }
+  // control: an ordinary empty stream still gets its one same-account retry, then the lock
+  const recovered=await run([emptyStream(),success()]);
+  assert.equal(recovered.status,200);assert.deepEqual(calls,['account0','account0']);
+  assert.deepEqual(waits,[1000]);assert.deepEqual(locks,[]);
+  const exhausted=await run([emptyStream(),emptyStream()]);
+  assert.equal(exhausted.status,502);assert.deepEqual(calls,['account0','account0']);
+  assert.deepEqual(waits,[1000]);assert.equal(locks.length,1);
+  // the guard's first-content timeout, in the shape model-guard-stop hands it back: 504 before vk
+  const guardTimeout={success:false,status:504,code:'9R_FIRST_CONTENT_TIMEOUT',error:'upstream first content timeout after 3000ms',
+    response:Response.json({error:{code:'9R_FIRST_CONTENT_TIMEOUT',message:'[504]: upstream first content timeout after 3000ms'}},{status:504})};
+  const timedOut=await run([guardTimeout,success()]);
+  assert.equal(timedOut.status,504);assert.equal((await timedOut.json()).error.code,'9R_FIRST_CONTENT_TIMEOUT');
+  assert.deepEqual(calls,['account0']);assert.deepEqual(waits,[]);assert.deepEqual(locks,[],'no account lock for a model that stayed silent');
+  // the same timeout as a plain Response — what the handler returned before model-guard-stop r2 — reaches vk
+  const plain=await run([guardTimeout.response,success()]);
+  assert.equal(locks.length,1,'a bare 504 Response is treated like an upstream 504: the account is consulted for a lock');
+})().catch(error=>{console.error(error);process.exit(1)});
+''', commit_bytes=None)

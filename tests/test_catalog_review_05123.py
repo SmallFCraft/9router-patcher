@@ -41,7 +41,7 @@ let legacy=0,workbuddy=0;
 const r={gx:{UNAUTHORIZED:401,FORBIDDEN:403}};
 const bg={noAuth:false,refreshCredentials:async()=>{legacy++;return {accessToken:'intl'}}};
 const l={qZ:fn=>fn(),$B:async(provider,credentials)=>{assert.equal(provider,'workbuddy');assert.equal(credentials.refreshToken,'fixture');workbuddy++;return {accessToken:'wb'}}};
-async function run(aD,status){const az={status},c={refreshToken:'fixture'},S=null;
+async function run(aD,status,c={refreshToken:'fixture'}){const az={status},S=null;
 '''+p.replace+r'''
 return a}catch(e){throw e}return null;}
 (async()=>{
@@ -49,6 +49,9 @@ assert.equal((await run('workbuddy',401)).accessToken,'wb');
 assert.equal(await run('workbuddy',403),null);
 assert.equal(workbuddy,1);assert.equal(legacy,0);
 assert.equal((await run('codebuddy-intl',401)).accessToken,'intl');assert.equal(legacy,1);
+assert.equal(await run('openai-compatible-fixture',403,{}),null);
+assert.equal((await run('openai-compatible-fixture',403)).accessToken,'intl');
+assert.equal(legacy,2);
 })();
 ''')
 

@@ -28,12 +28,12 @@ This repository does **not** contain the proxy. It manages a locally installed c
 - **`main.py`** — FastAPI dashboard (binds `127.0.0.1:20129`): provider / key / combo overview, live usage stats, patch apply and revert, an update job with a live console.
 - **`updater.py`** — update pipeline and stack lifecycle: version probe → lock probe → dry-run anchor gate → stop stack → `npm install` → re-apply patches → restart. Owns the router (`:20128`) and Headroom (`:8787`) processes.
 - **`engine.py`** — the patch engine: loads `patches.toml`, scans the installed build, applies and reverses find-and-replace patches atomically with per-operation backups, `node --check` verification and automatic rollback. Pure data and filesystem — no HTTP.
-- **`patches.toml`** — the single source of truth for all 137 patches, each measured byte-exact against one specific build of `9router`.
+- **`patches.toml`** — the single source of truth for all 142 patches, each measured byte-exact against one specific build of `9router`.
 
 ## Features
 
 - **Dashboard** — providers, keys and combos at a glance, live usage, per-group patch state, logs, and a guided update job.
-- **Patch engine** — 137 byte-exact patches in 115 groups. Groups apply and revert atomically, and payload revisions left by earlier manager releases on the same 9router build are migrated in place.
+- **Patch engine** — 142 byte-exact patches in 119 groups. Groups apply and revert atomically, and payload revisions left by earlier manager releases on the same 9router build are migrated in place.
 - **Stream watchdog** — a first-content deadline, a semantic idle budget, a bounded terminal drain, client-cancel propagation and a bounded Responses reader. Nothing reaches the client until a stream has produced 16 KB of real output, so one that stalls or drops before that falls back to the next combo model instead of failing the session.
 - **JSON requests** — a non-stream answer is assembled from SSE, so a stream that breaks before it is complete has sent nothing: the request is retried once on the same account, and a key is no longer locked for 30 s over a dropped connection.
 - **Failover** — transient upstream errors fall back to the next account or combo model with a short lock, instead of aborting the request or locking a key.
@@ -47,7 +47,7 @@ This repository does **not** contain the proxy. It manages a locally installed c
 
 - **Windows** — the stack lifecycle uses `taskkill /T /F` and drive-letter paths; other platforms are untested.
 - **Node.js + npm** — the managed stack runs on Node.
-- **9router `0.6.5`** — the target build pinned in [`config.py`](config.py) (`TARGET_9ROUTER_VERSION`) and [`patches.toml`](patches.toml) (`target_version`); catalogue: 137 patches in 115 groups.
+- **9router `0.6.5`** — the target build pinned in [`config.py`](config.py) (`TARGET_9ROUTER_VERSION`) and [`patches.toml`](patches.toml) (`target_version`); catalogue: 142 patches in 119 groups.
 - **Python 3.11+** (developed on 3.14) — only when running from source or building. Dependencies are listed in [`requirements.txt`](requirements.txt).
 
 ## Quick start
@@ -205,7 +205,7 @@ Changing a patch whose `replace` was already released also needs an entry in `en
 
 ### Patch catalogue
 
-137 patches in 115 groups, each measured against 9router 0.6.5. The table lists the families; every patch has its own `summary` and `why` in [`patches.toml`](patches.toml).
+142 patches in 119 groups, each measured against 9router 0.6.5. The table lists the families; every patch has its own `summary` and `why` in [`patches.toml`](patches.toml).
 
 | Family | What it covers | Examples |
 |--------|----------------|----------|
@@ -213,7 +213,8 @@ Changing a patch whose `replace` was already released also needs an entry in `en
 | JSON requests | A non-stream request whose upstream stream breaks is retried once on the same account; a dropped connection locks the key for 5 s; `response.incomplete` goes back to the combo without locking a key or rotating accounts | `responses-read-classify`, `disconnect-fast-recover`, `responses-incomplete-no-rotate` |
 | Response header budget | A streaming request waits at most 120 s for response headers and then fails once, without retrying the same URL | `response-header-timeout`, `response-header-timeout-no-retry` |
 | Failover and error classification | Transient upstream errors fall back with a 5 s lock instead of aborting; `413` never locks a key | `service-error-*`, `4xx-rotate-instead-of-abort`, `payload-too-large-no-lock` |
-| Provider request limits | Keep a request inside a provider's hard limits: PatchBay receives at most the first 32 tools and at most 100 messages (system prompts plus the newest ones); Xingchi receives at most the 80 newest model turns of the whole request, whatever its user turns; a request the provider cannot accept never locks the key | `tools-cap-patchbay`, `turn-window-xingchi`, `payload-too-large-no-lock` |
+| Provider request limits | Keep a request inside a provider's hard limits: PatchBay receives at most the first 32 tools and at most 100 messages (system prompts plus the newest ones); Xingchi receives at most the 80 newest model turns of the whole request, whatever its user turns, and `pattern` keywords are dropped from tool parameter schemas on `/responses` (also on KeyRuo, overridable with env) — only where a schema is expected, `default` / `examples` / `const` / `enum` / `dependentRequired` hold data and stay whole; a request the provider cannot accept never locks the key | `tools-cap-patchbay`, `turn-window-xingchi`, `responses-tool-schema-strip`, `payload-too-large-no-lock` |
+| Model guard | A provider that answers with another model than the one called is stopped: the served model id is read from the first frames, a mismatch fails the attempt without locking or rotating accounts, and the combo moves on | `model-guard`, `model-guard-stop`, `model-guard-combo` |
 | Request and tool shaping | Hoist `role:"system"` to top-level `system`, merge split `tool_result` blocks, strip tool-name prefixes, floor `max_tokens` | `claude-system-hoist`, `claude-tool-result-canonicalize`, `max-tokens-floor` |
 | Reasoning and thinking | Keep client thinking as `reasoning_content`, replay reasoning text, count reasoning as content | `claude-thinking-to-reasoning-content`, `responses-reasoning-text-*`, `peek-evidence-*` |
 | Usage and logging | Fresh-token prompt accounting, compact console lines, topology counts parallel requests | `usage-fresh-prompt-*`, `log-*`, `topology-parallel-requests` |
@@ -227,7 +228,8 @@ Changing a patch whose `replace` was already released also needs an entry in `en
 
 - **First content** — meaningful text, thinking or tool output must arrive within 30 s. Heartbeats and empty deltas do not count. On timeout the router returns `504` and advances to the next combo model; accounts are not rotated.
 - **Commit window** — nothing is forwarded until the stream has produced 16 KB of text, thinking or tool frames (`9R_STREAM_COMMIT_BYTES`) or a terminal frame. Inside the window the same 240 s budget applies: a stall returns `504` and a dropped connection fails the attempt, and because nothing has been sent the combo moves on to the next model without the client seeing an error.
-- **Progress** — once output is committed, a 240 s semantic idle budget resets on meaningful output, so a long but progressing stream is not cut by its total duration.
+- **Progress** — once output is committed, a 240 s semantic idle budget resets on meaningful output, so a long but progressing stream is not cut by its total duration. When it expires, the error is `stream idle timeout: no content progress for …` (name `ModelStreamIdleTimeoutError`) so clients such as ZCode classify it as a retryable provider timeout, and the stalled model is locked on its connection for `9R_STALL_COOLDOWN_MS` so the retry falls through to the next combo model.
+- **Locks before commit** — the exits inside the commit window take the same lock: no first content in time, a stream that goes quiet after its first frame, and the model guard's wait for a frame that names the model. All return `504 9R_FIRST_CONTENT_TIMEOUT`, which the combo answers by moving to the next model, and lock the stalled model on its connection for `9R_STALL_COOLDOWN_MS`, so a later request of the same session does not land on the same stuck upstream straight away.
 - **Terminal drain** — OpenAI `finish_reason`, Claude `message_delta.stop_reason`, Responses terminal events and `[DONE]` open a fixed 5 s window for usage and transport close. A tool call alone is not completion.
 - **No replay** — output already committed to the client is never replayed through combo fallback. A stream that stalls or drops after the commit window therefore still ends as an error for the client.
 - **Client cancel** — a disconnected client (`499`) stops the combo immediately and is logged as `ABORTED`, not as an upstream error.
@@ -239,6 +241,37 @@ First-event logs record kind, elapsed time and provider / model, never prompt or
 
 After a CLI apply or revert, call `updater.restart_router_stack_if_up()` to reload the build in a running router. It leaves Headroom alone and verifies that the router PID changed; the dashboard already does this.
 
+### Model guard
+
+Some relays answer a request for one model with a different one (a cut-down or cheaper model served under the requested id). `model-guard` (orders 152–154) compares the model the provider actually served with the model that was called, per request and per provider type. It reads the served id from the response headers (`x-model`, `x-model-id`, `openai-model`, `x-upstream-model`, `x-served-model`) and from the body (`model`, `modelVersion`, `model_version`, `message.model`, `response.model`, `response.modelVersion`, `response.model_version`, Gemini `candidates[0].modelVersion`). SSE, NDJSON-like and `text/plain` streams are framed per event, with LF, CRLF and CR line ends; a non-stream JSON body is read whole.
+
+- **Allowed ids** — the requested model plus its aliases. Ids compare case-insensitively, and by default a date suffix (`-2026-12-15`), a `:free` suffix and a vendor prefix (`openai/gpt-…` = `gpt-…`) do not count as differences; `normalize` switches each of the three off, `false` switches all off. A pattern without `*` must be the whole id (`luna` does not match `gpt-6-luna`); `*` stands for any text and is anchored at both ends (`*luna*`, `gpt-6.3-astra-*`).
+- **Blocked ids** — patterns in `blocked` are refused even when an alias would allow them, and even when they are the requested model itself (deny wins).
+- **Modes** — `off` disables the guard; `monitor` only logs; `balanced` (default) rejects when a served id is seen and is not allowed, and lets a stream through when no id shows up; `strict` also rejects when the window ends without a model id.
+- **Window** — a stream is held back until a frame names the model, a content delta arrives, an upstream error frame arrives, or 12 frames / 32 KiB have passed, whichever comes first. Comment, keepalive and event-only frames decide nothing but count toward the window. A stream that starts with content and no id therefore passes in `balanced` and fails in `strict`; later frames are still checked.
+- **Mismatch found before any content** — `balanced` and `strict` retry the same request once after 1 s (when `retry` is on and the request is repeatable: no `background`, `conversation`, `previous_response_id` or built-in tool), then return `502 {"error":{"code":"MODEL_MISMATCH"}}`. The failure is about the model, not the account: the request is not retried again on the same account, no key is locked and no account is rotated. In a combo, the session's sticky model is cleared and the remaining candidates are narrowed to the same model on another provider; with none left the request fails.
+- **Mismatch found later** — once output is on its way the upstream is cancelled and the client receives an in-band error (`event: error` with `code: MODEL_MISMATCH`; a JSON error line for NDJSON). Inside the commit window this becomes a `502` with the same no-lock handling.
+- **Unverified** — `strict` returns `502 MODEL_UNVERIFIED` (no retry) when no model id shows up in time: no id at all, the window exhausted, a frame over 1 MiB, `[DONE]` only, a body over 64 MiB. `balanced` logs `MODEL_UNVERIFIED` and passes the stream.
+- **Deadlines** — while the guard holds a stream back, `9R_GUARD_PEEK_TIMEOUT_MS` bounds the wait and `9R_GUARD_BODY_TIMEOUT_MS` bounds a non-stream body read. Both end as `504 9R_FIRST_CONTENT_TIMEOUT`, the same shape as the first-content watchdog: the combo moves on, no account is locked, and the stalled model is locked on its connection for `9R_STALL_COOLDOWN_MS` like the watchdog does. The peek deadline also catches the response-header timeout that fires while the guard is waiting, which used to surface as a plain `502` that locked the key.
+- **Upstream errors** — a non-2xx response or an error frame is passed through untouched; the guard never rewrites an error.
+
+The configuration lives in `%APPDATA%\9router-patch\model-guard.json` and is edited on the dashboard. It is read on every request, so a change applies to the next request without a restart. A missing file means defaults; a file that cannot be parsed falls back to defaults and logs one `[MODEL-GUARD] config …` note per minute. The dashboard writes the file atomically (temp file, then replace) under a lock, so two tabs saving at once cannot leave a half-written file.
+
+```json
+{
+  "mode": "balanced",
+  "retry": true,
+  "normalize": {"date": true, "free": true, "prefix": true},
+  "blocked": ["*luna*", "qwen3*"],
+  "aliases": [],
+  "rules": {"openai-compatible-responses-1b2c3d4e-5f60-4718-9a0b-c1d2e3f4a5b6/gpt-6.3-astra": {"aliases": ["gpt-6.3-astra-2026-12-15"], "mode": "monitor"}}
+}
+```
+
+`rules` overrides `mode`, `aliases` and `blocked` for one model of one provider, or for a whole provider. The key's first part is the provider id exactly as the router names it — the last part of the provider's dashboard URL (`openai-compatible-responses-ae533293-…`, `xingchi`, …), connection accounts excluded — so a rule covers every connection of that provider. The bare kind (`openai-compatible-responses` without the id suffix) matches nothing. A request for the model `auto` is checked in `monitor`.
+
+Log lines are `[MODEL-GUARD] <provider id> <requested model> MODEL_MISMATCH <served model>`, `… MODEL_UNVERIFIED <reason>` and `… config <problem>`; ids are cut to safe characters and a value starting with `sk-` is masked.
+
 ### Environment variables
 
 All optional. They are read by the patched router process, on every request. To change one, set it for your Windows user (`setx 9R_UA_RESPONSES_ALL 0`), exit the patcher from the tray and start it again, then restart the router from the dashboard: the stack inherits the environment of the patcher that started it, and a running process keeps the environment it was started with. No build is needed.
@@ -248,6 +281,7 @@ All optional. They are read by the patched router process, on every request. To 
 | `9R_FIRST_CONTENT_TIMEOUT_MS` | `30000` | First meaningful output deadline; a timeout returns `504` and advances the combo model, not accounts. `<=0` disables the gate. |
 | `9R_STREAM_COMMIT_BYTES` | `16384` | Text, thinking and tool frames a stream must produce before anything is forwarded to the client. Below it, a stall or a dropped connection falls back to the next combo model. `<=0` forwards from the first content; off when the progress budget is off. |
 | `9R_STREAM_PROGRESS_TIMEOUT_MS` | `240000` | Semantic idle budget, inside the commit window and again after commit; heartbeat and empty deltas do not reset it. `<=0` disables the budget and the commit window (output is forwarded from the first content), not the fixed 5 s terminal drain or the raw-chunk stall guard. |
+| `9R_STALL_COOLDOWN_MS` | `120000` | After the progress watchdog cuts a committed stream, and after either exit inside the commit window (no first content in time, or a stall after the first frame), lock that model on its provider connection for this long so the client's retry falls through to the next combo model. A blank value (spaces only) keeps the default. With no other model or account to fall through to, the retry cannot use that upstream until the lock expires. `0` disables the lock. |
 | `9R_ATTEMPT_DEADLINE_MS` | `240000` | Maximum idle gap between upstream chunks; for a non-stream Responses conversion, the total read budget. `<=0` disables this cap, not the stall or progress watchdogs. |
 | `9R_JSON_RETRY_BUDGET_MS` | `120000` | How long after its start a non-stream request may still be retried once on the same account after its upstream stream broke. Streaming requests keep their 30 s limit. `<=0` disables the retry. |
 | `9R_ERRBODY_TIMEOUT_MS` | `8000` | Maximum time spent reading a non-2xx response body. |
@@ -257,6 +291,8 @@ All optional. They are read by the patched router process, on every request. To 
 | `9R_XINGCHI_TURN_STEP` | `window/5` | How many turns the cut advances at a time. A fixed step keeps the prompt prefix identical across consecutive requests. Clamped to the window. |
 | `9R_TURN_WINDOW_ORIGINS` | four origins | Comma-separated origins to add to the turn window (`https://new.example`); `-https://api.keyruo.com` drops one. The defaults are the three Xingchi origins and KeyRuo. An origin is matched as an origin, so case, a trailing slash, a path or the default port do not matter; junk is ignored. |
 | `9R_TURN_WINDOW_BY_ORIGIN` | — | JSON `{origin: size}`: the window of one origin, over `9R_XINGCHI_TURN_WINDOW`. `1` or less switches the window off for that origin; a value that is not a number is ignored. |
+| `9R_TOOL_SCHEMA_STRIP` | `pattern` | Comma-separated JSON Schema keywords removed from `tools`/`functions` parameter schemas sent by `openai-compatible` connections to `/responses` of the listed origins. `off`, `none`, `false`, `0`, `no` or an empty value disables the patch at runtime. |
+| `9R_TOOL_SCHEMA_ORIGINS` | four origins | Comma-separated origins to add to (or drop with `-`) the schema-strip origin list; the defaults are the three Xingchi origins and KeyRuo. Matched as origins (case, default port, path do not matter); junk is ignored. |
 | `9R_UA_CODEX` | `codex_cli_rs/0.177.4 …` | User-Agent sent on `/responses` paths of `openai-compatible` connections. Blank keeps the default. |
 | `9R_UA_CLI` | `claude-cli/2.1.288 …` | User-Agent sent on every other route of the listed origins, and on every route of `anthropic-compatible` connections. Blank keeps the default. |
 | `9R_UA_ORIGINS` | five origins | Comma-separated origins to add to the list; `-https://agentrouter.org` drops one. The defaults are AgentRouter, the three Xingchi origins and KeyRuo. |
@@ -272,6 +308,8 @@ All optional. They are read by the patched router process, on every request. To 
 | `9R_WB_DESKTOP_COMPAT` | off | `1` enables `x-stainless-*` (Node SDK 7.2.0, without timeout), `baggage` (`codebuddy.session_id`/`conversation_request_id`), and `X-Agent-Runtime: local-agent` on WorkBuddy chat (fill-only). |
 | `9R_WB_SDK_VERSION` | `7.2.0` | `x-stainless-package-version` value when `9R_WB_DESKTOP_COMPAT=1`. |
 | `9R_BLOCK_ZCODE_QUERY_SOURCES` | `project_memory_extract` | Comma-separated `x-zcode-query-source` values to reject with `400` before any provider call. Blocks ZCode background `project_memory_extract` retry loops; `off`, `false`, `no`, or empty disables the guard. |
+| `9R_GUARD_PEEK_TIMEOUT_MS` | `9R_FIRST_CONTENT_TIMEOUT_MS`, else `30000` | Longest the model guard holds a stream back while it looks for the served model id. On expiry the request fails as `504 9R_FIRST_CONTENT_TIMEOUT`: the combo moves on, no account is locked, the stalled model is locked for `9R_STALL_COOLDOWN_MS`. `0` disables the deadline. See [Model guard](#model-guard). |
+| `9R_GUARD_BODY_TIMEOUT_MS` | `9R_ATTEMPT_DEADLINE_MS`, else `240000` | Same deadline for the non-stream body the model guard reads. `0` disables it. |
 
 Precedence of the `9R_UA_*` variables: `9R_UA_OFF`, then `9R_UA_SKIP`, then `9R_UA_MAP`, then the defaults. Keys and list entries are matched as origins; a broken value (invalid JSON, a blank, an unparsable origin) is ignored; the helper never throws, so a bad setting leaves the request as the router built it.
 
@@ -295,10 +333,12 @@ Upload both side by side to the hosting root (`https://phmyhu1710.dev/update/9ro
 Runtime properties of the executable:
 
 - **Zero install for recipients** — double-click, and it boots the dashboard on `127.0.0.1:20129` and opens the default browser.
-- **Source protection** — all 137 patches are AES-256-GCM encrypted into the binary at build time and decrypted in RAM only. Plaintext `patches.toml` is never unpacked to `%TEMP%`.
+- **Source protection** — all 142 patches are AES-256-GCM encrypted into the binary at build time and decrypted in RAM only. Plaintext `patches.toml` is never unpacked to `%TEMP%`.
 - **Headroom is optional** — boot waits at most 3 s for it and lets it finish starting in the background.
 
 ## Testing
+
+9router 0.6.5 scratch (2026-12-26, Patch Manager 2.2.28.6 catalogue): **664 passed, 6 skipped, 1 deselected** with a scratch plugin, excluding `tests/test_e2e_binary.py`, measured twice — on a fresh apply of the pristine package and on a copy of the installed build migrated in place; the two end byte-identical in `server/`. `tests/test_launch_source.py` separately without the plugin: **15 passed**. A copy of the migrated build then booted on its own loopback port against a scripted fake upstream: **26/26 checks** (healthy stream with the schema strip on the wire, early and late mismatches, peek timeout with the model lock, `off` / `monitor` / `strict`, deny list, alias glob, retry knob, unreadable config, and the installed payloads for "before").
 
 9router 0.6.5 scratch (2026-12-24, Patch Manager 2.2.28.5): **642 passed, 6 skipped, 1 deselected** with `n9r_scratch`, excluding `tests/test_e2e_binary.py`; `tests/test_launch_source.py` separately without the plugin: **15 passed**.
 
@@ -333,7 +373,7 @@ config.py          update host, target 9router version, intervals
 console_ui.py      console rendering (spinner, progress, status line)
 engine.py          patch engine: scan / apply / revert, backups, node --check, migrations
 main.py            FastAPI dashboard (127.0.0.1:20129)
-patches.toml       137 patches / 115 groups (single source of truth)
+patches.toml       142 patches / 119 groups (single source of truth)
 self_update.py     self-update from version.json
 tray.py            system tray icon and menu
 updater.py         update pipeline + stack lifecycle (ports 20128 / 8787)
@@ -348,6 +388,27 @@ tools/             make_patches_blob.py (encrypter), export_patches.py (Node pan
 Backups live **outside** the repository (default `<repo-parent>/9router-backups/`). They are byte-exact snapshots used for rollback, never executed, and are kept out of the tree so that repo-wide security scanners do not flag them.
 
 ## What's new
+
+### Unreleased
+
+- A `403 client_not_allowed` goes back to the combo without locking or trying another key. OpenAI-compatible connections without a refresh token skip refresh on 403. This does not change provider access policies or client headers.
+- If a Responses stream exhausts `max_output_tokens` before commit with no text or tool call, the combo can try its next model. Partial answers keep their usage when supplied and end with `length` (Chat Completions) or `max_tokens` (Messages), not an error printed as assistant text. Already committed streams are not replayed.
+- **Xingchi 400 `upstream_error` on large harness tool catalogues** — live probes (2026-12-25) showed Xingchi accepting 8/32/64/96/120-tool bodies and rejecting the 408-tool body (705 KB), regardless of size or reasoning fields. Isolating tools and swapping names/parameter schemas identified `pattern` in JSON Schema: `mcp__rea__capture_web_screenshot` (and 8 of the other 9 REA CDP tools) triggered `400 {"error":{"message":"Upstream request failed","type":"upstream_error"}}` in randomised interleaved blocks (6/6), while removing `pattern` from its `cdp_endpoint` made the same tool pass. Xingchi balances over upstream pools with differing schema tolerance (the same body flips 200/400, with sporadic 503 `billing_service_error`).
+- **`responses-tool-schema-strip`** (order 151, standalone) strips configured JSON Schema keywords (default `pattern`) from `tools`/`functions` parameters on `/responses` for `openai-compatible-*` connections whose origin is in the list (default: the three Xingchi origins and KeyRuo). Other keywords, parameter names and tool order are preserved, untouched bodies keep their identity, and the original body is never mutated. Controlled per request by `9R_TOOL_SCHEMA_STRIP` and `9R_TOOL_SCHEMA_ORIGINS` (see the environment table). Tests in `tests/test_tool_schema_strip.py`.
+- **`responses-effort-normalize`** (order 155) — on `openai-compatible` connections with `apiType: responses`, a flat `reasoning_effort` in the request becomes `reasoning.effort` (`max` → `xhigh`) after the request is translated and before the executor; an existing `reasoning` object keeps its other fields and the client's body is not mutated. Chat `apiType` connections and Codex providers are left alone. CFA answered `400 Unsupported parameter: reasoning_effort` and the account was locked for a while. Tests in `tests/test_responses_effort.py`.
+- **Post-commit stall lock (2026-12-25)** — when the progress watchdog cuts a committed stream, `empty-stream-fallback` (#16) raises `ModelStreamIdleTimeoutError` (`stream idle timeout: no content progress for …`, code `9R_STREAM_PROGRESS_TIMEOUT`) so clients such as ZCode classify it as a retryable provider timeout, and locks the stalled model on its connection for `9R_STALL_COOLDOWN_MS` (default 120 s, `0` disables) so the retry falls through to the next combo model instead of the same stalled upstream. With no other model or account to fall through to (a single connection, no combo), the retry cannot use that upstream until the lock expires.
+- **Review fixes (2026-12-26)** — `responses-tool-schema-strip` no longer walks into `default` / `examples` / `const` / `enum` (literal data, not schemas: an object member named `pattern` there used to be dropped). A blank `9R_STALL_COOLDOWN_MS` falls back to the default like the other knobs instead of reading as `0`. `engine._MIGRATIONS` rewrites the 2026-12-25 revisions of `#16` and `responses-tool-schema-strip` in place.
+- **Model guard (2026-12-26)** — `model-guard` (order 152), `model-guard-stop` (153) and `model-guard-combo` (154): the served model id is compared with the requested one on every provider; a mismatch is retried once on the same request and then fails without locking or rotating accounts, and the combo only continues with the same model on another provider. See [Model guard](#model-guard). Catalogue is **142 patches in 119 groups**.
+- **Second review of the model guard (2026-12-26)** — the guard is revised in place (`engine._MIGRATIONS` rewrites the r1 bytes that reached the installed build the same day):
+  - a leading comment or keepalive frame no longer turns an early mismatch into a late one; CR-only line ends and NDJSON-like bodies are framed; a served id nested in `response.modelVersion` is caught; a config file of the wrong shape falls back to defaults instead of throwing;
+  - the wait for the first frame is bounded (`9R_GUARD_PEEK_TIMEOUT_MS`); a stream that stays silent ends as `504 9R_FIRST_CONTENT_TIMEOUT` — combo moves on, account untouched, the stalled model locked like the watchdog does — where it used to hang until the header timeout and come back as a plain `502` that locked the key for 30 s (`model-guard-stop` hands the timeout back to the request wrapper as it is; read from the patched handler before any live request);
+  - a guard failure inside a combo clears the session's sticky model and no longer retries other accounts of the same model;
+  - aliases and blocked patterns accept `*`, blocked ids win over aliases, and `normalize` decides whether a date suffix, `:free` or a vendor prefix count as a difference (dashboard checkboxes);
+  - `responses-tool-schema-strip` keeps `dependentRequired` whole;
+  - the two exits inside the commit window (no first content in time, a stall after the first frame) lock the stalled model like the post-commit watchdog does;
+  - the dashboard saves `model-guard.json` under a lock through a unique temp file, and auto-refresh no longer overwrites the form while it is being edited;
+  - a `rules` key names the provider by its id (the last part of the dashboard URL), not by its kind: the guard compares the exact key, so `openai-compatible-responses` without the id suffix never matched. The dashboard hint said otherwise and was corrected;
+  - `tests/test_catalog_05123.py::run_js` runs its probes in strict mode again, as the patched bundle does (the fix was reverted together with 2.2.28.1).
 
 ### 2.2.28.6
 
