@@ -1,11 +1,8 @@
 import json
-import shutil
-import subprocess
-
-import pytest
+from pathlib import Path
 
 import engine
-from test_catalog_05123 import require_target_build
+from test_catalog_05123 import require_target_build, run_js
 
 # 413 from the reported incident: {"error":{"message":"openai_error","type":"bad_response_status_code",...}}
 TOO_LARGE = '{"error":{"message":"openai_error","type":"bad_response_status_code","param":"","code":"bad_response_status_code"}}'
@@ -27,11 +24,11 @@ def _installed_chunk(anchor: str) -> str:
     raise AssertionError(f"no server chunk holds {anchor!r}")
 
 
-def _run_node(script: str, marker: str) -> None:
-    if shutil.which("node") is None:
-        pytest.skip("node not installed")
-    r = subprocess.run(["node"], input=script, capture_output=True, text=True, timeout=30)
-    assert r.returncode == 0 and marker in r.stdout, r.stderr or r.stdout
+def _installed_chunk_migrated(anchor: str, patches) -> str:
+    """The same chunk with every earlier payload revision rewritten, as apply sees it."""
+    texts = {Path("chunk.js"): _installed_chunk(anchor)}
+    engine._migrate_texts(texts, patches)
+    return texts[Path("chunk.js")]
 
 
 def _applied(source: str, *patches) -> str:
@@ -79,19 +76,22 @@ def _lock_fn(source: str) -> str:
     return _cut(source, _VK_HEAD, _VK_TAIL)
 
 
-def test_payload_too_large_never_locks_or_rotates_accounts():
+def test_payload_too_large_never_locks_or_rotates_accounts(tmp_path):
     """freegg.app 413 (2026-12-04 21:36-21:57): mot request 364 MSG/101 TOOL bi tu choi vi
     qua lon, nhung vk coi 413 nhu loi cua key -> khoa tung key 5s, xoay het 5 key, bao
     "all 5 accounts locked" roi lap lai; request treo 83-122s (TTFT 83089ms, 122241ms).
 
     413 la loi cua BODY, khong cua key: phai tra ketqua ve ngay, khong khoa key, de combo
-    chuyen model ke tiep. Moi trang thai khac giu nguyen hanh vi (429/401/403/400/5xx)."""
+    chuyen model ke tiep. Moi trang thai khac giu nguyen hanh vi (429/401/403/400/5xx).
+
+    2026-12-27 (account guard r2): loi cua REQUEST cung khong khoa key — classifier danh dau
+    requestScoped cho 4xx chung, va vk nhan ra 400 content-blocked. Khoa key va xoay account
+    chi con cho loi cua key (401/403/404/429/5xx, service_error)."""
     patches = {p.id: p for p in engine.load_patches(engine.PATCHES_FILE)}
     classifier = _classifier(_applied(_installed_chunk(_CLASSIFIER_MODULE), patches["4xx-rotate-instead-of-abort"]))
     table = _cooldown_table(_installed_chunk(_COOLDOWN_MODULE))
-    lock = _lock_fn(_applied(_installed_chunk(_VK_HEAD), patches["payload-too-large-no-lock"]))
+    lock = _lock_fn(_applied(_installed_chunk_migrated(_VK_HEAD, list(patches.values())), patches["payload-too-large-no-lock"]))
     script = r"""
-const assert = require('node:assert/strict');
 const TOO_LARGE = @@TOO_LARGE@@;
 // the installed cooldown/error table (module 3662), verbatim
 const d = eval(@@TABLE@@);
@@ -127,7 +127,7 @@ const run = async (status, body) => { writes.length = 0; warns.length = 0;
     assert.equal(r.out.shouldFallback, false, note + ': must not rotate to the next account');
     assert.equal(r.warns.length, 0, note + ': no "locked" warning');
   }
-  // --- every other status keeps its behaviour
+  // --- every key-scoped status keeps its behaviour
   const rotate = async (status, body, note) => {
     const r = await run(status, body);
     assert.equal(r.out.shouldFallback, true, note + ': still rotates');
@@ -140,22 +140,41 @@ const run = async (status, body) => { writes.length = 0; warns.length = 0;
   await rotate(401, 'invalid api key', '401');
   await rotate(403, 'forbidden', '403');
   await rotate(404, 'model not found', '404');
-  await rotate(400, '{"error":{"code":"content-blocked"}}', '400 content-blocked');
+  await rotate(400, '{"error":{"code":"service_error"}}', '400 service_error');
   await rotate(500, 'internal error', '500');
   await rotate(503, 'upstream unavailable', '503');
-  // the two codes only short-circuit on a 400; neighbouring 400s still rotate
+  // the two codes only short-circuit on a 400; neighbouring statuses still rotate
   await rotate(500, '{"error":{"code":"invalid_tools"}}', '500 invalid_tools');
   await rotate(503, '{"error":{"code":"too_many_messages"}}', '503 too_many_messages');
-  await rotate(400, '{"error":{"code":"invalid_request"}}', '400 invalid_request');
-  await rotate(400, '{"error":{"code":"context_length_exceeded"}}', '400 context_length_exceeded');
-  await rotate(400, 'invalid tools', '400 message without the code');
   // 402 on github is still a calendar-month lock
   assert.equal((await rotate(402, "you've reached your additional usage limit for your plan", '402')).out.shouldFallback, true);
+  // --- request-scoped failures (2026-12-27): back to the combo, no key state, no rotation
+  // content-blocked: the fast-recover classifier returns no flag; vk recognises the text
+  for (const body of ['{"error":{"code":"content-blocked"}}', '{"error":{"code":"content_blocked"}}',
+                      '[400]: {"error":{"code":"content-blocked","message":"content-blocked (request id: fixture)","type":"agent_router_api_error"}}']) {
+    assert.equal(f(400, body, 0, 'openai-compatible-chat-x').shouldFallback, true);
+    const r = await run(400, body);
+    assert.equal(r.writes.length, 0, 'content-blocked: key must not be marked unavailable/locked');
+    assert.equal(r.out.shouldFallback, false, 'content-blocked: must not rotate to the next account');
+    assert.equal(r.out.requestScoped, true, 'content-blocked: reported as request-scoped');
+    assert.equal(r.warns.length, 0, 'content-blocked: no "locked" warning');
+  }
+  // the generic 4xx branch: requestScoped on the classifier verdict
+  for (const [body, note] of [['{"error":{"code":"invalid_request"}}', 'invalid_request'],
+                              ['{"error":{"code":"context_length_exceeded"}}', 'context_length_exceeded'],
+                              ['invalid tools', '400 message without a code']]) {
+    assert.equal(f(400, body, 0, 'openai-compatible-chat-x').requestScoped, true, note);
+    const r = await run(400, body);
+    assert.equal(r.writes.length, 0, note + ': no account state write');
+    assert.equal(r.out.shouldFallback, false, note + ': must not rotate to the next account');
+  }
   // --- no connection id / noauth: unchanged early return
   assert.deepEqual(await vk(null, 413, TOO_LARGE, 'p'), {shouldFallback: false, cooldownMs: 0});
-  // --- payload too large on a non-chat status family is not special-cased beyond 413
-  assert.equal((await run(414, TOO_LARGE)).out.shouldFallback, true, '414 keeps old behaviour');
+  // --- 414 is an ordinary 4xx: request-scoped like the rest, no longer "rotates"
+  const nonstandard = await run(414, TOO_LARGE);
+  assert.equal(nonstandard.out.shouldFallback, false, '414 does not rotate credentials');
+  assert.equal(nonstandard.writes.length, 0, '414 does not change account state');
   console.log('413-NO-LOCK-OK');
 })().catch(e => { console.error(e); process.exitCode = 1; });
 """.replace("@@TABLE@@", json.dumps(table)).replace("@@TOO_LARGE@@", json.dumps(TOO_LARGE))        .replace("@@CLASSIFIER@@", json.dumps(classifier)).replace("@@LOCK@@", json.dumps(lock))
-    _run_node(script, "413-NO-LOCK-OK")
+    run_js(tmp_path, script)

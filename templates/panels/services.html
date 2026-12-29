@@ -1,0 +1,26 @@
+<dialog class="service-dialog" id="service-dialog" aria-labelledby="service-title">
+  <div class="panel-head">
+    <h2 id="service-title">Điều khiển dịch vụ</h2>
+    <form method="dialog"><button class="iconbtn" aria-label="Đóng">{{ icon('x') }}</button></form>
+  </div>
+  <div class="row">
+    <span>9router{{ ' và Headroom' if headroom.installed }}<small class="quiet mono">127.0.0.1:20128</small></span>
+    {% if router.up %}
+      <form method="post" action="/router/stop">
+        <button class="btn btn-danger btn-sm" type="submit" data-confirm="Dừng 9router{{ ' và Headroom' if headroom.installed }}? Các ứng dụng qua proxy sẽ mất kết nối tới khi bật lại.">{{ icon('power') }}{{ 'Dừng cả hai' if headroom.installed else 'Dừng router' }}</button>
+      </form>
+    {% else %}
+      <form method="post" action="/router/start">
+        <button class="btn btn-primary btn-sm" type="submit">{{ icon('play') }}{{ 'Bật cả hai' if headroom.installed else 'Bật router' }}</button>
+      </form>
+    {% endif %}
+  </div>
+  <div class="row">
+    <span>Headroom <small class="quiet" data-hrdetail>{{ headroom.detail if headroom.installed else 'Tiện ích tuỳ chọn' }}</small></span>
+    {% if headroom.installed %}
+      <form method="post" action="/headroom/{{ 'stop' if headroom.up else 'start' }}">
+        <button type="submit" class="btn btn-sm">{{ icon('power' if headroom.up else 'play') }}{{ 'Dừng' if headroom.up else 'Bật' }} Headroom</button>
+      </form>
+    {% else %}<code class="small">pip install headroom-ai</code>{% endif %}
+  </div>
+</dialog>

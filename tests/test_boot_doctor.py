@@ -6,6 +6,18 @@ from unittest.mock import patch, MagicMock
 import app_paths
 import boot_doctor
 
+
+@pytest.fixture(autouse=True)
+def isolated_boot(monkeypatch, tmp_path):
+    import engine, self_update, updater
+    monkeypatch.setattr(app_paths, "get_log_dir", lambda: tmp_path)
+    monkeypatch.setattr(engine, "install_dir", lambda: tmp_path / "router")
+    monkeypatch.setattr(updater, "check_router_compatibility", lambda: {
+        "compatible": True, "relation": "match", "local": "0.6.5", "target": "0.6.5"})
+    monkeypatch.setattr(updater, "latest_version", lambda: "0.6.5")
+    monkeypatch.setattr(self_update, "is_enabled", lambda: True)
+    monkeypatch.setattr(self_update, "check_update", lambda url=None: None)
+
 def test_check_node_present(monkeypatch):
     monkeypatch.setattr(app_paths, "which_on_path", lambda cmd: "C:\\Program Files\\nodejs\\node.exe" if "node" in cmd else "C:\\Program Files\\nodejs\\npm.cmd")
     with patch("subprocess.run") as mock_run:
@@ -72,6 +84,8 @@ def test_install_9router_builds_versioned_cmd_and_runs_it(monkeypatch):
             self.stdout, self.returncode = [], 0
         def wait(self, timeout=None):
             return 0
+        def poll(self):
+            return self.returncode
 
     monkeypatch.setattr(boot_doctor.subprocess, "Popen", P)
     ok, msg = boot_doctor.install_9router()
@@ -103,6 +117,8 @@ def test_install_9router_reports_tail_on_npm_failure(monkeypatch):
             self.returncode = 4294963214
         def wait(self, timeout=None):
             return 0
+        def poll(self):
+            return self.returncode
 
     monkeypatch.setattr(boot_doctor.subprocess, "Popen", P)
     ok, msg = boot_doctor.install_9router()
@@ -134,6 +150,8 @@ def test_install_9router_stops_stack_first_and_restarts_after(monkeypatch):
             self.returncode = 0
         def wait(self, timeout=None):
             return 0
+        def poll(self):
+            return self.returncode
 
     monkeypatch.setattr(boot_doctor.subprocess, "Popen", P)
     ok, _ = boot_doctor.install_9router()
@@ -164,6 +182,8 @@ def test_install_9router_skips_stack_when_nothing_listening(monkeypatch):
             self.returncode = 0
         def wait(self, timeout=None):
             return 0
+        def poll(self):
+            return self.returncode
 
     monkeypatch.setattr(boot_doctor.subprocess, "Popen", P)
     ok, _ = boot_doctor.install_9router()
@@ -274,20 +294,17 @@ def test_boot_doctor_invokes_download_run_when_update_available(monkeypatch, cap
 
 
 def test_ask_yn_defaults_no_on_eof(monkeypatch):
-    """Hồi quy 2026-09-23: stdin đóng (pipe/task scheduler) mà mặc định Yes thì
-    prompt nâng cấp tự chạy npm install -g khi không có người xác nhận."""
-    import boot_doctor
     import console_ui
-    monkeypatch.setattr(console_ui, "prompt", lambda icon, q: "")   # EOF trả ""
-    assert boot_doctor._ask_yn("Nâng cấp?", default=True) is True   # câu hỏi cài mới
-    assert boot_doctor._ask_yn("Nâng cấp?", default=False) is False  # câu đổi bản cài: phải là False
+    monkeypatch.setattr(console_ui, "prompt", lambda icon, q: None)
+    assert boot_doctor._ask_yn("Nâng cấp?", default=True) is False
+    assert boot_doctor._ask_yn("Nâng cấp?", default=False) is False
 
 
 def test_ask_yn_accepts_only_explicit_yes(monkeypatch):
     import boot_doctor
     import console_ui
-    for ans, expect in (("y", True), ("Y", True), ("yes", True),
-                        ("n", False), ("no", False), ("", True), ("lol", False)):
+    for ans, expect in (("y", True), ("Y", True), ("yes", True), ("có", True),
+                        ("n", False), ("no", False), ("không", False), ("", True)):
         monkeypatch.setattr(console_ui, "prompt", lambda icon, q, _a=ans: _a)
         assert boot_doctor._ask_yn("Q?", default=True) is expect, ans
 
@@ -461,3 +478,225 @@ def test_check_and_apply_patches_no_restart_when_build_unchanged(monkeypatch, tm
                         lambda emit=None: (_ for _ in ()).throw(AssertionError("must not restart")))
     ok, msg = boot_doctor.check_and_apply_patches()
     assert ok is True
+
+
+def test_invalid_confirmation_reprompts(monkeypatch):
+    import console_ui
+    answers = iter(["perhaps", "  CÓ  "])
+    monkeypatch.setattr(console_ui, "prompt", lambda *args: next(answers))
+    assert boot_doctor._ask_yn("Tiếp tục?") is True
+
+
+@pytest.fixture
+def boot_ready(monkeypatch):
+    monkeypatch.setattr(boot_doctor, "_stdin_is_tty", lambda: True)
+    monkeypatch.setattr(boot_doctor, "check_node", lambda: (True, "Node/npm đã kiểm tra"))
+    monkeypatch.setattr(boot_doctor, "check_9router", lambda: (True, "9router 0.6.5"))
+    monkeypatch.setattr(boot_doctor, "check_and_apply_patches", lambda: (True, "148/148 bản vá"))
+    monkeypatch.setattr(boot_doctor, "ensure_router_stack", lambda: (True, "Router đang chạy"))
+
+
+def test_fresh_install_defaults_no_and_decline_stops_boot(monkeypatch, boot_ready):
+    import console_ui
+    monkeypatch.setattr(boot_doctor, "check_9router", lambda: (False, "Thiếu 9router"))
+    asked = []
+    monkeypatch.setattr(console_ui, "prompt", lambda icon, text: asked.append(text) or "")
+    monkeypatch.setattr(console_ui, "npm_run", lambda *a: pytest.fail("install without approval"))
+    monkeypatch.setattr(boot_doctor, "check_and_apply_patches", lambda: pytest.fail("patch after decline"))
+    assert boot_doctor.run_doctor() is False
+    assert asked and "[y/N]" in asked[0]
+
+
+def test_failed_fresh_install_stops_before_patching(monkeypatch, boot_ready):
+    import console_ui
+    monkeypatch.setattr(boot_doctor, "check_9router", lambda: (False, "Thiếu 9router"))
+    monkeypatch.setattr(console_ui, "prompt", lambda *a: "yes")
+    monkeypatch.setattr(console_ui, "npm_run", lambda *a: (False, "npm failed"))
+    monkeypatch.setattr(boot_doctor, "check_and_apply_patches", lambda: pytest.fail("patch after failed install"))
+    assert boot_doctor.run_doctor() is False
+
+
+def test_install_success_rechecks_package_before_patching(monkeypatch, boot_ready):
+    import console_ui
+    checks = iter([(False, "missing"), (False, "still missing")])
+    monkeypatch.setattr(boot_doctor, "check_9router", lambda: next(checks))
+    monkeypatch.setattr(console_ui, "prompt", lambda *a: "yes")
+    monkeypatch.setattr(console_ui, "npm_run", lambda *a: (True, "npm exit zero"))
+    monkeypatch.setattr(boot_doctor, "check_and_apply_patches", lambda: pytest.fail("unverified package patched"))
+    assert boot_doctor.run_doctor() is False
+
+
+def test_failed_upgrade_keeps_dashboard_but_skips_patch(monkeypatch, boot_ready, capsys):
+    import console_ui
+    monkeypatch.setattr(boot_doctor, "current_compat", lambda: {
+        "relation": "older", "local": "0.6.3", "target": "0.6.5"})
+    monkeypatch.setattr(console_ui, "prompt", lambda *a: "yes")
+    monkeypatch.setattr(console_ui, "npm_run", lambda *a: (False, "npm failed"))
+    monkeypatch.setattr(boot_doctor, "check_and_apply_patches", lambda: pytest.fail("patch after failed upgrade"))
+    monkeypatch.setattr(boot_doctor, "ensure_router_stack", lambda: pytest.fail("stack start after failed upgrade"))
+    assert boot_doctor.run_doctor() is True
+    out = capsys.readouterr().out
+    assert "npm failed" in out and "Cảnh báo" in out
+    assert "Sẵn sàng" not in out
+
+
+def test_disabled_self_update_respected_on_boot(monkeypatch, boot_ready):
+    import self_update
+    monkeypatch.setattr(self_update, "is_enabled", lambda: False)
+    monkeypatch.setattr(self_update, "check_update", lambda: pytest.fail("disabled update checked"))
+    assert boot_doctor.run_doctor(interactive=False) is True
+
+
+def test_boot_reports_details_without_claiming_http_readiness(monkeypatch, boot_ready, capsys):
+    error = "nguyên nhân " + "x" * 130 + " đuôi lỗi"
+    monkeypatch.setattr(boot_doctor, "ensure_router_stack", lambda: (False, error))
+    assert boot_doctor.run_doctor(interactive=False) is True
+    out = capsys.readouterr().out
+    assert "148/148 bản vá" in out and "đuôi lỗi" in out
+    assert "Kiểm tra hoàn tất" in out and "Sẵn sàng" not in out
+
+
+def test_silent_install_timeout_covers_stdout_read(monkeypatch):
+    import subprocess, time
+    actual_popen = subprocess.Popen
+    created = []
+    def fake_npm(command, **kwargs):
+        if command[0] != "npm":
+            return actual_popen(command, **kwargs)
+        process = actual_popen([sys.executable, "-u", "-c", "import time; time.sleep(0.5)"], **kwargs)
+        created.append(process)
+        return process
+    monkeypatch.setattr(app_paths, "which_on_path", lambda *a: "npm")
+    monkeypatch.setattr(boot_doctor, "_stop_stack_for_npm", lambda *a: False)
+    monkeypatch.setattr(boot_doctor, "NPM_INSTALL_TIMEOUT", 0.05, raising=False)
+    monkeypatch.setattr(subprocess, "Popen", fake_npm)
+    try:
+        start = time.monotonic()
+        ok, message = boot_doctor.install_9router()
+        assert not ok and "quá thời gian" in message
+        assert created[0].poll() is not None and time.monotonic() - start < 4
+    finally:
+        for process in created:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+
+
+def test_successful_upgrade_rechecks_version_before_patch(monkeypatch, boot_ready):
+    import console_ui
+    compatible = {"relation": "older", "local": "0.6.3", "target": "0.6.5"}
+    events = []
+    monkeypatch.setattr(boot_doctor, "current_compat", lambda: compatible)
+    monkeypatch.setattr(console_ui, "prompt", lambda *a: "có")
+    def install(*args):
+        compatible.update(relation="match", local="0.6.5")
+        events.append("install")
+        return True, "installed"
+    def recheck():
+        events.append("check")
+        return True, "9router 0.6.5"
+    monkeypatch.setattr(console_ui, "npm_run", install)
+    monkeypatch.setattr(boot_doctor, "check_9router", recheck)
+    monkeypatch.setattr(boot_doctor, "check_and_apply_patches", lambda: (events.append("patch") or True, "applied"))
+    assert boot_doctor.run_doctor() is True
+    assert events == ["check", "install", "check", "patch"]
+    assert boot_doctor.BOOT_STATUS["router"]["ok"] is True
+
+
+def test_install_wrong_version_never_patches(monkeypatch, boot_ready):
+    import console_ui
+    compatible = {"relation": "older", "local": "0.6.3", "target": "0.6.5"}
+    monkeypatch.setattr(boot_doctor, "current_compat", lambda: compatible)
+    monkeypatch.setattr(console_ui, "prompt", lambda *a: "yes")
+    monkeypatch.setattr(console_ui, "npm_run", lambda *a: (True, "exit zero"))
+    monkeypatch.setattr(boot_doctor, "check_and_apply_patches", lambda: pytest.fail("wrong version patched"))
+    assert boot_doctor.run_doctor() is True
+    assert boot_doctor.BOOT_STATUS["patches"]["ok"] is False
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows npm.cmd process tree")
+def test_timeout_kills_owned_npm_tree_before_restoring_stack(monkeypatch, tmp_path):
+    import subprocess, threading
+    actual_popen = subprocess.Popen
+    sibling = actual_popen([sys.executable, "-c", "import time; time.sleep(20)"], creationflags=subprocess.CREATE_NO_WINDOW)
+    child_file = tmp_path / "child.pid"
+    created, restored, lines = [], [], []
+    program = ("import subprocess,sys,time,pathlib; "
+               "child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(20)']); "
+               "pathlib.Path(sys.argv[1]).write_text(str(child.pid)); "
+               "print('started',flush=True); time.sleep(20)")
+    def fake_npm(command, **kwargs):
+        if command[0] != "npm":
+            return actual_popen(command, **kwargs)
+        process = actual_popen([sys.executable, "-u", "-c", program, str(child_file)], **kwargs)
+        created.append(process)
+        return process
+    monkeypatch.setattr(app_paths, "which_on_path", lambda *a: "npm")
+    monkeypatch.setattr(boot_doctor, "_stop_stack_for_npm", lambda *a: True)
+    monkeypatch.setattr(boot_doctor, "_start_stack_after_npm", lambda: restored.append(created[0].poll() is not None))
+    monkeypatch.setattr(boot_doctor, "NPM_INSTALL_TIMEOUT", 1)
+    monkeypatch.setattr(subprocess, "Popen", fake_npm)
+    try:
+        ok, msg = boot_doctor.install_9router(on_output=lines.append)
+        assert not ok and "quá thời gian" in msg and lines == ["started"]
+        assert restored == [True] and sibling.poll() is None
+        assert not any(t.name == "npm-output" and t.is_alive() for t in threading.enumerate())
+        import ctypes
+        from ctypes import wintypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        handle = kernel.OpenProcess(0x100000, False, int(child_file.read_text()))
+        if handle:
+            try:
+                assert kernel.WaitForSingleObject(handle, 1000) == 0
+            finally:
+                kernel.CloseHandle(handle)
+    finally:
+        sibling.kill()
+        sibling.wait(timeout=5)
+        for process in created:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows taskkill failure")
+def test_cleanup_failure_never_restarts_stack(monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+    process = SimpleNamespace(pid=123456, stdout=None, returncode=None)
+    process.poll = lambda: process.returncode
+    process.wait = lambda timeout=None: 0
+    process.kill = lambda: setattr(process, "returncode", -1)
+    monkeypatch.setattr(app_paths, "which_on_path", lambda *a: "npm")
+    monkeypatch.setattr(boot_doctor, "_stop_stack_for_npm", lambda *a: True)
+    monkeypatch.setattr(boot_doctor, "_start_stack_after_npm", lambda: pytest.fail("cleanup incomplete"))
+    monkeypatch.setattr(boot_doctor, "NPM_INSTALL_TIMEOUT", 0)
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: process)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(OSError("test denial")))
+    ok, msg = boot_doctor.install_9router()
+    assert not ok and "Chưa xác nhận dừng" in msg
+
+
+def test_missing_updater_cannot_report_stack_ready(monkeypatch):
+    monkeypatch.setattr(boot_doctor, "updater", None)
+    assert boot_doctor.ensure_router_stack()[0] is False
+
+
+def test_background_headroom_does_not_claim_listening(monkeypatch):
+    import updater
+    started = []
+    monkeypatch.setattr(updater, "pid_on_port", lambda port: 1234 if port == 20128 else None)
+    monkeypatch.setattr(updater, "start_router_stack", lambda emit: started.append(True) or True)
+    ok, message = boot_doctor.ensure_router_stack()
+    assert ok and started == [True]
+    assert "20128" in message and "8787" in message and "chưa lắng nghe" in message
+
+
+def test_update_warning_survives_final_summary(monkeypatch, boot_ready, capsys):
+    assert boot_doctor.run_doctor(interactive=False) is True
+    assert boot_doctor.BOOT_STATUS["update"]["ok"] is False
+    assert "Còn cảnh báo" in capsys.readouterr().out

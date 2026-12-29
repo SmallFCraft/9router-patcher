@@ -235,6 +235,19 @@ const other = run({messages: [{role: 'developer', content: 'x'}]}, 'codebuddy-in
 assert.deepEqual(other.messages, [{role: 'developer', content: 'x'}]);
 assert.equal(other.stream, true);
 
+// reasoning_effort "disabled" (Codex reasoning effort "persistent" -> wire "disabled") is dropped
+// like none/off: WorkBuddy answers 400 code 11133 invalid_parameter_value when it reaches the body.
+for (const effort of ['none', 'off', 'disabled']) {
+  const r = run({messages: [{role: 'user', content: 'hi'}], reasoning_effort: effort});
+  assert.equal('reasoning_effort' in r, false, effort);
+  assert.equal('reasoning_summary' in r, false, effort);
+}
+for (const effort of ['xhigh', 'high']) {
+  const r = run({messages: [{role: 'user', content: 'hi'}], reasoning_effort: effort});
+  assert.equal(r.reasoning_effort, effort);
+  assert.equal(r.reasoning_summary, 'auto');
+}
+
 // no message is dropped or reordered by the neutralization: tool calls survive intact
 const tool = run({messages: [
   {role: 'system', content: claude},

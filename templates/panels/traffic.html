@@ -1,0 +1,36 @@
+<div id="traffic-flow">
+  <div class="traffic-legend" role="group" aria-label="Minh họa hai chiều của luồng">
+    <span class="request" aria-label="Yêu cầu từ ứng dụng đến nhà cung cấp">{{ icon('arrow') }}Yêu cầu</span>
+    <span aria-label="Phản hồi từ nhà cung cấp đến ứng dụng">Phản hồi{{ icon('arrow') }}</span>
+    <button type="button" id="traffic-pause" aria-label="Dừng chuyển động" aria-pressed="false" disabled>{{ icon('pause', 'icon-pause') }}{{ icon('play', 'icon-play') }}</button>
+  </div>
+  <div class="traffic-scene">
+    <svg id="traffic-traces" aria-hidden="true">
+      <path class="traffic-track request"/><path class="traffic-track"/>
+      <path class="traffic-pulse request"/><path class="traffic-pulse"/>
+      <path class="traffic-peer"/>
+      <path class="traffic-arrows request"/><path class="traffic-arrows"/>
+    </svg>
+    <div class="traffic-column">
+      <b>Nhà cung cấp</b>
+      <div id="traffic-providers"></div>
+      <template id="traffic-provider">
+        <div class="traffic-node">{{ icon('server') }}<span><strong></strong><span class="traffic-model"></span><small></small></span></div>
+      </template>
+    </div>
+    <div id="traffic-pivot">9router</div>
+    <div class="traffic-column">
+      <b>Ứng dụng</b>
+      <div id="traffic-clients"></div>
+      <template id="traffic-client">
+        <div class="traffic-node">{{ icon('monitor') }}<span><strong></strong><small></small></span></div>
+      </template>
+    </div>
+  </div>
+  <div class="traffic-readout">
+    <strong id="traffic-status" role="status">Đang đọc dữ liệu luồng…</strong>
+    <button type="button" class="btn btn-sm traffic-retry" hidden>Thử lại</button>
+    <a href="/logs#router" id="traffic-error" hidden></a>
+    <a href="#fingerprint" class="traffic-fingerprint" id="traffic-fingerprint" hidden>{{ icon('fingerprint') }}<strong>Fingerprint</strong><span></span></a>
+  </div>
+</div>

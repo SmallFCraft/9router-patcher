@@ -4,14 +4,49 @@ __pycache__/
 .venv/
 venv/
 .pytest_cache/
-tests/__pycache__/
+
 # Engine output: copies of 9router's copyrighted minified build (never publish) + logs
 # with machine paths, tunnel URLs, error bodies
 backups/
 9router-backups/
 logs/
-logs/
-docs/*
+
+# Publish the guides and reviewed screenshots only. Keep local plans private.
+/docs/*
+!/docs/dashboard.md
+!/docs/fingerprint.md
+!/docs/model-guard.md
+!/docs/configuration.md
+!/docs/patches.md
+!/docs/build-and-release.md
+!/docs/testing.md
+!/docs/troubleshooting.md
+!/docs/images/
+/docs/images/*
+!/docs/images/dashboard.png
+!/docs/images/patches.png
+
+# Local credentials and router data
+.env
+.env.*
+!.env.example
+!.env.*.example
+!.env.sample
+!.env.template
+.npmrc
+.9router/
+9router-patch/
+credentials.json
+data.sqlite
+data.sqlite-*
+backup.json
+9router-backup*.json
+
+# tools/extract_provider_keys.py writes plaintext keys, including under custom -o paths
+*-keys/
+*-keys-[0-9]*/
+[0-9][0-9][0-9]_*.txt
+[0-9][0-9][0-9][0-9]*_*.txt
 
 # OS / editor
 Thumbs.db
@@ -27,10 +62,19 @@ Thumbs.db
 .playwright-mcp/
 .gitnexus/
 .zcode/
+.taste-skill/
+.superpowers/
+.impeccable/hook.cache.json
+.impeccable/hook.pending.json
+.impeccable/config.local.json
+
 # Build artifacts (Nuitka onefile app)
 assets/patches.enc
 build/
 dist/
+node_modules/
+.9r-zip-*/
+nodaroo-9router-*.zip
 *.exe
 
 # zcode-api sidecar (own git repo; contains data/credentials.json — never commit)

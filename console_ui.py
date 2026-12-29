@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import sys
+import textwrap
 
 _ANSI_RE = re.compile(r"\033\[[0-9;]*m")
 
@@ -107,7 +108,7 @@ def width() -> int:
         cols = shutil.get_terminal_size((80, 24)).columns
     except Exception:
         cols = 80
-    return max(56, min(cols - 4, 78))
+    return max(36, min(cols - 4, 156))
 
 
 def _vis(text: str) -> int:
@@ -118,10 +119,13 @@ def header(title: str, version: str = "") -> None:
     """Khối tiêu đề bo góc, tên app + version."""
     p, g, w = palette(), glyphs(), width()
     inner = w - 2
-    label = f"  {p.bold}{p.white}{title}{p.reset}" + (f"  {p.gray}{version}{p.reset}" if version else "")
+    label = f"{title}  {version}" if version else title
+    lines = textwrap.wrap(label, width=max(1, inner - 4), break_long_words=True, break_on_hyphens=False)
     print()
     print(f"  {p.cyan}{g['tl']}{g['h'] * inner}{g['tr']}{p.reset}")
-    print(f"  {p.cyan}{g['v']}{p.reset}{label}{' ' * max(1, inner - _vis(label))}{p.cyan}{g['v']}{p.reset}")
+    for line in lines:
+        styled = f"  {p.bold}{p.white}{line}{p.reset}"
+        print(f"  {p.cyan}{g['v']}{p.reset}{styled}{' ' * max(1, inner - _vis(styled))}{p.cyan}{g['v']}{p.reset}")
     print(f"  {p.cyan}{g['bl']}{g['h'] * inner}{g['br']}{p.reset}")
     print(flush=True)
 
@@ -130,8 +134,14 @@ def step_begin(label: str, text: str) -> None:
     """In nhãn bước NGAY trước khi chạy việc nặng (handle64 có thể mất ~40s)."""
     global _STEP_HEAD
     p = palette()
-    _STEP_HEAD = len(label) + len(text) + 4
-    print(f"  {p.gray}{label}{p.reset}  {p.white}{text}{p.reset}", end="", flush=True)
+    prefix = f"  {label}  "
+    chunks = textwrap.wrap(text, width=max(1, width() - len(prefix)), break_long_words=True, break_on_hyphens=False)
+    if not chunks:
+        chunks = [""]
+    print(f"{p.gray}{prefix}{p.reset}{p.white}{chunks[0]}{p.reset}", end="", flush=True)
+    for chunk in chunks[1:]:
+        print(f"\n  {p.gray}{' ' * len(label)}{p.reset}  {p.white}{chunk}{p.reset}", end="", flush=True)
+    _STEP_HEAD = len(label) + len(chunks[-1]) + 4
 
 
 def step_end(status: str, kind: str = "info", note: str = "") -> None:
@@ -139,8 +149,12 @@ def step_end(status: str, kind: str = "info", note: str = "") -> None:
 
     Dòng step luôn đúng `width()`: note dài thì chấm thu về 2 và note cắt gọn,
     không bao giờ tràn qua mép box (đo 2026-09-23: badge+note từng tràn +95 cột)."""
+    global _STEP_HEAD
     p, g = palette(), glyphs()
     color = {"ok": p.green, "warn": p.yellow, "bad": p.red}.get(kind, p.cyan)
+    if _STEP_HEAD + 3 + len(status) > width():
+        print("\n  ", end="")
+        _STEP_HEAD = 2
     head_room = _STEP_HEAD + 1 + 2 + len(status)
     avail = width() - head_room
     budget = max(0, avail - 2)          # chỗ cho dot + note
@@ -171,12 +185,39 @@ def panel(rows: list[tuple[str, str]], keys: list[tuple[str, str]] | None = None
     inner = w - 2
     print(f"  {p.gray}{g['tl']}{g['h'] * inner}{g['tr']}{p.reset}")
     for label, value in rows:
-        line = f"  {p.bold}{label}{p.reset}  {p.cyan}{value}{p.reset}"
-        print(f"  {p.gray}{g['v']}{p.reset}{line}{' ' * max(1, inner - _vis(line))}{p.gray}{g['v']}{p.reset}")
+        label_text = f"  {label}  "
+        value_width = inner - len(label_text) - 1
+        if len(value) > value_width:
+            chunks = textwrap.wrap(value, width=max(1, inner - 2), break_long_words=True, break_on_hyphens=False) or [""]
+            first_line = f"  {p.bold}{label}{p.reset}"
+            print(f"  {p.gray}{g['v']}{p.reset}{first_line}{' ' * max(1, inner - _vis(first_line))}{p.gray}{g['v']}{p.reset}")
+            lead = "  "
+        else:
+            chunks = [value]
+            lead = f"  {p.bold}{label}{p.reset}  "
+        for index, chunk in enumerate(chunks):
+            line = f"{lead if index == 0 else '  '}{p.cyan}{chunk}{p.reset}"
+            print(f"  {p.gray}{g['v']}{p.reset}{line}{' ' * max(1, inner - _vis(line))}{p.gray}{g['v']}{p.reset}")
     if keys:
         print(f"  {p.gray}{g['lt']}{g['h'] * inner}{g['rt']}{p.reset}")
-        line = "   ".join(f"{p.yellow}[{key}]{p.reset}{p.gray} {desc}{p.reset}" for key, desc in keys)
-        print(f"  {p.gray}{g['v']}{p.reset}  {line}{' ' * max(1, inner - _vis(line) - 2)}{p.gray}{g['v']}{p.reset}")
+        key_rows = []
+        current = ""
+        for key, desc in keys:
+            item = f"[{key}] {desc}"
+            candidate = f"{current}   {item}" if current else item
+            if current and len(candidate) > inner - 4:
+                key_rows.append(current)
+                current = item
+            else:
+                current = candidate
+        if current:
+            key_rows.append(current)
+        for key_row in key_rows:
+            styled = key_row
+            for key, _ in keys:
+                styled = styled.replace(f"[{key}]", f"{p.yellow}[{key}]{p.gray}")
+            line = f"  {p.gray}{styled}{p.reset}"
+            print(f"  {p.gray}{g['v']}{p.reset}{line}{' ' * max(1, inner - _vis(line))}{p.gray}{g['v']}{p.reset}")
     print(f"  {p.gray}{g['bl']}{g['h'] * inner}{g['br']}{p.reset}", flush=True)
 
 
@@ -192,14 +233,12 @@ def prompt_label() -> str:
 def status_line(text: str) -> None:
     """Một dòng trạng thái ngay trên prompt idle.
 
-    Cắt theo `width()`: console nghỉ vẫn phải gọn trong khung, không đẩy
-    prompt xuống dòng khi cửa sổ hẹp (đo 2026-09-23: dòng 102 ký tự tràn)."""
+    Wrap theo `width()` để giữ nguyên trạng thái dài trên console hẹp."""
     p = palette()
-    limit = width() - 4
-    if len(text) > limit:
-        text = text[:limit - 1].rstrip() + ("…" if unicode_ok() else "...")
+    lines = textwrap.wrap(text, width=max(1, width() - 4), break_long_words=True, break_on_hyphens=False) or [""]
     try:
-        print(f"  {p.gray}{text}{p.reset}", flush=True)
+        for line in lines:
+            print(f"  {p.gray}{line}{p.reset}", flush=True)
     except OSError:
         # Console exe onefile (--windows-console-mode=force) thỉnh thoảng từ chối write
         # với OSError 22 (Invalid argument). Dòng trạng thái chỉ trang trí — nuốt lỗi
@@ -216,13 +255,13 @@ def detail(icon: str, text: str) -> None:
     print(f"  {p.gray}{g['v']}{p.reset} {color}{icon}{p.reset} {text}", flush=True)
 
 
-def prompt(icon: str, question: str) -> str:
-    """Hỏi trong khung step: lồng dưới rail `│`, trả raw input. EOF → ""."""
+def prompt(icon: str, question: str) -> str | None:
+    """Hỏi trong khung step: lồng dưới rail `│`; None nghĩa là input bị hủy."""
     p, g = palette(), glyphs()
     try:
         return input(f"  {p.gray}{g['v']}{p.reset} {p.cyan}{icon}{p.reset} {question}").strip()
-    except EOFError:
-        return ""
+    except (EOFError, KeyboardInterrupt):
+        return None
 
 
 def _spinner_frames() -> list[str]:
@@ -251,10 +290,12 @@ def npm_run(target: str, installer, log_fn=None, label: str = "npm install -g") 
             print(f"  {p.gray}{g['v']}{p.reset} {p.gray}{log[:100]}{p.reset}", flush=True)
             return
         i[0] += 1
-        short = line[:66] + ("…" if len(line) > 66 else "")
+        limit = max(1, width() - 6)
+        marker = "…" if unicode_ok() else "..."
+        short = line if len(line) <= limit else line[:max(0, limit - len(marker))] + marker
         frame = (f"\r  {p.gray}{g['v']}{p.reset} "
                  f"{p.cyan}{frames[i[0] % len(frames)]}{p.reset} {short}")
-        _sys.stdout.write(frame + " " * max(0, len(last[0]) - len(frame)))
+        _sys.stdout.write(frame + " " * max(0, _vis(last[0]) - _vis(frame)))
         last[0] = frame
         _sys.stdout.flush()
 
@@ -316,8 +357,10 @@ def download_run(label: str, downloader, log_fn=None) -> dict:
                     print(f"  {p.gray}{g['v']}{p.reset} {p.gray}Đã tải {pct}% "
                           f"({done_mb:.1f}/{total_mb:.1f} MB){p.reset}", flush=True)
                 return
-            filled = min(16, int(16 * done / total))
-            bar = "=" * filled + (">" if filled < 16 else "") + " " * max(0, 15 - filled)
+            metrics = f" {pct}% ({done_mb:.1f}/{total_mb:.1f} MB)"
+            bar_width = max(1, min(16, width() - len(metrics) - 9))
+            filled = min(bar_width, int(bar_width * done / total))
+            bar = "=" * filled + (">" if filled < bar_width else "") + " " * max(0, bar_width - 1 - filled)
             line = (f"\r  {p.gray}{g['v']}{p.reset} {p.cyan}{frames[i[0] % len(frames)]}{p.reset} "
                     f"[{bar}] {pct}% ({done_mb:.1f}/{total_mb:.1f} MB)")
         else:

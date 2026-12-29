@@ -308,8 +308,10 @@ def test_incomplete_response_skips_key_state_and_account_rotation(catalog, tmp_p
   assert.deepEqual(calls,['account0']);assert.deepEqual(waits,[]);assert.deepEqual(locks,[]);
 
   const denied='[403]: '+JSON.stringify({error:{code:'client_not_allowed',type:'permission_error'}});
+  const spawnBlocked='[403]: '+JSON.stringify({error:{code:'subagent_disabled',message:'公益分组暂不支持多子代理并发派生（Multi-Agent Spawn）',type:'permission_error'}});
   for(const request of [json,stream]){
-    for(const event of [failure(403,denied,null),failure(403,'denied','client_not_allowed'),incomplete()]){
+    for(const event of [failure(403,denied,null),failure(403,'denied','client_not_allowed'),incomplete(),
+                        failure(403,spawnBlocked,null),failure(403,'denied','subagent_disabled')]){
       response=await run(request,[event,success()],{count:2});
       assert.equal(response.status,event.status);
       assert.deepEqual(calls,['account0']);assert.deepEqual(waits,[]);assert.deepEqual(locks,[]);

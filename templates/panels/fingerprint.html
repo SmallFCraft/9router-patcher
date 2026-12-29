@@ -1,0 +1,132 @@
+<section class="card panel tool-panel" id="fingerprint-card" aria-label="Fingerprint model">
+  <div class="fp-workbench">
+    <div class="fp-options">
+      <div class="panel-head">
+        <h2>{{ icon('fingerprint') }}Kiểm tra mô hình</h2>
+      </div>
+      <form id="fingerprint-form" autocomplete="off" method="post">
+        <div class="fp-source" role="group" aria-label="Nguồn mô hình">
+          <button type="button" id="fp-router" aria-pressed="true">Qua 9router</button>
+          <button type="button" id="fp-custom" aria-pressed="false">API tùy chỉnh</button>
+        </div>
+        <fieldset id="fp-connection" hidden disabled>
+          <label class="tool-field">Base URL hoặc endpoint
+            <input id="fp-base" type="url" required maxlength="2048" placeholder="https://api.example.com/v1" spellcheck="false" autocapitalize="off">
+          </label>
+          <label class="tool-field">API key
+            <input id="fp-key" type="password" autocomplete="off" placeholder="Nhập API key" required aria-describedby="fp-key-note">
+          </label>
+          <small id="fp-key-note">Khóa chỉ dùng cho API này và được xóa khi đổi nguồn hoặc rời trang.</small>
+        </fieldset>
+        <div class="tool-field fp-search">
+          <label for="fp-filter">Mô hình</label>
+          <div class="fp-model-row">
+            <div class="fp-input">
+              {{ icon('search') }}
+              <input type="search" role="combobox" id="fp-filter" required spellcheck="false"
+                aria-controls="fp-model" aria-expanded="false" aria-autocomplete="list"
+                placeholder="Tìm theo tên mô hình hoặc nhà cung cấp">
+            </div>
+            <button class="btn" type="button" id="fp-fetch" aria-describedby="fp-list-status">Tải danh sách</button>
+          </div>
+          <small id="fp-list-status" role="status"></small>
+          <div class="fp-menu" hidden>
+            <div id="fp-found" class="small" role="status"></div>
+            <div id="fp-model" role="listbox" aria-label="Mô hình đang bật"></div>
+          </div>
+        </div>
+        {% set protocols = [('chat','chat/completions','Chat Completions'),('responses','responses','Responses'),('messages','messages','Messages')] %}
+        <div class="fp-config">
+          <label class="tool-field">Endpoint
+            <select name="kind" aria-describedby="fp-preview">
+              <option value="auto">Tự động</option>
+              {% for value, path, label in protocols %}
+              <option value="{{ value }}" data-path="/{{ path }}" data-label="{{ label }}">{{ path }}</option>
+              {% endfor %}
+              <option id="fp-other" value="other" hidden disabled>Đường dẫn tùy chỉnh</option>
+            </select>
+          </label>
+          <label class="tool-field">Số vòng
+            <select name="rounds">
+              {% for n in range(1, fingerprint.settings.max_rounds + 1) %}<option value="{{ n }}">{{ n }}</option>{% endfor %}
+            </select>
+          </label>
+          <label class="tool-field">Ngưỡng tin cậy
+            <input type="number" name="threshold" min="0.5" max="0.99" step="0.01" required value="{{ fingerprint.settings.threshold }}" aria-describedby="fp-limit">
+          </label>
+        </div>
+        <small id="fp-limit">Ngưỡng từ 0,50 đến 0,99. Mức 0,75 tương ứng 75%.</small>
+        <fieldset id="fp-override" hidden disabled>
+          <label class="tool-field">Đường dẫn sau Base URL
+            <input id="fp-endpoint" placeholder="Ví dụ, inference/generate" maxlength="512" required spellcheck="false" autocapitalize="off" aria-describedby="fp-preview">
+          </label>
+          <label class="tool-field" hidden>Định dạng yêu cầu
+            <select id="fp-format">
+              <option value="" disabled selected>Chọn định dạng</option>
+              {% for value, path, label in protocols %}
+              <option value="{{ value }}">{{ label }}</option>
+              {% endfor %}
+            </select>
+          </label>
+        </fieldset>
+        <div id="fp-preview" role="status" hidden>
+          <code dir="ltr"></code>
+          <small></small>
+        </div>
+        <small id="fp-error" role="alert"></small>
+        <div class="toolbar tool-actions">
+          <button class="btn btn-primary" type="submit" aria-describedby="fp-cost" disabled>{{ icon('play') }}Kiểm tra</button>
+          <button class="btn" type="button" id="fp-stop" hidden disabled>{{ icon('x') }}Dừng</button>
+          <small id="fp-cost"><strong id="fp-count" aria-live="polite">3 yêu cầu mẫu</strong> <span id="fp-via">qua 9router.</span>
+            <span id="fp-fee">Có thể tính phí, kể cả khi thử lại.</span>
+          </small>
+        </div>
+        <input type="hidden" name="model">
+        <input type="hidden" name="upstream">
+        <input type="hidden" name="provider">
+      </form>
+    </div>
+  <div id="fp-stage" data-state="idle">
+    <div class="fp-portrait" aria-hidden="true">
+      <svg class="fp-dial" viewBox="0 0 200 200">
+        <circle cx="100" cy="100" r="94"/>
+        <circle cx="100" cy="100" r="84" stroke-dasharray="1 7.25"/>
+        <circle id="fp-arc" cx="100" cy="100" r="94" pathLength="100" transform="rotate(-90 100 100)"/>
+      </svg>
+      <div id="fp-bot">{{ icon('fingerprint') }}</div>
+    </div>
+    <div class="fp-reading" role="status" aria-atomic="true">
+      <h3 id="fp-state">Chưa kiểm tra</h3>
+      <strong id="fp-score"></strong>
+      <p id="fp-match">Chọn mô hình để bắt đầu.</p>
+      <p class="muted small" id="fp-context"></p>
+    </div>
+  </div>
+  </div>
+  <small id="fp-progress-note" role="status"></small>
+  <div id="fp-result" tabindex="-1"></div>
+  {% if fingerprint.bank is defined %}
+  <div id="fp-bank" data-state='{{ fingerprint.bank | tojson }}'>
+    <div class="fp-bank-data">
+      <strong>Ngân hàng tham chiếu</strong>
+      <span id="fp-bank-count" class="small"></span>
+      <div id="fp-bank-status" class="small muted" role="status"></div>
+      <div id="fp-bank-added" class="small" hidden></div>
+    </div>
+    <button type="button" class="btn btn-sm btn-ghost" id="fp-bank-rollback" hidden>Khôi phục bản trước</button>
+    <button type="button" class="btn btn-sm" id="fp-bank-check" hidden>{{ icon('refresh') }}Kiểm tra cập nhật</button>
+  </div>
+  {% endif %}
+  <div class="fp-about small">
+    {{ icon('info') }}
+    <span>So sánh câu trả lời với dữ liệu tham chiếu của Dubias (lm.ikale.io).</span>
+    <span id="fp-package">
+      {% if fingerprint.package.state == 'ready' %}
+      Bộ chấm điểm · lmfpd {{ fingerprint.package.version }}
+      {% else %}
+      Lần đầu kiểm tra sẽ tải gói lmfpd (khoảng 10 MB).
+      {% endif %}
+    </span>
+  </div>
+  <div id="fp-blocked" class="small" data-json='{{ fingerprint.blocked | tojson }}'></div>
+</section>

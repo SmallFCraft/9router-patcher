@@ -1,7 +1,6 @@
 """Web UI tests: TestClient with engine + probes + updater faked — no build, network, npm."""
 import json
 import re
-import shutil
 import sys
 import threading
 import time
@@ -14,6 +13,7 @@ sys.path.insert(0, str(ROOT))
 import pytest
 from fastapi.testclient import TestClient
 
+import app_paths
 import engine
 import main
 
@@ -229,29 +229,29 @@ def test_post_revert_group_own_origin(web):
 
 
 def test_post_revert_all_maps_to_group_none(web):
-    """UI 'Revert tất cả' posts group=all; the route translates ONLY that sentinel to
+    """UI 'Gỡ tất cả' posts group=all; the route translates ONLY that sentinel to
     revert's group=None. Empty POST still 422s — it must never wipe the build."""
     r = web["client"].post("/revert", data={"group": "all"}, headers={"Origin": OWN})
     assert r.status_code == 303
     assert web["revert"][0][1]["group"] is None
     r = web["client"].get("/")
-    assert 'value="all"' in r.text and "Revert tất cả" in r.text
+    assert 'value="all"' in r.text and "Gỡ tất cả" in r.text
 
 
 def test_toolbar_hides_revert_when_nothing_applied(web, monkeypatch):
     """Chưa apply patch nào (toàn clean): toolbar chỉ hiện Apply tất cả."""
     set_scan(monkeypatch, {p.id: "clean" for p in REAL_PATCHES})
     html = web["client"].get("/").text
-    assert "Apply tất cả" in html
-    assert "Revert tất cả" not in html
+    assert "Áp dụng tất cả" in html and 'id="apply-all-form"' in html
+    assert "Gỡ tất cả" not in html and 'id="revert-all-form"' not in html
 
 
 def test_toolbar_hides_apply_all_when_all_applied(web, monkeypatch):
     """Đã apply hết: toolbar chỉ hiện Revert tất cả."""
     set_scan(monkeypatch, {p.id: "applied" for p in REAL_PATCHES})
     html = web["client"].get("/").text
-    assert "Revert tất cả" in html
-    assert "Apply tất cả" not in html
+    assert "Gỡ tất cả" in html and 'id="revert-all-form"' in html
+    assert "Áp dụng tất cả" not in html and 'id="apply-all-form"' not in html
 
 
 def test_post_apply_all_noop_when_all_applied_409(web, monkeypatch):
@@ -292,8 +292,8 @@ def test_group_hides_apply_when_group_fully_applied(web, monkeypatch):
     set_scan(monkeypatch, {p.id: "applied" for p in REAL_PATCHES})
     html = web["client"].get("/").text
     blk = _group_block(html, "connect-timeout-180s")
-    assert "Revert" in blk
-    assert "Apply</button>" not in blk
+    assert 'action="/revert"' in blk and 'Gỡ</button>' in blk
+    assert 'action="/apply"' not in blk
 
 
 def test_group_hides_revert_when_group_fully_clean(web, monkeypatch):
@@ -301,22 +301,23 @@ def test_group_hides_revert_when_group_fully_clean(web, monkeypatch):
     set_scan(monkeypatch, {p.id: "clean" for p in REAL_PATCHES})
     html = web["client"].get("/").text
     blk = _group_block(html, "connect-timeout-180s")
-    assert "Apply</button>" in blk
-    assert "Revert</button>" not in blk
+    assert 'action="/apply"' in blk and 'Áp dụng</button>' in blk
+    assert 'action="/revert"' not in blk
 
 
 def test_group_shows_both_when_partial(web, monkeypatch):
     """partial: file này applied, file kia clean -> cả hai nút đều còn việc."""
     set_scan(monkeypatch, {p.id: "partial" for p in REAL_PATCHES})
     blk = _group_block(web["client"].get("/").text, "connect-timeout-180s")
-    assert "Apply</button>" in blk and "Revert</button>" in blk
+    assert 'action="/apply"' in blk and 'action="/revert"' in blk
+    assert 'Áp dụng</button>' in blk and 'Gỡ</button>' in blk
 
 
 def test_group_hides_both_when_dead_anchor(web, monkeypatch):
     """dead-anchor: build đổi, không apply/revert được -> cả hai nút ẩn."""
     set_scan(monkeypatch, {p.id: "dead-anchor" for p in REAL_PATCHES})
     blk = _group_block(web["client"].get("/").text, "connect-timeout-180s")
-    assert "Apply</button>" not in blk and "Revert</button>" not in blk
+    assert 'action="/apply"' not in blk and 'action="/revert"' not in blk
 
 
 def test_post_apply_all_scan_failure_falls_through_to_engine(web, monkeypatch):
@@ -825,6 +826,65 @@ def test_dashboard_runs_build_scan_once_per_page_session(web, monkeypatch):
     assert len(calls) == 1               # second render reuses the snapshot
 
 
+def test_dashboard_reuses_clean_startup_scan_only_until_mutation(web, monkeypatch, tmp_path):
+    monkeypatch.setattr(main.boot_doctor, "current_compat", lambda: {"relation": "match"})
+    monkeypatch.setattr(main.boot_doctor, "log_boot", lambda msg: None)
+    monkeypatch.setattr(main.boot_doctor, "CLEAN_SCAN", None, raising=False)
+    monkeypatch.setattr(engine, "build_dir", lambda: tmp_path)
+    calls = []
+
+    def scan(build, patches):
+        calls.append(1)
+        return [_state(p, "applied") for p in patches]
+
+    monkeypatch.setattr(engine, "scan", scan)
+    assert main.boot_doctor.check_and_apply_patches()[0]
+    assert web["client"].get("/").status_code == 200
+    assert len(calls) == 1
+    main._snap_refresh(scan=True)
+    assert len(calls) == 2
+    monkeypatch.setattr(engine, "scan", lambda *a: [_state(REAL_PATCHES[0], "clean")])
+    assert main.boot_doctor.check_and_apply_patches()[0]
+    assert main.boot_doctor.CLEAN_SCAN is None
+
+
+def test_concurrent_cold_pages_share_one_scan(web, monkeypatch):
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    def scan(build, patches):
+        calls.append(1)
+        started.set()
+        assert release.wait(5)
+        return [_state(p, "applied") for p in patches]
+
+    monkeypatch.setattr(engine, "scan", scan)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(main._render_snap)
+        assert started.wait(3)
+        second = pool.submit(main._render_snap)
+        try:
+            assert not second.done()
+        finally:
+            release.set()
+        assert first.result()["scan"]["ok"] and second.result()["scan"]["ok"]
+    assert len(calls) == 1
+
+
+def test_page_loads_never_wait_for_registry(web, monkeypatch, tmp_path):
+    monkeypatch.setattr(main.app_paths, "get_log_dir", lambda: tmp_path)
+    calls = []
+    monkeypatch.setattr(main.updater, "latest_version", lambda: calls.append(1) or "unknown")
+    for _ in range(2):
+        for url in ("/", "/update", "/logs"):
+            assert web["client"].get(url).status_code == 200
+        assert not calls
+        main._snap_refresh(versions=True)
+        assert calls == [1]
+        calls.clear()
+
+
 def test_local_version_probe_failure_is_not_pinned_and_retried(web, monkeypatch):
     """Cached failure must not pin 'unknown' for the process lifetime."""
     state = {"fail": True}
@@ -926,19 +986,21 @@ def test_inline_scripts_in_all_templates_parse(web):
 
     Regression: a mixed-quote SyntaxError in base.html killed the whole IIFE,
     silently disabling the exit button, theme toggle, copy buttons, and
-    auto-refresh on every page. Templates are HTML, so extract blocks with
-    regex — Jinja tags never appear inside our JS.
+    auto-refresh on every page. Check what browsers receive after Jinja
+    expands the shared scripts and page-specific includes.
     """
-    node = shutil.which("node")
+    node = app_paths.which_on_path("node")
     if not node:
         pytest.skip("node not on PATH")
     import re
     import subprocess
     import tempfile
-    tpl_dir = Path(__file__).resolve().parent.parent / "templates"
     inlined = 0
-    for tpl in sorted(tpl_dir.glob("*.html")):
-        blocks = re.findall(r"<script>(.*?)</script>", tpl.read_text(encoding="utf-8"), re.S)
+    for page in ("/", "/logs", "/update"):
+        response = web['client'].get(page)
+        assert response.status_code == 200
+        blocks = re.findall(r"<script>(.*?)</script>", response.text, re.S)
+        assert len(blocks) >= 4, page
         for block in blocks:
             block = block.strip()
             if not block:
@@ -951,7 +1013,7 @@ def test_inline_scripts_in_all_templates_parse(web):
                                    capture_output=True, text=True, timeout=10)
             finally:
                 Path(fh.name).unlink(missing_ok=True)
-            assert r.returncode == 0, f"{tpl.name}: {r.stderr.strip()}"
+            assert r.returncode == 0, f"{page}: {r.stderr.strip()}"
             inlined += 1
     assert inlined >= 2, f"expected at least 2 script blocks, found {inlined}"
 
@@ -1368,6 +1430,7 @@ def test_update_pinned_badge_when_npm_newer_than_target(web, monkeypatch):
     newer = f"{ma}.{mi}.{pa + 1}"
     monkeypatch.setattr(main.updater, "latest_version", lambda: newer)  # > target
     main._forget_versions()
+    main._snap_refresh(versions=True)  # registry result supplied by the background worker
     html = web["client"].get("/update").text
     assert "khớp bản chuẩn" in html
     assert "có bản mới" not in html
@@ -1486,17 +1549,20 @@ def test_model_guard_settings_roundtrip(web, monkeypatch, tmp_path):
     client = web["client"]
     headers = {"Origin": OWN}
 
-    assert client.get("/api/model-guard").json()["config"] == {
-        "mode": "balanced", "retry": True, "blocked": [], "aliases": [], "rules": {}, "normalize": NORM_ON}
+    j = client.get("/api/model-guard").json()["config"]
+    assert j == {
+        "mode": "off", "retry": True, "blocked": [], "aliases": [], "models": [], "rules": {}, "normalize": NORM_ON}
 
     assert client.post("/settings/model-guard", data={"mode": "strict"}).status_code == 403
     assert client.post("/settings/model-guard", data={"mode": "strict"},
                        headers={"Origin": EVIL}).status_code == 403
 
+    # `models`: các mẫu model đã gọi mà guard soi; trống = mọi model
     r = client.post("/settings/model-guard", data={
         "mode": "strict", "retry": "0",
         "blocked": "luna-*\n\nqwen3*\nluna-*",
         "aliases": "gpt-6.3-astra-2026",
+        "models": " gpt-6.3-astra \n\ngpt-6.3-astra",
         "rules": '{"openai-compatible-responses/gpt-6.3-astra":{"aliases":["astra-alt"],"mode":"monitor"}}',
         "norm_date": "0", "norm_prefix": "0",
     }, headers=headers)
@@ -1504,7 +1570,7 @@ def test_model_guard_settings_roundtrip(web, monkeypatch, tmp_path):
     saved = json.loads((tmp_path / "model-guard.json").read_text(encoding="utf-8"))
     assert saved == {
         "mode": "strict", "retry": False,
-        "blocked": ["luna-*", "qwen3*"], "aliases": ["gpt-6.3-astra-2026"],
+        "blocked": ["luna-*", "qwen3*"], "aliases": ["gpt-6.3-astra-2026"], "models": ["gpt-6.3-astra"],
         "rules": {"openai-compatible-responses/gpt-6.3-astra": {"mode": "monitor", "aliases": ["astra-alt"]}},
         "normalize": {"date": False, "free": True, "prefix": False},
     }
@@ -1517,6 +1583,9 @@ def test_model_guard_settings_roundtrip(web, monkeypatch, tmp_path):
     html = client.get("/").text
     assert 'id="model-guard-form"' in html
     assert "luna-*" in html and "gpt-6.3-astra-2026" in html
+    # ô phạm vi model, phản ánh đúng trạng thái đã lưu
+    box = html.split('name="models"', 1)[1].split("</textarea>", 1)[0]
+    assert box.endswith(">gpt-6.3-astra")
     # ba ô tuỳ chọn chuẩn hoá ID, phản ánh đúng trạng thái đã lưu
     assert 'name="norm_date"' in html and 'name="norm_free"' in html and 'name="norm_prefix"' in html
     date_box = html.split('name="norm_date"', 1)[1].split(">", 1)[0]
@@ -1544,7 +1613,7 @@ def test_model_guard_config_shape_is_repaired_on_read(web, monkeypatch, tmp_path
 
     path.write_text(json.dumps({"normalize": {"date": 0, "free": False}}), encoding="utf-8")
     cfg = client.get("/api/model-guard").json()["config"]
-    assert cfg["normalize"] == {"date": True, "free": False, "prefix": True} and cfg["mode"] == "balanced"
+    assert cfg["normalize"] == {"date": True, "free": False, "prefix": True} and cfg["mode"] == "off"
     assert client.get("/").status_code == 200
 
 
@@ -1577,3 +1646,562 @@ def test_model_guard_concurrent_saves_leave_one_whole_file(web, monkeypatch, tmp
     final = json.loads((tmp_path / "model-guard.json").read_text(encoding="utf-8"))
     assert final["mode"] == "monitor" and len(final["blocked"]) == 1 and final["blocked"][0] in {
         f"m{i}" for i in range(12)}
+
+
+# ---------- số phiên bản UA tự lấy từ npm (ua_versions.py) ----------
+
+def test_ua_versions_endpoints_and_card(web, monkeypatch, tmp_path):
+    """GET /api/ua-versions, công tắc auto, nút Kiểm tra ngay (registry giả) và card trên trang chủ."""
+    import app_paths
+    import ua_versions
+
+    monkeypatch.setattr(app_paths, "get_app_data_dir", lambda: tmp_path)
+    monkeypatch.setattr(ua_versions, "_STATE", {"lastTryAt": 0.0, "error": ""})
+    client, headers = web["client"], {"Origin": OWN}
+
+    j = client.get("/api/ua-versions").json()
+    assert j["ok"] is True and j["auto"] is False and j["codex"] == "" and j["cli"] == ""
+    assert j["effective"] == {"codex": ua_versions.ua_for("codex", ua_versions.FALLBACK["codex"]),
+                              "cli": ua_versions.ua_for("cli", ua_versions.FALLBACK["cli"])}
+
+    assert client.post("/api/ua-versions/auto", data={"auto": "0"}).status_code == 403
+    assert client.post("/api/ua-versions/refresh").status_code == 403
+    assert client.post("/api/ua-versions/auto", data={"auto": "0"}, headers={"Origin": EVIL}).status_code == 403
+
+    class Resp:
+        def __init__(self, package):
+            self.package = package
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self, n=-1):
+            v = "0.181.0" if self.package == "@openai/codex" else "2.1.360"
+            return json.dumps({"version": v}).encode()
+
+    monkeypatch.setattr(ua_versions, "_open_url", lambda req, timeout: Resp(
+        "@openai/codex" if "/@openai/codex/" in req.full_url else "@anthropic-ai/claude-code"))
+    assert client.post("/api/ua-versions/refresh", headers=headers).json()["auto"] is False
+    j = client.post("/api/ua-versions/auto", data={"auto": "1"}, headers=headers).json()
+    assert j["ok"] is True and j["auto"] is True
+    j = client.post("/api/ua-versions/refresh", headers=headers).json()
+    assert j["ok"] is True and j["codex"] == "0.181.0" and j["cli"] == "2.1.360"
+    assert j["effective"] == {"codex": "codex_cli_rs/0.181.0 (Windows 10.0.26300; x86_64) WindowsTerminal",
+                              "cli": "claude-cli/2.1.360 (external, cli)"}
+    saved = json.loads((tmp_path / "ua-versions.json").read_text(encoding="utf-8"))
+    assert saved["codex"] == "0.181.0" and saved["cli"] == "2.1.360" and saved["fetchedAt"]
+
+    html = client.get("/").text
+    assert 'id="ua-auto"' in html and 'id="ua-refresh"' in html
+    assert "claude-cli/2.1.360 (external, cli)" in html and "codex_cli_rs/0.181.0" in html
+
+    j = client.post("/api/ua-versions/auto", data={"auto": "0"}, headers=headers).json()
+    assert j["ok"] is True and j["auto"] is False
+    assert json.loads((tmp_path / "ua-versions.json").read_text(encoding="utf-8"))["auto"] is False
+    assert j["effective"] == {"codex": ua_versions.ua_for("codex", ua_versions.FALLBACK["codex"]),
+                              "cli": ua_versions.ua_for("cli", ua_versions.FALLBACK["cli"])}
+    assert "đang tắt" in client.get("/").text
+
+
+# ---------- fingerprint (Dubias / lm.ikale.io) ----------
+
+def _fp_jobs(monkeypatch, run=None):
+    """JOBS riêng cho test; run_job mặc định đứng yên — test tự kết thúc job nên không request nào đi ra."""
+    import fingerprint
+
+    jobs = fingerprint.Jobs(keep=4)
+    monkeypatch.setattr(fingerprint, "JOBS", jobs)
+    monkeypatch.setattr(fingerprint, "run_job", run or (lambda job: None))
+    return jobs
+
+
+def test_fingerprint_status_and_page_card(web, monkeypatch, tmp_path):
+    """The form is ready by default. Viewing it never installs or samples."""
+    import app_paths
+    import fingerprint
+
+    monkeypatch.setattr(app_paths, "get_app_data_dir", lambda: tmp_path)
+    monkeypatch.delenv("9R_FP_ON", raising=False)
+    monkeypatch.setattr(fingerprint, "install_package", boom)
+    monkeypatch.setattr(fingerprint, "router_get", boom)
+    client = web["client"]
+    j = client.get("/api/fingerprint").json()
+    assert j["ok"] is True and j["enabled"] is True and j["blocked"] == []
+    assert j["package"]["state"] == "missing" and j["package"]["version"] == fingerprint.PACKAGE_VERSION
+    assert j["settings"]["threshold"] == 0.75 and 1 <= j["settings"]["max_rounds"] <= 10
+    html = client.get("/").text
+    assert 'id="fingerprint-card"' in html and 'id="fingerprint-form"' in html and 'id="fp-model"' in html
+    assert "lm.ikale.io" in html and "/api/fingerprint/run" in html
+
+    assert "9R_FP_ON" not in html and "9R_FP_OFF" not in html
+    assert not (tmp_path / "fingerprint").exists()
+
+
+@pytest.mark.parametrize("base,endpoint,kind,expected,models,protocol", [
+    ("/v1", "chat/completions", "auto", "/v1/chat/completions", "/v1/models", "chat"),
+    ("/v1/", "/chat/completions", "chat", "/v1/chat/completions", "/v1/models", "chat"),
+    ("", "", "auto", "/v1/chat/completions", "/v1/models", "chat"),
+    ("/proxy/v1", "/v1/responses", "responses", "/proxy/v1/responses", "/proxy/v1/models", "responses"),
+    ("/proxy/v1/messages/", "", "auto", "/proxy/v1/messages", "/proxy/v1/models", "messages"),
+    ("/compat/v2/responses", "/v1/responses", "responses", "/compat/v2/responses", "/compat/v2/models", "responses"),
+    ("/v1", "messages", "auto", "/v1/messages", "/v1/models", "messages"),
+    ("/v1/chat/completions", "/v1/messages", "messages", "/v1/messages", "/v1/models", "messages"),
+    ("/v1", "custom/generate", "messages", "/v1/custom/generate", "/v1/models", "messages"),
+    ("/v1", "/v1/custom/generate", "chat", "/v1/custom/generate", "/v1/models", "chat"),
+    ("/proxy/v1", "/v1/custom/generate", "chat", "/proxy/v1/custom/generate", "/proxy/v1/models", "chat"),
+])
+def test_fp_custom_endpoints(web, monkeypatch, base, endpoint, kind, expected, models, protocol, tmp_path):
+    import io
+    import fingerprint as fp
+    import ua_versions
+
+    monkeypatch.setattr(app_paths, "get_app_data_dir", lambda: tmp_path)
+    for name in ("9R_FP_CLIENT_UA", "9R_UA_CLI", "9R_UA_CODEX", "9R_UA_AUTO", "9R_UA_OFF", "9R_UA_SKIP", "9R_UA_MAP"):
+        monkeypatch.delenv(name, raising=False)
+    ua_versions.path().write_text(json.dumps({"auto": True, "cli": "2.2.0", "codex": "0.211.0"}))
+    ua = ua_versions.status()["effective"]["cli" if protocol == "messages" else "codex"]
+    jobs = _fp_jobs(monkeypatch)
+    sent = []
+
+    class Connection:
+        sock = SimpleNamespace(settimeout=lambda _: None)
+        def request(self, method, path, headers, body=None):
+            sent.append((method, path, 'x-api-key' in headers, 'Authorization' in headers, headers.get("User-Agent")))
+        def getresponse(self):
+            response = io.BytesIO(b'{"data":[]}')
+            response.status = 200
+            response.headers = {"Content-Type": "application/json"}
+            return response
+        def close(self):
+            pass
+
+    monkeypatch.setattr(fp.socket, "getaddrinfo", lambda *a, **kw: [(None, None, None, None, ("93.184.216.34", 443))])
+    monkeypatch.setattr(fp, "_custom_connection", lambda *_: Connection())
+    monkeypatch.setattr(fp, "select", SimpleNamespace(select=lambda *args: ([1], [], [])))
+    host = "https://api.example.org"
+    form = dict(mode="custom", base_url=host + base, api_key="fixture", endpoint=endpoint, kind=kind, model="demo")
+    for path in ("custom/models", "run"):
+        response = web["client"].post("/api/fingerprint/" + path, data=form, headers={"Origin": OWN})
+        assert response.status_code == 200 and response.json()["ok"]
+        assert "fixture" not in response.text
+    job = jobs.current()
+    assert job.kind == protocol
+    fp.collect(job.base, job.kind, "demo", "prompt", 1, fp.Sample(), job.api_key,
+               timeout_ms=5000, total_ms=10000, max_chars=100, custom=True)
+    auth = (protocol == "messages", protocol != "messages")
+    assert sent == [("GET", models, *auth, ua), ("POST", expected, *auth, ua)]
+
+
+@pytest.mark.parametrize("action", ["custom/models", "run", "retry"])
+def test_fp_connection_rejects_invalid_keys_before_lookup(web, monkeypatch, action):
+    import fingerprint
+    jobs = _fp_jobs(monkeypatch)
+    monkeypatch.setattr(fingerprint.socket, "getaddrinfo", lambda *a, **kw: pytest.fail("unexpected DNS"))
+    monkeypatch.setattr(main, "_router_token", lambda: pytest.fail("unexpected router credentials"))
+    data = dict(base_url="https://api.example.org", mode="custom", model="demo", id="j", round="0", sample="1")
+    for key in ("   ", "bad\x7f", "bad\rkey"):
+        response = web["client"].post("/api/fingerprint/" + action, headers={"Origin": OWN},
+                                      data={**data, "api_key": key})
+        assert response.status_code == 400 and not response.json()["ok"]
+    if action != "custom/models":
+        response = web["client"].post("/api/fingerprint/" + action, headers={"Origin": OWN},
+                                      data={**data, "mode": "router"})
+        assert response.status_code == 400
+    assert jobs.last() is None
+
+
+def test_fingerprint_run_validates_and_keeps_one_live_job(web, monkeypatch, tmp_path):
+    import app_paths
+
+    monkeypatch.delenv("9R_FP_ON", raising=False)
+    monkeypatch.setattr(app_paths, "get_app_data_dir", lambda: tmp_path)
+    monkeypatch.setattr(main, "_router_token", lambda: "tok-s3cret")
+    jobs = _fp_jobs(monkeypatch)
+    client, headers, body = web["client"], {"Origin": OWN}, {"model": "omniai/gpt-6.3-astra"}
+
+    assert client.post("/api/fingerprint/run", data=body).status_code == 403
+    assert client.post("/api/fingerprint/run", data=body, headers={"Origin": EVIL}).status_code == 403
+    assert client.get("/api/fingerprint/job").status_code == 404
+    for data in ({"model": "  "}, {"model": "a b"}, {"model": "m", "kind": "grpc"},
+                 {"model": "m", "rounds": "0"}, {"model": "m", "rounds": "x"},
+                 {"model": "m", "threshold": "0.1"}, {"model": "m", "threshold": "z"}):
+        r = client.post("/api/fingerprint/run", data=data, headers=headers)
+        assert r.status_code == 400 and r.json()["ok"] is False, data
+    assert jobs.current() is None and jobs.last() is None
+
+    r = client.post("/api/fingerprint/run", data={"model": "omniai/gpt-6.3-astra", "provider": "p-1", "rounds": "2",
+                                                  "threshold": "0.9"}, headers=headers)
+    assert r.status_code == 200 and r.json()["ok"] is True
+    job = r.json()["job"]
+    assert job["state"] == "starting" and job["threshold"] == 0.9 and len(job["rounds"]) == 2
+    assert job["target"] == {"model": "omniai/gpt-6.3-astra", "upstream": "gpt-6.3-astra",
+                             "provider": "p-1", "kind": "auto"}          # upstream = phần sau dấu "/"
+    assert "tok-s3cret" not in json.dumps(job)
+
+    # đang có lượt chạy: lượt khác bị từ chối — số request lên provider không bao giờ nhân lên
+    r = client.post("/api/fingerprint/run", data=body, headers=headers)
+    assert r.status_code == 409 and "đang có" in r.json()["error"]
+    assert client.get("/api/fingerprint/job", params={"id": job["id"]}).json()["job"]["id"] == job["id"]
+    assert client.get("/api/fingerprint/job").json()["job"]["id"] == job["id"]      # không id: lượt gần nhất
+    assert client.get("/api/fingerprint/job", params={"id": "nope"}).status_code == 404
+
+    assert client.post("/api/fingerprint/stop").status_code == 403
+    assert client.post("/api/fingerprint/stop", headers={"Origin": EVIL}).status_code == 403
+    assert client.post("/api/fingerprint/stop", headers=headers).json() == {"ok": True, "stopped": True}
+    assert jobs.get(job["id"]).cancel.event.is_set()
+    jobs.get(job["id"]).finished = time.time()
+    assert client.post("/api/fingerprint/stop", headers=headers).json() == {"ok": True, "stopped": False}
+
+    current = client.post("/api/fingerprint/run", data=body, headers=headers).json()["job"]
+    stale = client.post("/api/fingerprint/stop", data={"id": job["id"]}, headers=headers)
+    assert stale.json() == {"ok": True, "stopped": False}
+    assert not jobs.current().cancel.event.is_set()
+    stop = client.post("/api/fingerprint/stop", data={"id": current["id"]}, headers=headers)
+    assert stop.json() == {"ok": True, "stopped": True}
+    assert jobs.current().cancel.event.is_set()
+
+    monkeypatch.setattr(main, "_router_token", lambda: None)
+    r = client.post("/api/fingerprint/run", data=body, headers=headers)
+    assert r.status_code == 409 and "token" in r.json()["error"]
+
+
+def test_fingerprint_retry(web, monkeypatch):
+    import fingerprint
+
+    calls, token = [], object()
+
+    def retry(**kwargs):
+        if kwargs["jid"] == "stale":
+            raise fingerprint.FingerprintError("Lượt đã cũ.")
+        calls.append(kwargs)
+        return SimpleNamespace(snapshot=lambda: {"id": "next"})
+
+    monkeypatch.setattr(fingerprint, "JOBS", SimpleNamespace(retry=retry))
+    monkeypatch.setattr(main, "_router_token", lambda: token)
+    client, url, headers = web["client"], "/api/fingerprint/retry", {"Origin": OWN}
+    body = {"id": "last", "round": "0"}
+    assert client.post(url, data=body).status_code == 403
+    assert client.post(url, data=body, headers={"Origin": EVIL}).status_code == 403
+    for invalid in ({"id": " "}, {"round": ""}, {"round": "-1"}, {"round": "1.0"}, {"sample": ""},
+                    {"sample": "-1"}, {"sample": "3"}, {"sample": "x"}, {"sample": ["0", "1"]},
+                    {"language": "vi"}):
+        response = client.post(url, headers=headers, data={**body, **invalid})
+        assert response.status_code == 400 and not response.json()["ok"], invalid
+    assert not calls
+    for extra, index, language in (({}, None, ""), ({"sample": "0"}, 0, ""),
+                                   ({"sample": "2", "language": "vi"}, 2, "vi")):
+        response = client.post(url, headers=headers, data={**body, **extra})
+        assert response.json() == {"ok": True, "job": {"id": "next"}}
+        assert calls.pop() == dict(jid="last", round_index=0, sample_index=index, language=language, token=token)
+    response = client.post(url, headers=headers, data={**body, "id": "stale"})
+    assert response.status_code == 409 and response.json()["error"] == "Lượt đã cũ."
+    monkeypatch.setattr(main, "_router_token", lambda: None)
+    assert client.post(url, headers=headers, data=body).status_code == 409
+    assert not calls
+
+
+def test_fingerprint_custom_retry_checks_destination_without_router(web, monkeypatch):
+    import fingerprint
+    client, url, headers = web["client"], "/api/fingerprint/retry", {"Origin": OWN}
+    calls = []
+    def retry(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(snapshot=lambda: {"id": "next"})
+
+    monkeypatch.setattr(fingerprint, "JOBS", SimpleNamespace(retry=retry))
+    monkeypatch.setattr(main, "_router_token", lambda: pytest.fail("custom used router"))
+    monkeypatch.setattr(fingerprint.socket, "getaddrinfo", lambda *a, **kw: [
+        (None, None, None, None, ("93.184.216.34", 443))])
+    body = dict(id="last", mode="custom", round="0", sample="1", language="vi",
+                base_url="https://api.example.com/v1", endpoint="messages", kind="auto", api_key="fixture")
+    assert client.post(url, data=body).status_code == 403
+    for bad in ({"base_url":"http://example.com"}, {"endpoint":"//other"}, {"api_key":""},
+                {"kind":"unknown"}, {"sample":None, "language":""}, {"mode":"router"}):
+        payload = {k:v for k,v in {**body, **bad}.items() if v is not None}
+        assert client.post(url, headers=headers, data=payload).status_code == 400
+    assert not calls
+    result = client.post(url, headers=headers, data=body)
+    assert result.json() == {"ok":True,"job":{"id":"next"}}
+    assert calls == [dict(jid="last", round_index=0, sample_index=1, language="vi", token=None,
+                          api_key="fixture", destination="https://api.example.com/v1/messages", kind="messages")]
+    whole = {**body, "whole":"1", "language":""}
+    assert client.post(url, headers=headers, data=whole).status_code == 400
+    del whole["sample"]
+    assert client.post(url, headers=headers, data=whole).json()["ok"]
+    assert calls[1] == {**calls[0], "sample_index":None, "language":""}
+
+
+def test_fingerprint_run_reports_a_failed_job_without_the_key(web, monkeypatch, tmp_path):
+    """Lỗi của luồng nền hiện nguyên văn ở /api/fingerprint/job, key đã bị lọc."""
+    import app_paths
+    import fingerprint
+
+    monkeypatch.setattr(app_paths, "get_app_data_dir", lambda: tmp_path)
+    monkeypatch.setattr(main, "_router_token", lambda: "tok-s3cret")
+
+    def fail(job):
+        job.state = "failed"
+        job.error = fingerprint.clean(f"provider từ chối: Bearer {job.token} sk-live-ABC", job.token)
+        job.finished = time.time()
+
+    _fp_jobs(monkeypatch, fail)
+    for _ in range(100):                      # đợi luồng nền chạy xong
+        r = web["client"].post("/api/fingerprint/run", data={"model": "omniai/gpt-6.3-astra"},
+                               headers={"Origin": OWN})
+        if r.json()["job"]["finished"] is not None:
+            break
+        time.sleep(0.05)
+    assert r.status_code == 200
+    job = r.json()["job"]
+    assert job["state"] == "failed" and job["error"] == "provider từ chối: Bearer [key] sk-live-ABC"
+
+
+def test_fingerprint_block_writes_a_marked_guard_rule_and_unblock_removes_only_that(web, monkeypatch, tmp_path):
+    """Nút chặn ghi rule blocked ["*"] có dấu fingerprint; gỡ chỉ đụng rule do fingerprint ghi."""
+    import app_paths
+
+    monkeypatch.setattr(app_paths, "get_app_data_dir", lambda: tmp_path)
+    client, headers = web["client"], {"Origin": OWN}
+    path = tmp_path / "model-guard.json"
+    path.write_text(json.dumps({
+        "mode": "balanced", "retry": True, "blocked": ["*luna*"], "aliases": [],
+        "rules": {"p-keep/m": {"aliases": ["x"]},
+                  "p-hand/m": {"blocked": ["*"], "note": "viết tay"},
+                  "p-1/gpt-6.3-astra": {"mode": "monitor"}},
+        "normalize": NORM_ON}), encoding="utf-8")
+    body = {"provider": "p-1", "model": "gpt-6.3-astra", "note": "khớp gpt-6-luna 99.9%"}
+
+    assert client.post("/api/fingerprint/block", data=body).status_code == 403
+    assert client.post("/api/fingerprint/block", data=body, headers={"Origin": EVIL}).status_code == 403
+    assert client.post("/api/fingerprint/block", data={**body, "provider": "a b"}, headers=headers).status_code == 400
+    assert client.post("/api/fingerprint/block", data={**body, "model": ""}, headers=headers).status_code == 400
+
+    r = client.post("/api/fingerprint/block", data=body, headers=headers)
+    assert r.status_code == 200 and r.json()["key"] == "p-1/gpt-6.3-astra"
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["mode"] == "balanced" and saved["blocked"] == ["*luna*"]      # phần khác của file nguyên vẹn
+    assert saved["rules"]["p-keep/m"] == {"aliases": ["x"]} and saved["rules"]["p-hand/m"]["note"] == "viết tay"
+    # rule có sẵn: giữ phần viết tay, thêm chặn + dấu
+    assert saved["rules"]["p-1/gpt-6.3-astra"] == {"mode": "monitor", "blocked": ["*"],
+                                                   "note": "fingerprint: khớp gpt-6-luna 99.9%",
+                                                   "fingerprint_previous": {}}
+    listed = [{"key": "p-1/gpt-6.3-astra", "provider": "p-1", "model": "gpt-6.3-astra",
+               "note": "khớp gpt-6-luna 99.9%", "mode": "monitor"}]
+    assert r.json()["blocked"] == listed                                   # rule viết tay không lẫn vào
+    assert client.get("/api/fingerprint").json()["blocked"] == listed
+    html = client.get("/").text
+    card = html.split('id="fp-blocked"', 1)[1]
+    assert "p-1/gpt-6.3-astra" in card and "p-hand/m" not in card
+    # JSON nằm trong thuộc tính: nháy kép bọc ngoài bị cắt cụt ở dấu " đầu tiên (bắt bằng trình duyệt thật
+    # 2026-12-26 — danh sách mất sau khi auto-refresh); phải nguyên vẹn từ '[' tới ']'
+    tag = card.split(">", 1)[0]
+    assert tag.startswith(' class="small" data-json=\'[{"key": "p-1/gpt-6.3-astra"') and tag.rstrip().endswith("}]'")
+
+    # gỡ: rule có phần viết tay giữ lại phần đó
+    r = client.post("/api/fingerprint/unblock", data={"provider": "p-1", "model": "gpt-6.3-astra"}, headers=headers)
+    assert r.status_code == 200 and r.json()["blocked"] == []
+    assert json.loads(path.read_text(encoding="utf-8"))["rules"]["p-1/gpt-6.3-astra"] == {"mode": "monitor"}
+    # rule chỉ do fingerprint ghi thì xoá hẳn
+    assert client.post("/api/fingerprint/block", data={"provider": "p-2", "model": "m2"},
+                       headers=headers).status_code == 200
+    assert client.get("/api/model-guard").json()["config"]["rules"]["p-2/m2"] == {"blocked": ["*"], "note": "fingerprint:", "fingerprint_previous": {}}
+    assert client.post("/api/fingerprint/unblock", data={"provider": "p-2", "model": "m2"},
+                       headers=headers).status_code == 200
+    assert "p-2/m2" not in json.loads(path.read_text(encoding="utf-8"))["rules"]
+
+    # rule không phải của fingerprint: từ chối, không đụng
+    assert client.post("/api/fingerprint/unblock").status_code == 403
+    for key in ("p-hand/m", "p-keep/m"):
+        provider, model = key.split("/")
+        r = client.post("/api/fingerprint/unblock", data={"provider": provider, "model": model}, headers=headers)
+        assert r.status_code == 409, key
+    rules = json.loads(path.read_text(encoding="utf-8"))["rules"]
+    assert rules["p-hand/m"] == {"blocked": ["*"], "note": "viết tay"} and rules["p-keep/m"] == {"aliases": ["x"]}
+
+
+def test_fingerprint_note_survives_the_model_guard_form(web, monkeypatch, tmp_path):
+    """Lưu form Model Guard sau khi fingerprint đã chặn: dấu fingerprint không bị rơi, nút Gỡ còn nhận ra."""
+    import app_paths
+
+    monkeypatch.setattr(app_paths, "get_app_data_dir", lambda: tmp_path)
+    client, headers = web["client"], {"Origin": OWN}
+    assert client.post("/api/fingerprint/block", data={"provider": "p-1", "model": "gpt-6.3-astra"},
+                       headers=headers).status_code == 200
+    rules = client.get("/api/model-guard").json()["config"]["rules"]
+    r = client.post("/settings/model-guard", data={"mode": "strict", "rules": json.dumps(rules)}, headers=headers)
+    assert r.status_code == 200
+    assert client.get("/api/fingerprint").json()["blocked"][0]["key"] == "p-1/gpt-6.3-astra"
+
+
+def test_fingerprint_block_widens_the_guard_scope_to_the_blocked_model(web, monkeypatch, tmp_path):
+    """Guard chỉ soi các model trong `models`: chặn một cặp provider/model từ card fingerprint phải đưa
+    model đó vào danh sách, nếu không rule vừa ghi không có tác dụng. Danh sách trống = mọi model: không đổi."""
+    import app_paths
+
+    monkeypatch.setattr(app_paths, "get_app_data_dir", lambda: tmp_path)
+    client, headers = web["client"], {"Origin": OWN}
+    assert client.post("/api/fingerprint/block", data={"provider": "p-1", "model": "gpt-6.3-astra"},
+                       headers=headers).status_code == 200
+    assert client.get("/api/model-guard").json()["config"]["models"] == []
+
+    assert client.post("/settings/model-guard", data={"mode": "balanced", "models": "gpt-6.3-astra"},
+                       headers=headers).status_code == 200
+    assert client.post("/api/fingerprint/block", data={"provider": "p-2", "model": "kimi-k3.2"},
+                       headers=headers).status_code == 200
+    cfg = client.get("/api/model-guard").json()["config"]
+    assert cfg["models"] == ["gpt-6.3-astra", "kimi-k3.2"]
+    assert cfg["rules"]["p-2/kimi-k3.2"] == {"blocked": ["*"], "note": "fingerprint:", "fingerprint_previous": {}}
+    # model đã có trong danh sách: không thêm lần hai
+    assert client.post("/api/fingerprint/block", data={"provider": "p-3", "model": "gpt-6.3-astra"},
+                       headers=headers).status_code == 200
+    assert client.get("/api/model-guard").json()["config"]["models"] == ["gpt-6.3-astra", "kimi-k3.2"]
+
+
+def test_fingerprint_models_need_the_router(web, monkeypatch):
+    import fingerprint
+
+    r = web["client"].get("/api/fingerprint/models")
+    assert r.status_code == 502 and r.json()["ok"] is False
+
+    table = {
+        "/api/providers": {"connections": [{"provider": "n-1"}, {"provider": "builtin"}]},
+        "/api/models/disabled": {"disabled": {}},
+        "/api/provider-nodes": {"nodes": [{"id": "n-1", "name": "OmniAI", "prefix": "omniai", "type": "openai-compatible",
+                                           "apiType": "responses"}]},
+        "/api/models": {"models": [
+            {"alias": "a", "model": "gpt-6.3-astra", "name": "x", "provider": "n-1", "fullModel": "n-1/gpt-6.3-astra"},
+            {"model": "no-provider", "provider": ""},
+            {"model": 3, "provider": "n-1"},
+            {"model": "gpt-6.3-astra", "provider": "builtin", "fullModel": "alias/gpt-6.3-astra"},
+        ]},
+    }
+    seen = []
+    monkeypatch.setattr(fingerprint, "router_get",
+                        lambda base, path, token, timeout=5.0: seen.append((base, token)) or table[path])
+    monkeypatch.setattr(main, "_router_token", lambda: "tok-s3cret")
+    r = web["client"].get("/api/fingerprint/models")
+    assert r.status_code == 200 and r.json()["models"] == [
+        {"full": "omniai/gpt-6.3-astra", "upstream": "gpt-6.3-astra", "provider": "n-1", "node": "OmniAI", "kind": "responses"},
+        {"full": "alias/gpt-6.3-astra", "upstream": "gpt-6.3-astra", "provider": "", "node": "builtin", "kind": "chat"},
+    ]
+    assert seen == [(f"http://{main.HOST}:{main.ROUTER_PORT}", "tok-s3cret")] * 4
+
+@pytest.mark.parametrize("previous", [{"mode": "monitor", "blocked": ["manual-*"], "note": "manual note", "aliases": ["same"]}, {"note": "manual note"}, {"blocked": ["*"]}, {}])
+def test_fingerprint_unblock_restores_prior_fields_after_repeated_block_and_reload(web, monkeypatch, tmp_path, previous):
+    import app_paths
+
+    monkeypatch.setattr(app_paths, "get_app_data_dir", lambda: tmp_path)
+    path = tmp_path / "model-guard.json"
+    path.write_text(json.dumps({"mode": "balanced", "rules": {"p/m": previous}}), encoding="utf-8")
+    client, headers = web["client"], {"Origin": OWN}
+    for note in ("first result", "second result"):
+        assert client.post("/api/fingerprint/block", data={"provider": "p", "model": "m", "note": note}, headers=headers).status_code == 200
+        rules = client.get("/api/model-guard").json()["config"]["rules"]
+        assert client.post("/settings/model-guard", data={"mode": "balanced", "rules": json.dumps(rules)}, headers=headers).status_code == 200
+    assert client.post("/api/fingerprint/unblock", data={"provider": "p", "model": "m"}, headers=headers).status_code == 200
+    rules = json.loads(path.read_text(encoding="utf-8"))["rules"]
+    assert rules == ({"p/m": previous} if previous else {})
+
+
+def test_fingerprint_concurrent_block_and_unblock_keep_both_updates(web, monkeypatch, tmp_path):
+    import app_paths
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setattr(app_paths, "get_app_data_dir", lambda: tmp_path)
+    assert main.fingerprint_block(provider="old", model="m", note="").status_code == 200
+    original_config = main._model_guard_config
+    first_read = threading.Event()
+    second_lock_attempt = threading.Event()
+    first_thread = []
+    lock = threading.RLock()
+
+    class ObservedLock:
+        def __enter__(self):
+            if first_thread and threading.get_ident() != first_thread[0]:
+                second_lock_attempt.set()
+            lock.acquire()
+
+        def __exit__(self, *args):
+            lock.release()
+
+    def paused_config():
+        config = original_config()
+        if not first_read.is_set():
+            first_thread.append(threading.get_ident())
+            first_read.set()
+            assert second_lock_attempt.wait(5), "second update did not reach lock"
+        return config
+
+    monkeypatch.setattr(main, "_MODEL_GUARD_LOCK", ObservedLock())
+    monkeypatch.setattr(main, "_model_guard_config", paused_config)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        blocked = pool.submit(main.fingerprint_block, provider="new", model="m", note="")
+        assert first_read.wait(5)
+        unblocked = pool.submit(main.fingerprint_unblock, provider="old", model="m")
+        assert blocked.result(timeout=5).status_code == 200
+        assert unblocked.result(timeout=5).status_code == 200
+    rules = original_config()["rules"]
+    assert "old/m" not in rules
+    assert rules["new/m"]["blocked"] == ["*"]
+
+
+@pytest.mark.parametrize("global_mode,rule_mode,model,effective", [("off", "strict", "m", "off"), ("balanced", "monitor", "m", "monitor"), ("strict", None, "m", "strict"), ("strict", None, "auto", "monitor")])
+def test_fingerprint_block_reports_effective_guard_mode(web, monkeypatch, tmp_path, global_mode, rule_mode, model, effective):
+    import app_paths
+
+    monkeypatch.setattr(app_paths, "get_app_data_dir", lambda: tmp_path)
+    (tmp_path / "model-guard.json").write_text(json.dumps({"mode": global_mode, "rules": {f"p/{model}": {"mode": rule_mode}}}), encoding="utf-8")
+    response = web["client"].post("/api/fingerprint/block", data={"provider": "p", "model": model}, headers={"Origin": OWN})
+    assert response.json()["mode"] == effective
+    assert response.json()["blocked"][0]["mode"] == effective
+    assert web["client"].get("/api/fingerprint").json()["blocked"][0]["mode"] == effective
+
+
+@pytest.mark.parametrize("contents", [None, "not json"])
+def test_model_guard_missing_or_invalid_reads_return_isolated_defaults(web, monkeypatch, tmp_path, contents):
+    path = tmp_path / "model-guard.json"
+    monkeypatch.setattr(main, "_model_guard_path", lambda: path)
+    if contents is not None:
+        path.write_text(contents, encoding="utf-8")
+    baseline = json.loads(json.dumps(main._MODEL_GUARD_DEFAULT))
+    monkeypatch.setattr(main, "_MODEL_GUARD_DEFAULT", json.loads(json.dumps(baseline)))
+    first = main._model_guard_config()
+    first["rules"]["temp/temp"] = {"blocked": ["*"]}
+    first["models"].append("temp")
+    first["normalize"]["date"] = False
+    assert main._model_guard_config() == baseline
+
+
+def test_fingerprint_failed_block_write_leaves_no_phantom_rule(web, monkeypatch, tmp_path):
+    path = tmp_path / "missing-parent" / "model-guard.json"
+    monkeypatch.setattr(main, "_model_guard_path", lambda: path)
+    baseline = json.loads(json.dumps(main._MODEL_GUARD_DEFAULT))
+    monkeypatch.setattr(main, "_MODEL_GUARD_DEFAULT", json.loads(json.dumps(baseline)))
+    assert main._fingerprint_blocked() == []
+    response = main.fingerprint_block(provider="temp", model="temp", note="")
+    assert response.status_code == 500
+    assert not path.exists()
+    assert main._fingerprint_blocked() == []
+    assert main._model_guard_config() == baseline
+
+
+def test_guard_save_reports_block_modes_and_preserves_full_pair(web, monkeypatch, tmp_path):
+    monkeypatch.setattr(app_paths, "get_app_data_dir", lambda: tmp_path)
+    client, headers = web["client"], {"Origin": OWN}
+    pair = {"provider": "p" * 64, "model": "vendor/" + "m" * 145}
+    key = f"{pair['provider']}/{pair['model']}"
+    manual = {"blocked": ["previous-*"], "note": "prior rule"}
+    path = tmp_path / "model-guard.json"
+    path.write_text(json.dumps({"mode": "off", "rules": {key: manual}}), encoding="utf-8")
+    result = client.post("/api/fingerprint/block", data=pair, headers=headers).json()
+    assert result["blocked"][0] == {**pair, "key": key, "mode": "off", "note": ""}
+    cfg = client.get("/api/model-guard").json()["config"]
+    response = client.post("/settings/model-guard", headers=headers,
+                           data={"mode": "strict", "rules": json.dumps(cfg["rules"])})
+    assert response.json()["blocked"] == [{**pair, "key": key, "mode": "strict", "note": ""}]
+    assert client.post("/api/fingerprint/unblock", data=pair, headers=headers).status_code == 200
+    assert json.loads(path.read_text(encoding="utf-8"))["rules"] == {key: manual}

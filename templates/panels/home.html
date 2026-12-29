@@ -1,0 +1,151 @@
+{# The probe counts activeRequests, including requests that are making progress. #}
+{% set trouble = router.up and router.hung is number and router.hung > 0 %}
+{% set pending = patch_count - counts.applied %}
+{% set parts = [
+  ('R', 'Router', 'Mở nhật ký router'),
+  ('H', 'Headroom', 'Điều khiển Headroom'),
+  ('P', 'Bản vá', 'Mở bảng chip bản vá'),
+] %}
+<div class="statgrid">
+  <article class="hero{{ ' stopped' if not router.up else ' trouble' if trouble }}" data-service="router"
+           data-up="{{ 1 if router.up else 0 }}" data-trouble="{{ 1 if trouble else 0 }}">
+    <div class="device-field" data-mode="case" data-view="flow" data-traffic-state="idle">
+      {% include 'panels/circuit.svg' %}
+      <div id="product" aria-label="Mô hình 9router"></div>
+      <svg id="guides" aria-hidden="true"></svg>
+      <div id="pins" aria-label="Điểm tương tác trên bo mạch" hidden>
+        {% for code, name, hint in parts %}
+          <button type="button" class="pin" data-part="{{ loop.index0 }}" tabindex="-1" aria-label="{{ hint }}">{{ code }}</button>
+        {% endfor %}
+      </div>
+      <div class="model-nav device-modes" role="group" aria-label="Chế độ hiển thị">
+        <button type="button" data-device-view="flow" aria-pressed="true">{{ icon('activity') }}Luồng</button>
+        <button type="button" data-device-view="model" aria-pressed="false">{{ icon('box') }}Thiết bị</button>
+      </div>
+      {% include 'panels/traffic.html' %}
+      <div class="model-nav model-poses" aria-label="Góc nhìn 3D" hidden>
+        <button type="button" data-pose="case" aria-pressed="true">{{ icon('box') }}Nguyên khối</button>
+        <button type="button" data-pose="layers" aria-pressed="false">{{ icon('layers') }}Tách lớp</button>
+        <button type="button" data-pose="board" aria-pressed="false">{{ icon('chip') }}Bo mạch</button>
+      </div>
+      <div class="camtools">
+        <button type="button" class="iconbtn" id="plus" title="Phóng to" aria-label="Phóng to">{{ icon('plus') }}</button>
+        <button type="button" class="iconbtn" id="minus" title="Thu nhỏ" aria-label="Thu nhỏ">{{ icon('minus') }}</button>
+        <button type="button" class="iconbtn" id="resetModel" title="Đặt lại góc nhìn 3D" aria-label="Đặt lại góc nhìn 3D">{{ icon('orbit') }}</button>
+      </div>
+      <div id="renderHint">{{ icon('orbit') }} Kéo để xoay</div>
+    </div>
+    <div class="hero-body">
+      <div class="hero-heading" role="status">
+        <span class="live-dot"></span>
+        <h2 id="liveTitle" data-updown>{{ '9router đã dừng' if not router.up else '9router đang xử lý' if trouble else '9router đang chạy' }}</h2>
+      </div>
+      <div class="endpoint">
+        {% if local_version and local_version != 'unknown' %}<span id="version">v{{ local_version }}</span><i></i>{% endif %}
+        <span class="mono">127.0.0.1:20128</span>{{ copy_btn('127.0.0.1:20128', 'Sao chép địa chỉ') }}
+      </div>
+      <div id="indicators" aria-label="Các linh kiện">
+        {% for code, name, hint in parts %}
+          <button type="button" class="partRow" data-part="{{ loop.index0 }}" title="{{ hint }}">
+            <span class="codeLamp">{{ code }}</span><span>{{ name }}</span>
+            <span class="partStatus"><i></i><span></span></span>{{ icon('right') }}
+          </button>
+        {% endfor %}
+      </div>
+      <div class="commands">
+        <button type="button" class="btn graphite" id="services" aria-haspopup="dialog">{{ icon('sliders') }}Điều khiển{{ icon('down') }}</button>
+        <a class="btn" href="/logs#router">{{ icon('terminal') }}Nhật ký router</a>
+      </div>
+    </div>
+  </article>
+  {% include 'panels/services.html' %}
+  <div class="overview-grid">
+    <section class="panel patches-panel" id="summary" aria-label="Trạng thái bản vá" data-pending="{{ pending }}" data-total="{{ patch_count }}" data-errors="{{ counts['dead-anchor'] }}" data-scan-error="{{ 1 if error else 0 }}" data-incompatible="{{ 1 if incompatible else 0 }}" data-scan-epoch="{{ now_epoch }}">
+      <div class="panel-head"><h2>{{ icon('layers') }}Trạng thái bản vá</h2><a class="link" href="#patches/all">Xem tất cả {{ icon('arrow') }}</a></div>
+      {% if patch_count and not error %}
+        {% set percentage = counts.applied * 100 / patch_count %}
+        <div class="numbers">
+          <b>{{ counts.applied }}</b><span class="total">/ {{ patch_count }}</span><span class="quiet">đã áp dụng</span>
+          <span class="percent">{{ ('%.1f' | format(percentage)).removesuffix('.0') | replace('.', ',') }}%</span>
+        </div>
+        <div class="meter" aria-hidden="true" style="--done: {{ percentage }}%; --broken: {{ 100 - counts['dead-anchor'] * 100 / patch_count }}%"></div>
+        {% if pending %}
+          <div class="needs">
+            <h3>{{ 'Cần xử lý' if dead or counts.partial or incompatible else 'Chờ áp dụng' }} <span class="count">{{ pending }}</span></h3>
+            {% if dead %}<a class="link" href="#patches/errors">Xem lỗi {{ icon('arrow') }}</a>
+            {% elif incompatible %}<a class="link" href="/update">Kiểm tra phiên bản {{ icon('arrow') }}</a>
+            {% else %}<button type="submit" form="apply-all-form" class="btn btn-primary">{{ icon('check') }}Áp dụng tất cả</button>{% endif %}
+          </div>
+          {% for g in todo[:3] %}
+            {% set unresolved = g.members | rejectattr('state', 'equalto', 'applied') | list %}
+            <a class="todo" href="#patches/{{ g.name | urlencode }}">
+              <span class="todo-icon">{{ icon('alert' if g.state == 'dead-anchor' else 'layers' if unresolved|length > 1 else 'box') }}</span>
+              <span><b>{{ unresolved[0].patch.summary or g.name }}</b>
+                <small class="mono">{{ g.name }}{% if unresolved|length > 1 %} · {{ unresolved|length }} bản vá{% endif %}</small>
+              </span>{{ icon('right') }}
+            </a>
+          {% endfor %}
+          {% if todo|length > 3 %}<a class="link todo-more" href="#patches/pending">Xem thêm {{ todo|length - 3 }} nhóm {{ icon('arrow') }}</a>{% endif %}
+        {% else %}
+          <div class="zero">{{ icon('checkcircle') }}<h3>Đã áp dụng đủ {{ patch_count }} bản vá</h3>
+            <p class="small quiet">Không còn bản vá nào chờ xử lý.</p>
+            <a href="#patches/all" class="link">Xem danh sách {{ icon('arrow') }}</a>
+          </div>
+        {% endif %}
+      {% else %}
+        <div class="zero error">{{ icon('alert') }}<h3>{{ 'Không quét được bản cài' if error else 'Chưa có bản vá' }}</h3>
+          <a href="/logs" class="link">Xem nhật ký {{ icon('arrow') }}</a>
+        </div>
+      {% endif %}
+    </section>
+    {% if groups and not error %}
+    <section class="panel miniBoard" id="miniBoard" aria-label="Bo mạch bản vá">
+      <div class="panel-head"><h2>{{ icon('chip') }}Bo mạch bản vá</h2>
+        <a class="link" href="#patches" data-board-open>Mở bảng chip {{ icon('arrow') }}</a>
+      </div>
+      <a href="#patches" class="miniScene" aria-label="Xem {{ groups|length }} nhóm trên bảng chip">
+        <div class="miniPcb" aria-hidden="true">
+          <div class="miniMain"><div class="miniCpu"><span>9</span><small>PATCH CORE</small></div><div class="pcbLabel">9R / {{ groups|length }}</div></div>
+          <div class="unitGrid">{% for g in todo + completed %}<i class="unit {{ tones[g.state] }}"></i>{% endfor %}</div>
+          <div class="goldPins"></div>
+        </div>
+      </a>
+      <div class="miniStats">
+        {% for name, tone, count in [('Đã áp dụng', 'ready', group_counts.applied),
+                                     ('Đang chờ', 'pending', group_counts.clean + group_counts.partial),
+                                     ('Lỗi', 'error', group_counts['dead-anchor'])] %}
+          <span class="miniKey {{ tone }}"><i></i>{{ name }} <b>{{ count }}</b></span>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+    <section class="panel system-panel" id="health" aria-label="Tình trạng hệ thống">
+      <div class="panel-head"><h2>{{ icon('activity') }}Hệ thống</h2><a class="iconbtn" href="#settings" aria-label="Mở cài đặt" title="Cài đặt">{{ icon('settings') }}</a></div>
+      <article class="row" data-service="headroom" data-installed="{{ 1 if headroom.installed else 0 }}" data-up="{{ 1 if headroom.up else 0 }}">
+        <span>{{ icon('gauge') }}<span>Headroom<small class="quiet mono">:8787</small></span></span>
+        {% if headroom.installed %}
+        <span class="badge {{ 'ok' if headroom.up else 'warn' }}" data-updown>{{ 'Đang chạy' if headroom.up else 'Đã dừng' }}</span>
+        {% else %}<span class="badge">CHƯA CÀI</span>{% endif %}
+      </article>
+      <div class="row"><span>{{ icon('clock') }}Yêu cầu đang xử lý</span>
+        <span data-hung="{{ router.hung }}">{{ router.hung if router.up and router.hung is number else 'Chưa rõ' }}</span>
+      </div>
+      <article class="row" data-service="bg-refresh">
+        <span>{{ icon('refresh') }}<label for="bg-refresh-toggle">Làm mới token nền
+          {% if not bg_refresh_applied %}<small class="quiet">Có hiệu lực sau khi áp dụng P55</small>{% endif %}
+        </label></span>
+        <input type="checkbox" role="switch" id="bg-refresh-toggle" {% if bg_refresh_enabled %}checked{% endif %}>
+      </article>
+      <div class="row">
+        <span>{{ icon('box') }}Phiên bản 9router</span>
+        {% if incompatible %}<a href="/update" class="link">Lệch phiên bản</a>
+        {% elif local_version != 'unknown' and compat and local_version == compat.target %}
+          <span class="badge ok">{{ icon('check') }}Tương thích</span>
+        {% else %}<a href="/update" class="link">Chưa xác định</a>{% endif %}
+      </div>
+      <div class="row"><span>{{ icon('backup') }}Sao lưu gần nhất</span>
+        {% if backup_epoch %}<span data-epoch="{{ backup_epoch }}">…</span>{% else %}<span>Chưa có</span>{% endif %}
+      </div>
+    </section>
+  </div>
+</div>

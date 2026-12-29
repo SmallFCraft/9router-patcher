@@ -141,10 +141,16 @@ def test_load_patches_real_file(patches):
     #   nên là hai patch rời: engine cấm một nhóm nằm trên hai file)
     # turn-window-xingchi added 2026-12-12 (Xingchi: tối đa 80 lượt model trong toàn bộ lịch sử,
     #   400 session_turn_limit_exceeded; entry migration của nó gỡ theo bản 0.6.1)
-    # disconnect-fast-recover + responses-incomplete-no-rotate added 2026-12-12 (request JSON:
-    #   mất kết nối thì khoá 5s, response.incomplete thì không xoay account)
+    # disconnect-fast-recover + responses-incomplete-no-rotate added 2026-12-12 (request JSON failures:
+    #   dropped connections lock 5s, incomplete responses do not rotate accounts)
+    # 2026-12-27: first-content-next-model and service-error-account-guard revised in place (header-timeout
+    #   failover, request-scoped verdicts); retry-after-honor (156) added for the 429 Retry-After deadline.
+# 2026-12-27: combo-retryable-over-rejection (157) added for the combo's final answer (retryable over 4xx).
+    # 2026-12-28: strip-nul-from-request-body (160) added for outport 400 NUL in prompt text.
+    # 2026-12-28: subagent-metadata-strip (161) added for Xingchi 403 subagent_disabled on Codex subagents;
+    #   responses-incomplete-no-rotate revised in place to leave 403 subagent_disabled unlocked.
     # count parity with enc blob loader (test_engine_enc) — bump BOTH when adding a patch
-    assert len(patches) == 142
+    assert len(patches) == len(engine.load_patches(engine.PATCHES_FILE)) == 148
     assert [p.order for p in patches] == sorted(p.order for p in patches)
     assert patches[0].id == "connect-timeout-180s"
     # P62/P63 use the 2.2.25-compatible User-Agent on AgentRouter.
@@ -152,16 +158,24 @@ def test_load_patches_real_file(patches):
         p = by_id(patches, pid)
         assert p.find and p.replace, pid
     assert 'agentrouter.org' in by_id(patches, "openai-compatible-agentrouter-ua-executor").replace
-    assert 'claude-cli/2.1.288 (external, cli)' in by_id(patches, "openai-compatible-agentrouter-ua-executor").replace
+    assert '"claude-cli/"+($w[1]||"2.1.358")+" (external, cli)"' in by_id(
+        patches, "openai-compatible-agentrouter-ua-executor").replace
     # r4: the listed origins send the Codex CLI UA on /responses (KeyRuo and Xingchi refuse Claude Code
     # there). r5: the four UA statements share one helper that takes its values from the environment
-    # (9R_UA_*); each default sits in it once, and nothing of the earlier revisions is left
+    # (9R_UA_*); each default sits in it once per statement, and nothing of the earlier revisions is left.
+    # r6 (2026-12-27): every OpenAI route of the listed origins says Codex; the helper reads each UA
+    # string once (into a local) and uses it in both branches, so each default still sits there once.
+    # r7 (2026-12-27): with a blank env override the two numbers come from ua-versions.json; each template
+    # is still built once per statement, around its fallback number.
     for pid in ("openai-compatible-agentrouter-ua-executor", "transport-cli-ua-for-blocking-origins",
                 "transport-cli-ua-legacy-copy", "anthropic-compatible-xingchi-ua-executor"):
         replace = by_id(patches, pid).replace
-        assert replace.count('codex_cli_rs/0.177.4 (Windows 10.0.26300; x86_64) WindowsTerminal') == 1, pid
+        assert replace.count('"codex_cli_rs/"+($w[0]||"0.180.0")+" (Windows 10.0.26300; x86_64) WindowsTerminal"') == 1, pid
+        assert replace.count('"claude-cli/"+($w[1]||"2.1.358")+" (external, cli)"') == 1, pid
         assert replace.count("globalThis.$9rUa??=") == 1 and '"9R_UA_CODEX"' in replace, pid
-        assert '2.1.92' not in replace and '$uaUrl' not in replace, pid
+        assert replace.count("globalThis.$9rUaV??=") == 1, pid
+        assert '"9R_UA_AUTO"' in replace and "ua-versions.json" in replace and "codex" in replace, pid
+        assert '2.1.92' not in replace and '$uaUrl' not in replace and "2.1.288" not in replace, pid
     assert 'https://api.xingchiapi.com' in by_id(patches, "openai-compatible-agentrouter-ua-executor").replace
     # r2: Xingchi serves the same API on its apex and www origins too (exact-origin match).
     xingchi_origins = ('https://api.xingchiapi.com', 'https://xingchiapi.com', 'https://www.xingchiapi.com')
@@ -192,9 +206,11 @@ def test_load_patches_real_file(patches):
     # response-header-timeout patches (anchor of a group must sit in one file) and
     # turn-window-xingchi (two copies of the base executor, one standalone patch), and so are
     # disconnect-fast-recover and responses-incomplete-no-rotate (request JSON failures),
-    # and sse-flush-passthrough-frame (2026-12-24, standalone passthrough flush guard), and
-    # responses-tool-schema-strip (2026-12-25, standalone Xingchi tool-schema sanitizer).
-    assert len(grouped) == 119
+    # and so is retry-after-honor (2026-12-27, the 429 Retry-After parser: four copies of one module), and so is
+    # combo-retryable-over-rejection (2026-12-27, the combo loop's final answer), and so is
+    # strip-nul-from-request-body (2026-12-28, the base transport's body serialization), and so is
+    # subagent-metadata-strip (2026-12-28, client_metadata scrub in the compatible executor).
+    assert len(grouped) == 125
     assert [p.id for p in grouped["workbuddy-refresh"]] == ["workbuddy-refresh", "workbuddy-refresh-fn"]
     assert [p.id for p in grouped["workbuddy-tool-choice-string"]] == [
         "workbuddy-tool-choice-string", "workbuddy-named-tool-choice",
@@ -222,6 +238,18 @@ def test_scan_empty_build_dead_anchor(patches, tmp_path):
     s = state_for(scan(b, patches), "connect-timeout-180s")
     assert s.state == "dead-anchor"
     assert s.applied_files == [] and s.clean_files == []
+
+
+def test_scan_formats_paths_once_per_file(patches, tmp_path, monkeypatch):
+    write(tmp_path, "nested/a.js", patches[0].replace)
+    write(tmp_path, "b.js", patches[0].find)
+    calls = []
+    original = Path.as_posix
+    monkeypatch.setattr(Path, "as_posix", lambda p: calls.append(p) or original(p))
+    result = scan(tmp_path, patches)
+    assert len(calls) <= 2
+    assert result[0].applied_files == ["nested/a.js"]
+    assert result[0].clean_files == ["b.js"]
 
 
 def test_scan_clean_applied_partial(patches, tmp_path):
@@ -385,17 +413,26 @@ def test_0_6_5_migrations_are_only_known_0_6_5_payload_revisions():
     # responses-tool-schema-strip on the installed build, and 2026-12-26 r5 of empty-stream-fallback
     # with its r5 tail, r2 of responses-tool-schema-strip and r1 of model-guard and model-guard-combo
     # (all revised after the reviews of 2026-12-26);
-    # workbuddy-identity upgrades the 5 WorkBuddy header/identity payloads from 2.2.28.6 to 5.12.5.
+    # workbuddy-identity upgrades the 5 WorkBuddy header/identity payloads from 2.2.28.6 to 5.12.5;
+    # 2026-12-27 moves the Codex UA number of the four UA statements from 0.177.4 to 0.180.0 (the
+    # two executor statements join the list, the two transport copies were already in it);
+    # the same day r2 of first-content-next-model (a response-header timeout leaves the account
+    # loop) and r2 of service-error-account-guard (request-scoped verdicts lock nothing) revise
+    # the 2.2.28.6 payloads on the installed build.
     # No other earlier payload may rewrite a 0.6.5 build (checked against the pristine 0.6.5
     # tarball: old bytes never occur there).
     assert sorted({pid for pid, _, _ in engine._MIGRATIONS}) == [
+        "anthropic-compatible-xingchi-ua-executor",
         "empty-stream-fallback",
+        "first-content-next-model",
         "model-guard",
         "model-guard-combo",
         "model-guard-stop",
+        "openai-compatible-agentrouter-ua-executor",
         "responses-incomplete-as-error",
         "responses-incomplete-no-rotate",
         "responses-tool-schema-strip",
+        "service-error-account-guard",
         "sse-close-passthrough",
         "transport-cli-ua-for-blocking-origins",
         "transport-cli-ua-legacy-copy",
@@ -405,6 +442,7 @@ def test_0_6_5_migrations_are_only_known_0_6_5_payload_revisions():
         "workbuddy-conversation-headers",
         "workbuddy-quota-fetch-security",
         "workbuddy-refresh-fn",
+        "workbuddy-tool-choice-string",
     ]
 
 
@@ -439,6 +477,120 @@ def test_workbuddy_5_12_5_revisions_migrate_to_current_payload(patches):
         assert engine._migrate_texts(texts, patches) == 1, pid
         assert texts["x.js"] == "HEAD" + p.replace + "TAIL", pid
         assert engine._migrate_texts(texts, patches) == 0, f"{pid} idempotent"
+
+
+def test_workbuddy_effort_disabled_revision_migrates_to_current_payload(patches):
+    """r1 of workbuddy-tool-choice-string (on the installed build) left reasoning_effort "disabled"
+    in place; r2 drops it like none/off (Codex effort persistent -> wire disabled -> 400 11133)."""
+    p = by_id(patches, "workbuddy-tool-choice-string")
+    assert engine._WB_TOOL_EFFORT_NEW in p.replace and engine._WB_TOOL_EFFORT_OLD not in p.replace
+    assert engine._WB_TOOL_EFFORT_OLD not in engine._WB_TOOL_EFFORT_NEW
+    old_full = p.replace.replace(engine._WB_TOOL_EFFORT_NEW, engine._WB_TOOL_EFFORT_OLD)
+    assert old_full != p.replace and engine._WB_TOOL_EFFORT_OLD in old_full and p.replace not in old_full
+    for name in ("5330.js", "6492.js"):
+        texts = {"x.js": "HEAD" + old_full + "TAIL"}
+        assert engine._migrate_texts(texts, patches) == 1, name
+        assert texts["x.js"] == "HEAD" + p.replace + "TAIL", name
+        assert engine._migrate_texts(texts, patches) == 0, "idempotent"
+
+def _r5_ua_text(cur, tail):
+    """Current payload with the r5 helper's four fragments put back (head, path, tail, call)."""
+    t = cur.replace(engine._UA_R6_HEAD_NEW, engine._UA_R6_HEAD_OLD)
+    t = t.replace(engine._UA_R6_PATH_NEW, engine._UA_R6_PATH_OLD)
+    t = t.replace(engine._UA_TAIL_NEW, tail)
+    return t.replace(engine._UA_R6_CALL_NEW, engine._UA_R6_CALL_OLD)
+
+
+def test_ua_value_revisions_migrate_to_current_payload(patches):
+    """2026-12-27: the UA numbers are no longer literals in the catalogue — the r7 helper reads them from
+    ua-versions.json and keeps 0.180.0 / 2.1.358 only as its fallback. The installed build carries the r5
+    helper with Codex 0.177.4 and claude-cli 2.1.288 in its tail; the r5 tail migration swaps both numbers
+    and the whole return expression in one same-span rewrite, for either Codex number (R1 installed,
+    R2 the number-only revision of the same day that never reached an install). A build carrying the r6
+    helper (never installed) is covered by the values fragment. No literal entry is left: the full UA
+    string is no longer built from a single literal in the catalogue, so an entry targeting it could
+    never fire (_migrate_texts skips an entry whose new is not there)."""
+    ids = ("openai-compatible-agentrouter-ua-executor", "transport-cli-ua-for-blocking-origins",
+           "transport-cli-ua-legacy-copy", "anthropic-compatible-xingchi-ua-executor")
+    tail_entries = [(pid, old, new) for pid, old, new in engine._MIGRATIONS if new == engine._UA_TAIL_NEW]
+    assert tail_entries == [("transport-cli-ua-legacy-copy", engine._UA_R5_TAIL_R1, engine._UA_TAIL_NEW),
+                            ("transport-cli-ua-legacy-copy", engine._UA_R5_TAIL_R2, engine._UA_TAIL_NEW)]
+    value_entries = [(pid, old, new) for pid, old, new in engine._MIGRATIONS if new == engine._UA_VALUES_NEW]
+    assert value_entries == [("transport-cli-ua-legacy-copy", engine._UA_VALUES_R2_OLD, engine._UA_VALUES_NEW)]
+    auto_entries = [(pid, old, new) for pid, old, new in engine._MIGRATIONS if new == engine._UA_AUTO_R7_NEW]
+    assert auto_entries == [("transport-cli-ua-legacy-copy", engine._UA_AUTO_R7_OLD, engine._UA_AUTO_R7_NEW)]
+    assert "auto!==!0" in engine._UA_VALUES_NEW
+    assert "0.177.4" in engine._UA_R5_TAIL_R1 and "2.1.288" in engine._UA_R5_TAIL_R1
+    assert "0.180.0" in engine._UA_R5_TAIL_R2 and "2.1.288" in engine._UA_R5_TAIL_R2
+    assert "0.180.0" in engine._UA_VALUES_R2_OLD and "2.1.288" in engine._UA_VALUES_R2_OLD
+    assert not [e for e in engine._MIGRATIONS
+                if e[1] in (engine._UA_CODEX_R1, engine._UA_CODEX_R2, engine._UA_CLI_R1, engine._UA_CLI_R2)], \
+        "a literal entry cannot land: the catalogue builds each UA from a template and a number"
+    for pid in ids:
+        p = by_id(patches, pid)
+        assert p.replace.count(engine._UA_TAIL_NEW) == 1 and p.find.count(engine._UA_TAIL_NEW) == 0, pid
+        for literal in (engine._UA_CODEX_R1, engine._UA_CODEX_R2, engine._UA_CLI_R1, engine._UA_CLI_R2):
+            assert literal not in p.replace and literal not in p.find, pid
+        for old in (engine._UA_R5_TAIL_R1, engine._UA_R5_TAIL_R2, engine._UA_VALUES_R2_OLD):
+            assert old not in p.replace, pid
+    # an installed r5 build walks head, path, tail (4 each) and the Messages executor's call (1)
+    for tail, label in ((engine._UA_R5_TAIL_R1, "installed build (Codex 0.177.4)"),
+                        (engine._UA_R5_TAIL_R2, "number-only revision (Codex 0.180.0)")):
+        before = {c: _r5_ua_text(by_id(patches, c).replace, tail) for c in ids}
+        for c, t in before.items():
+            assert "($a,$b)=>{try{" in t and t.count(tail) == 1, c
+        texts = {f"{i}.js": t + "|" + t for i, t in enumerate(before.values())}
+        assert engine._migrate_texts(texts, patches) == 13, label
+        for i, c in enumerate(ids):
+            cur = by_id(patches, c).replace
+            assert texts[f"{i}.js"] == cur + "|" + cur, c
+        assert engine._migrate_texts(texts, patches) == 0, f"{label} idempotent"
+    # an r6 helper (never installed) only needs the values fragment rewritten
+    before = {c: by_id(patches, c).replace.replace(engine._UA_VALUES_NEW, engine._UA_VALUES_R2_OLD) for c in ids}
+    texts = {f"{i}.js": t for i, t in enumerate(before.values())}
+    assert engine._migrate_texts(texts, patches) == 4
+    assert sorted(texts.values()) == sorted(by_id(patches, c).replace for c in ids)
+    assert engine._migrate_texts(texts, patches) == 0
+
+
+def test_ua_openai_routes_revision_migrates_to_current_payload(patches):
+    """2026-12-27 r6/r7: every OpenAI route of the listed origins says Codex (Claude Code is refused there
+    on OpenAI models, chat completions converted from a Claude Code request included); only the Messages
+    path keeps claude-cli, and the two numbers come from ua-versions.json. The r5 helper changes in four
+    fragments — parameter list, path test, tail, the Messages executor's call — and the r6 helper's
+    values fragment (never installed) is covered separately. Each entry covers one fragment over the
+    same span; the chain from the installed r5 helper rewrites all four in a single pass."""
+    shared = ("openai-compatible-agentrouter-ua-executor", "transport-cli-ua-for-blocking-origins",
+              "transport-cli-ua-legacy-copy", "anthropic-compatible-xingchi-ua-executor")
+    cases = [(shared[0], engine._UA_R6_HEAD_OLD, engine._UA_R6_HEAD_NEW, shared),
+             (shared[1], engine._UA_R6_PATH_OLD, engine._UA_R6_PATH_NEW, shared),
+             (shared[2], engine._UA_R5_TAIL_R1, engine._UA_TAIL_NEW, shared),
+             (shared[2], engine._UA_R5_TAIL_R2, engine._UA_TAIL_NEW, shared),
+             (shared[2], engine._UA_VALUES_R2_OLD, engine._UA_VALUES_NEW, shared),
+             (shared[3], engine._UA_R6_CALL_OLD, engine._UA_R6_CALL_NEW, shared[3:])]
+    for pid, old, new, carriers in cases:
+        assert new in by_id(patches, pid).replace and old != new, pid
+        rev = {}
+        for cid in carriers:
+            cur = by_id(patches, cid).replace
+            assert cur.count(new) == 1 and old not in cur, cid
+            rev[cid] = cur.replace(new, old)
+            assert rev[cid] != cur and cur not in rev[cid], cid
+        texts = {f"{i}.js": rev[c] + "|" + rev[c] for i, c in enumerate(carriers)}
+        assert engine._migrate_texts(texts, patches) == len(carriers), pid
+        for i, c in enumerate(carriers):
+            assert texts[f"{i}.js"] == by_id(patches, c).replace + "|" + by_id(patches, c).replace, c
+        assert engine._migrate_texts(texts, patches) == 0, f"{pid} idempotent"
+    # the chain a real install walks: the r5 helper with the numbers the installed build holds, one pass
+    before = {cid: by_id(patches, cid).replace for cid in shared}
+    walked = {cid: _r5_ua_text(cur, engine._UA_R5_TAIL_R1) for cid, cur in before.items()}
+    for cid, t in walked.items():
+        assert t.count(engine._UA_R5_TAIL_R1) == 1 and "($a,$b)=>{try{" in t, cid
+    texts = {f"{i}.js": t for i, t in enumerate(walked.values())}
+    # 4 rewrites for each shared fragment (head, path, tail), 1 for the Messages executor's call
+    assert engine._migrate_texts(texts, patches) == 13
+    assert sorted(texts.values()) == sorted(before.values())
+    assert engine._migrate_texts(texts, patches) == 0
 
 
 def test_2_2_28_6_sse_and_peek_revisions_migrate_to_current_payload(patches):
@@ -512,7 +664,7 @@ def test_installed_2026_12_26_revisions_migrate_to_current_payload(patches):
     assert engine._GUARD_COMBO_R1 == engine._GUARD_COMBO_HOOK_R1 + combo.find
     assert combo.find.endswith(engine._GUARD_COMBO_PARSE) and combo.find.count(engine._GUARD_COMBO_PARSE) == 1
     installed = {
-        "8895.js": "HEAD" + guard.replace.replace(engine._GUARD_R2, engine._GUARD_R1) + "MID" + peek_r5 + "TAIL",
+        "8895.js": "HEAD" + guard.replace.replace(engine._GUARD_R4, engine._GUARD_R1) + "MID" + peek_r5 + "TAIL",
         "635.js": "HEAD" + engine._GUARD_COMBO_R1 + after + "TAIL",
         "5330.js": "HEAD" + strip_r2 + "TAIL",
     }
@@ -2948,11 +3100,12 @@ const input={'uSeR-aGeNt':'actual-client/7', 'x-conversation-id':'session.123',
   'X-Request-ID':'request-2','X-Agent-Runtime':'cloud-agent',
   'X-Root-Request-ID':'root-1','X-Parent-Conversation-ID':'parent-1',Authorization:'not-for-upstream'};
 const base={Authorization:'server-fixture'}, agent='openai-compatible-chat-fixture';
-const cli={...base,'User-Agent':'claude-cli/2.1.288 (external, cli)'};
-const codex={...base,'User-Agent':'codex_cli_rs/0.177.4 (Windows 10.0.26300; x86_64) WindowsTerminal'};
+const cli={...base,'User-Agent':'claude-cli/2.1.358 (external, cli)'};
+const codex={...base,'User-Agent':'codex_cli_rs/0.180.0 (Windows 10.0.26300; x86_64) WindowsTerminal'};
 assert.deepEqual(headers(agent,ar,input),codex);      // a /responses URL carries the Codex UA
 assert.deepEqual(headers(agent,ar,{}),codex);
-assert.deepEqual(headers(agent,'https://api.xingchiapi.com/v1',input),cli);
+assert.deepEqual(headers(agent,'https://api.xingchiapi.com/v1',input),codex);   // r6: every OpenAI route of a listed origin
+assert.deepEqual(headers(agent,'https://api.xingchiapi.com/v1/messages',input),cli);   // the Messages path keeps claude-cli
 for(const dest of ['https://agentrouter.org.example/v1','http://agentrouter.org/v1','https://agentrouter.org:8443/v1','https://agentrouter.org@other.invalid/','not a URL'])
   assert.deepEqual(headers(agent,dest,input,ar),base);
 const tracing={...base,'X-Conversation-ID':'session.123','X-Conversation-Request-ID':'req-1','X-Conversation-Message-ID':'msg_2',

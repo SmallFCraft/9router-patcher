@@ -9,7 +9,12 @@ const open=(frames,headers,opts={})=>new Response(new ReadableStream({start(c){f
 const bytesOf=async r=>Buffer.from(await new Response(r.response.body).arrayBuffer());
 const raw=async parts=>Buffer.concat(parts.map(p=>typeof p==='string'?enc.encode(p):p));
 async function run(reply,config,opts={}){
- fs.writeFileSync('9router-patch/model-guard.json',typeof config==='string'?config:JSON.stringify(config));
+ const path='9router-patch/model-guard.json';
+ if(config==='__missing__')fs.rmSync(path,{force:true});else{
+  let parsed=config;if(typeof config==='string')try{parsed=JSON.parse(config)}catch{}
+  if(typeof config!=='string'&&parsed&&typeof parsed==='object'&&!Array.isArray(parsed)&&!Object.hasOwn(parsed,'mode'))parsed={mode:'balanced',...parsed};
+  fs.writeFileSync(path,typeof config==='string'&&parsed===config?config:JSON.stringify(parsed));
+ }
  if(!opts.keepNote)delete globalThis.$9rGuardNote;log=[];let calls=0,seen=[];
  let bg={execute:async opt=>{const r=await reply(calls++,opt);seen.push(r);return {response:r}}};
  let aD='test',aE=opts.model??'astra';
@@ -38,13 +43,14 @@ async function passes(label,parts,headers,cfg,opts={}){
 }
 (async()=>{
  // ---------- r1 behaviour kept ----------
- {const r=await run(n=>n?Response.json({model:'astra'}):Response.json({model:'luna-5'}),{});assert.equal(r.calls,2);assert.equal((await r.out.response.json()).model,'astra');row('A1 early json mismatch -> one retry, then ok')}
+ {const r=await run(n=>Response.json({model:n?'astra':'luna-5'}),{mode:'balanced',retry:true});assert.equal(r.calls,2);assert.equal((await r.out.response.json()).model,'astra');row('A1 explicit balanced: early json mismatch -> one retry, then ok')}
  {let cancelled=false;const r=await run(()=>open(['data: {"model":"luna-5"}\n\n'],CT,{hold:true,onCancel:()=>cancelled=true}),{});assert.equal(r.calls,2);assert.equal(r.out.response.status,502);assert.equal(r.out.response.$9guard,'astra');assert.equal((await r.out.response.json()).error.code,'MODEL_MISMATCH');assert.ok(cancelled);row('A2 early sse mismatch -> retry, 502 + $9guard, upstream cancelled')}
  {const r=await run(()=>Response.json({model:'luna-5'}),{mode:'monitor'});assert.equal(r.calls,1);assert.equal(r.out.response.status,200);assert.equal((await r.out.response.json()).model,'luna-5')}
  {const r=await run(()=>Response.json({model:'luna-5'}),{aliases:['luna-5'],retry:false});assert.equal((await r.out.response.json()).model,'luna-5')}
  {const r=await run(()=>Response.json({model:'luna-5'}),{},{body:{tools:[{type:'web_search'}]}});assert.equal(r.calls,1);assert.equal(r.out.response.status,502)}
  {const r=await run(()=>Response.json({}),{mode:'strict',retry:false});assert.equal(r.out.response.status,502);assert.equal(r.out.response.$9guard,'astra');assert.equal((await r.out.response.json()).error.code,'MODEL_UNVERIFIED')}
  {const r=await run(()=>Response.json({}),{retry:false});assert.equal(r.out.response.status,200)}
+ {const r=await run(()=>Response.json({model:'luna-5'}),'__missing__');assert.equal(r.calls,1);assert.equal(r.out.response.status,200);assert.equal((await r.out.response.json()).model,'luna-5');assert.equal(r.log.filter(l=>l.includes('MODEL_MISMATCH')).length,0);row('missing config defaults off')}
  {const r=await run(()=>new Response('',{status:401}),{});assert.equal(r.calls,1);assert.equal(r.out.response.status,401)}
  {const r=await run(()=>open(['data: {"model":"astra"}\n\ndata: {"model":"luna-6"}\n\n'],CT),{retry:false});assert.equal(r.out.response.status,200);const t=(await bytesOf(r.out)).toString();assert.ok(t.includes('data: {"model":"astra"}\n\n')&&!t.includes('luna-6')&&t.includes('MODEL_MISMATCH'));row('A8 late mismatch -> in-band error, 200')}
  {const r=await run(()=>open(['data: {"model":"astra"}\n\n'],{...CT,'x-model':'luna-9'}),{retry:false});assert.equal(r.out.response.status,502);assert.equal(r.log.filter(l=>l.includes('MODEL_MISMATCH')).length,1)}
@@ -72,12 +78,12 @@ async function passes(label,parts,headers,cfg,opts={}){
   const q=await run(()=>Response.json({model:'luna-5'}),{aliases:['gpt-6.3-astra-*'],retry:false},{model:AST});assert.equal(q.out.response.status,502);row('B8 alias glob + normalization')}
  {const r=await run(()=>Response.json({model:'astra'}),{blocked:['*astra*'],retry:false});assert.equal(r.out.response.status,502);const q=await run(()=>Response.json({model:'astra'}),{blocked:['*luna*'],retry:false});assert.equal(q.out.response.status,200);
   const p=await run(()=>Response.json({model:'gpt-6.3-astra'}),{blocked:['astra'],retry:false},{model:'gpt-6.3-astra'});assert.equal(p.out.response.status,200);row('B9 deny wins over allow; blocked ids compare like aliases')}
- // ---------- bad config shapes never throw ----------
+ // ---------- bad config shapes never throw; default mode is off unless explicitly enabled ----------
  for(const cfg of ['null','{"aliases":"x","blocked":"y"}','{"rules":null}','{"rules":{"test":{"aliases":"z","mode":"bogus"}}}','{"normalize":false}','{"mode":"weird","retry":"no"}','[1,2]','"str"','{"rules":{"test":"str"}}']){
-  const r=await run(()=>Response.json({model:'astra'}),cfg,{retry:false});assert.equal(r.out.response.status,200,cfg);
-  const m=await run(()=>Response.json({model:'luna-5'}),cfg,{retry:false});assert.equal(m.out.response.status,502,cfg);}
- {const bad=await run(()=>open(['data: {"model":"luna-5"}\n\n'],CT,{hold:true}),'{not json');assert.equal(bad.calls,2,'default retry stays on');assert.equal(bad.out.response.status,502);assert.equal(bad.log.filter(l=>l.includes('config')).length,1);
-  const good=await run(()=>Response.json({model:'astra'}),'{not json',{keepNote:true});assert.equal(good.out.response.status,200);assert.equal(good.log.length,0,'the note is rate-limited to once a minute');row('B7 invalid json config -> defaults + one note')}
+  const r=await run(()=>Response.json({model:'luna-5'}),cfg,{retry:false});assert.equal(r.out.response.status,200,cfg);}
+ const explicit=await run(()=>Response.json({model:'luna-5'}),'{"mode":"balanced","aliases":"x","blocked":"y"}',{retry:false});assert.equal(explicit.out.response.status,502);
+ {const bad=await run(()=>open(['data: {"model":"luna-5"}\n\n'],CT,{hold:true}),'{not json');assert.equal(bad.calls,1,'malformed config defaults off');assert.equal(bad.out.response.status,200);assert.equal(bad.log.filter(l=>l.includes('config')).length,1);
+  const good=await run(()=>Response.json({model:'astra'}),'{not json',{keepNote:true});assert.equal(good.out.response.status,200);assert.equal(good.log.length,0,'the note is rate-limited to once a minute');row('B7 invalid json config -> mode off + one note')}
  {const r=await run(()=>open(['event: error\ndata: {"error":{"status":429}}\n\n'],CT),{mode:'strict',retry:false});assert.equal(r.out.response.status,200);assert.equal((await bytesOf(r.out)).toString(),'event: error\ndata: {"error":{"status":429}}\n\n');row('B20 upstream error frame passes untouched')}
  {const r=await run(()=>open(['data: [DONE]\n\n'],CT),{retry:false});assert.equal(r.out.response.status,200);await rejects('B19b [DONE]-only in strict -> UNVERIFIED',()=>open(['data: [DONE]\n\n'],CT),{mode:'strict'}, {}, 'MODEL_UNVERIFIED')}
  // ---------- window / overflow / late ----------
@@ -121,5 +127,23 @@ async function passes(label,parts,headers,cfg,opts={}){
    await passes('B18b split json body',['{"model":"ast','ra"}'],JS,{mode:'strict'});
  });
  row('B18 body deadline for non-stream json: knob, falls back to 9R_ATTEMPT_DEADLINE_MS');
+ // ---------- rule do fingerprint ghi (main.py /api/fingerprint/block): blocked ["*"] + note ----------
+ // router không biết tới `note`: chặn hẳn cặp provider/model, và không làm hỏng rule alias viết tay
+ await rejects('X1 fingerprint rule blocked ["*"] + note -> 502',()=>open(['data: {"model":"astra"}\n\ndata: [DONE]\n\n'],CT),{retry:false,rules:{'test/astra':{blocked:['*'],note:'fingerprint: khớp gpt-6-luna 99.9%'}}});
+ {const r=await run(()=>open(['data: {"model":"astra"}\n\ndata: [DONE]\n\n'],CT),{retry:false,rules:{'test/other':{blocked:['*'],note:'fingerprint: x'}}});assert.equal(r.out.response.status,200);row('X2 fingerprint rule for another pair leaves this one alone',{})}
+ await passes('X3 note on a hand-written alias rule is ignored -> passes byte-exact',['data: {"model":"luna-5"}\n\ndata: [DONE]\n\n'],CT,{retry:false,rules:{'test/astra':{aliases:['luna-5'],note:'hand-written'}}});
+ // ---------- r3 scope: `models` = patterns of the REQUESTED model; a request outside it skips the guard ----------
+ {const r=await run(()=>Response.json({model:'luna-5'}),{models:['astra'],retry:true},{model:'deepseek-v4'});assert.equal(r.calls,1);assert.equal(r.out.response.status,200);assert.equal((await r.out.response.json()).model,'luna-5');assert.equal(r.log.length,0);assert.equal(r.out.response.$9guard,undefined);row('S1 scope: a request for another model skips the guard (no retry, no log)')}
+ {const r=await run(()=>Response.json({model:'luna-5'}),{models:['astra'],retry:true});assert.equal(r.calls,2);assert.equal(r.out.response.status,502);row('S2 scope: a listed model is still guarded')}
+ {const r=await run(()=>Response.json({model:'luna-5'}),{models:['gpt-6.3-astra'],retry:false},{model:'gpt-6.3-astra-2026-12-15'});assert.equal(r.out.response.status,502,'date suffix compares like an alias');
+  const p=await run(()=>Response.json({model:'luna-5'}),{models:['gpt-6.3-astra'],retry:false},{model:'openai/gpt-6.3-astra'});assert.equal(p.out.response.status,502,'vendor prefix compares like an alias');
+  const q=await run(()=>Response.json({model:'luna-5'}),{models:['gpt-6.3-astra'],retry:false},{model:'gpt-6.3-astra-mini'});assert.equal(q.out.response.status,200,'a pattern without * must be the whole id');row('S3 scope pattern compares like an alias: date suffix and vendor prefix match, a longer id does not')}
+ {const r=await run(()=>Response.json({model:'luna-5'}),{models:['*astra*'],retry:false},{model:'gpt-6.3-astra'});assert.equal(r.out.response.status,502);
+  const p=await run(()=>Response.json({model:'luna-5'}),{models:['*astra*'],retry:false},{model:'luna-5'});assert.equal(p.out.response.status,200);row('S4 scope glob')}
+ {const r=await run(()=>Response.json({}),{mode:'strict',models:['astra'],retry:false},{model:'other'});assert.equal(r.calls,1);assert.equal(r.out.response.status,200);assert.equal(r.log.length,0);row('S5 strict + model outside the scope: a body without a model id passes, nothing logged')}
+ for(const cfg of [{models:[]},{models:'astra'},{models:null},{models:{a:1}}]){
+  const r=await run(()=>Response.json({model:'luna-5'}),{...cfg,retry:false},{model:'other'});assert.equal(r.out.response.status,502,JSON.stringify(cfg)+' an empty or wrong-shaped scope = every model');}
+ {const r=await run(()=>Response.json({model:'luna-5'}),{mode:'off',models:['astra'],retry:false});assert.equal(r.calls,1);assert.equal(r.out.response.status,200)}
+ {const r=await run(()=>open(['data: {"model":"luna-5"}\n\ndata: [DONE]\n\n'],CT),{models:['astra'],retry:false},{model:'other'});assert.equal(r.out.response.status,200);assert.equal((await bytesOf(r.out)).toString(),'data: {"model":"luna-5"}\n\ndata: [DONE]\n\n');assert.equal(r.log.length,0);row('S6 scope: a mismatching stream for another model passes byte-exact')}
  console.log('ROWS '+JSON.stringify(rows));process.exit(0);
 })().catch(e=>{console.error('HARNESS FAIL',(e&&e.stack||e));console.error('LOG '+JSON.stringify(log));process.exit(1)});

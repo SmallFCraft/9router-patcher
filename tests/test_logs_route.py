@@ -119,6 +119,31 @@ def test_log_files_caps_files_per_kind(tmp_path):
     assert "router-11.log" in names and "router-00.log" not in names
 
 
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
+def test_large_log_reads_only_tail_and_masks_payload(web, monkeypatch, tmp_path, newline):
+    import io
+
+    monkeypatch.setattr(main.app_paths, "get_log_dir", lambda: tmp_path)
+    path = tmp_path / "router-test.log"
+    path.touch()
+    lines = [f"dòng {i}" for i in range(199)] + [REAL_PATCHES[0].find.splitlines()[0]]
+    data = (("old entry" + newline) * 100000 + newline.join(lines)).encode()
+
+    class Log(io.BytesIO):
+        consumed = 0
+
+        def read(self, size=-1):
+            block = super().read(size)
+            self.consumed += len(block)
+            return block
+
+    stream = Log(data)
+    monkeypatch.setattr(main, "open", lambda *args: stream, raising=False)
+    result = main._gather_logs()["router"]
+    assert 0 < stream.consumed < len(data) // 2
+    assert result == lines[:-1] + ["[redacted: patch payload]"]
+
+
 def test_logs_page_has_five_tabs_search_and_scroll(web, tmp_path):
     """Regression UI: 5 tab + ô search + thanh cuộn riêng + tô đậm lỗi."""
     html = web["client"].get("/logs").text
@@ -127,6 +152,15 @@ def test_logs_page_has_five_tabs_search_and_scroll(web, tmp_path):
         assert tab in html
     assert 'id="log-search"' in html
     assert "logscroll" in html  # CSS thanh cuộn mỗi tab
+
+
+def test_logs_page_uses_terminal_surface(web):
+    """Log output stays readable on its own dark, monospace terminal surface."""
+    html = web["client"].get("/logs").text
+    assert "--log-terminal-bg: #101820" in html
+    assert ".logs-panel .logscroll" in html
+    assert "background: var(--log-terminal-bg)" in html
+    assert 'ui-monospace, "Cascadia Mono", Consolas' in html
 
 
 def test_log_line_kind_marks_errors_and_warnings():

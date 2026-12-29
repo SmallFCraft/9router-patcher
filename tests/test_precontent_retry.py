@@ -107,6 +107,12 @@ const w={info:()=>{},warn:()=>{}};
 const encrypted='gAAA'+'A'.repeat(256);
 const plainReasoning={type:'reasoning',id:'rs_plain',summary:[{type:'summary_text',text:'visible context'}]};
 const otherCall={type:'function_call',id:'fc_other',call_id:'call_other',name:'list_files',arguments:'{}'};
+const agentMessage={type:'agent_message',id:'amsg_1',author:'/root',recipient:'/root/review',
+  content:[{type:'input_text',text:'Message Type: NEW_TASK'},{type:'encrypted_content',encrypted_content:encrypted}]};
+const agentEncryptedOnly={type:'agent_message',id:'amsg_2',author:'/root',recipient:'/root/review',
+  content:[{type:'encrypted_content',encrypted_content:'not-ciphertext'}]};
+const agentPlain={type:'agent_message',id:'amsg_3',author:'/root',recipient:'/root/review',
+  content:[{type:'input_text',text:'visible'}]};
 const body={stream:true,input:[
   {type:'message',role:'user',content:[{type:'input_text',text:'list the files'}]},
   {type:'reasoning',id:'rs_1',summary:[],encrypted_content:encrypted},
@@ -116,7 +122,8 @@ const body={stream:true,input:[
   {type:'function_call_output',call_id:'call_2',output:'contents'},
   {type:'message',role:'user',content:[{type:'input_text',text:'thanks, continue'}]},
   {type:'reasoning',id:'rs_2',summary:[],encrypted_content:encrypted},
-  plainReasoning,otherCall,{type:'function_call_output',call_id:'call_other',output:'b.txt'}]};
+  plainReasoning,otherCall,{type:'function_call_output',call_id:'call_other',output:'b.txt'},
+  agentMessage,agentEncryptedOnly,agentPlain]};
 const before=JSON.stringify(body);
 const message=`upstream stream failed: The encrypted content '${encrypted}' could not be verified.`;
 const failure=(error=message,status=502,code)=>({success:false,status,code,error,response:new Response(JSON.stringify({error:{code,message:error}}),{status})});
@@ -139,8 +146,9 @@ function run(request,sequence,duration=0){
   assert.deepEqual(calls,['account0','account0']);
   assert.equal(bodies[0],before);
   const sent=JSON.parse(bodies[1]).input;
-  const [prompt,,{id:firstID,...firstCall},{id:secondID,...secondCall},firstOutput,secondOutput,nextPrompt,,,,otherOutput]=body.input;
-  assert.deepEqual(sent,[prompt,firstCall,secondCall,firstOutput,secondOutput,nextPrompt,plainReasoning,otherCall,otherOutput]);
+  const [prompt,,{id:firstID,...firstCall},{id:secondID,...secondCall},firstOutput,secondOutput,nextPrompt,,,,otherOutput,agent1,,agent3]=body.input;
+  const cleanAgent={...agent1,content:[agent1.content[0]]};
+  assert.deepEqual(sent,[prompt,firstCall,secondCall,firstOutput,secondOutput,nextPrompt,plainReasoning,otherCall,otherOutput,cleanAgent,agent3]);
   assert.equal(JSON.stringify(body),before,'caller history must not change');
 
   const plain={stream:true,input:[body.input[0]]};

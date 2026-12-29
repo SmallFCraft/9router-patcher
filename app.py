@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import json
 import socket
 import sys
 import threading
@@ -21,7 +22,8 @@ import boot_doctor
 import tray
 import version
 from boot_doctor import log_boot
-from main import HOST, PORT, ROUTER_PORT, app, get_log_config
+from main import HOST, PORT, ROUTER_PORT, PATCHER_INSTANCE, app, get_log_config
+from updater import HEADROOM_PORT
 
 
 def _fatal(msg: str) -> None:
@@ -217,18 +219,34 @@ def _wait_for_restart_parent(pid: int, timeout: float = 30.0) -> bool:
     return False
 
 
-def _open_browser_when_ready(url: str, timeout: float = 10.0) -> None:
-    """Thử kết nối đến dashboard, khi server phản hồi thì mở default browser."""
-    start = time.time()
-    while time.time() - start < timeout:
+def _open_browser_when_ready(url: str, timeout: float = 10.0, *, open_browser: bool = True) -> bool:
+    """Chỉ báo sẵn sàng khi HTTP trả đúng trạng thái của instance này."""
+    deadline = time.monotonic() + timeout
+    error = "hết thời gian chờ"
+    while time.monotonic() < deadline:
         try:
-            with urllib.request.urlopen(url, timeout=0.5):
-                webbrowser.open(url)
-                return
-        except Exception:
+            with urllib.request.urlopen(f"{url}/api/self-update/status", timeout=0.5) as response:
+                status = json.load(response)
+            if (not isinstance(status, dict) or status.get("ok") is not True
+                    or status.get("instance") != PATCHER_INSTANCE
+                    or status.get("app_version") != version.APP_VERSION):
+                raise ValueError("phản hồi HTTP không phải trạng thái dashboard hiện tại")
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
             time.sleep(0.2)
-    # Nếu timeout vẫn thử mở
-    webbrowser.open(url)
+            continue
+        if open_browser:
+            try:
+                if webbrowser.open(url) is False:
+                    log_boot("Không mở được trình duyệt; Dashboard vẫn sẵn sàng.")
+            except Exception as exc:
+                log_boot(f"Không mở được trình duyệt: {type(exc).__name__}: {exc}")
+        return True
+    message = f"Dashboard chưa sẵn sàng: {error}"
+    log_boot(message)
+    import console_ui
+    console_ui.status_line(message)
+    return False
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -282,6 +300,7 @@ def main(argv: list[str] | None = None) -> None:
             return
     except Exception as e:
         boot_doctor.log_boot(f"Lỗi khi chạy boot_doctor: {e}")
+        return
 
     # 3. Chạy uvicorn trong thread nền với shutdown event
     config = uvicorn.Config(
@@ -300,36 +319,41 @@ def main(argv: list[str] | None = None) -> None:
     server_thread = threading.Thread(target=run_server, name="uvicorn-server", daemon=True)
     server_thread.start()
 
-    # 4. Tự động mở browser khi server sẵn sàng (bỏ qua nếu chạy ngầm vào tray)
-    if not args.tray:
-        threading.Thread(
-            target=_open_browser_when_ready,
-            args=(url,),
-            name="browser-launcher",
-            daemon=True,
-        ).start()
-    else:
+    # 4. Xác nhận HTTP trước khi báo sẵn sàng hoặc mở trình duyệt.
+    if not _open_browser_when_ready(url, open_browser=not args.tray):
+        server.should_exit = True
+        server_thread.join(timeout=3.0)
+        return
+    if args.tray:
         log_boot("Khởi động ở chế độ khay hệ thống (--tray), không mở trình duyệt.")
         if tray.available():
             _hide_console()
 
+    import console_ui
+    console_ui.status_line("Dashboard sẵn sàng")
+    for name, port in (("Router", ROUTER_PORT), ("Headroom", HEADROOM_PORT)):
+        state = "đang lắng nghe" if _port_busy(HOST, port) else "chưa lắng nghe"
+        console_ui.status_line(f"{name} :{port} {state}")
+    try:
+        from main import dashboard_scan
+        scan = dashboard_scan()
+        if not scan["ok"]:
+            raise RuntimeError(scan.get("error") or "scan unavailable")
+        states = scan["states"]
+        n_ok = sum(1 for state in states if state.state == "applied")
+        console_ui.status_line(f"Patch {n_ok}/{len(states)} đã áp dụng")
+    except Exception as exc:
+        log_boot(f"Không kiểm tra được trạng thái patch: {exc}")
+        console_ui.status_line("Patch chưa xác định — xem log")
+    for name, label in (("node", "Node.js/npm"), ("router", "9router"),
+                        ("patches", "Patch"), ("stack", "Router/Headroom")):
+        status = boot_doctor.BOOT_STATUS.get(name)
+        if status and not status["ok"]:
+            console_ui.status_line(f"Cảnh báo {label}: {status['detail']}")
+
     # 5. Giữ console tương tác trên main thread + tray icon khi ẩn
     tray.set_console_title(f"9router Patcher Manager v{version.APP_VERSION}")
     _console_banner(url)
-    if sys.stdin and sys.stdin.isatty():
-        import console_ui
-        try:
-            import engine
-            import updater
-            compat = updater.check_router_compatibility()
-            ps = engine.load_patches()
-            states = engine.scan(engine.build_dir(), ps)
-            n_ok = sum(1 for s in states if s.state == "applied")
-            console_ui.status_line(
-                f"Đang chạy: router :20128 · patch {n_ok}/{len(states)} đã áp (9router v{compat['local']}) "
-                f"· Enter mở dashboard · H ẩn · Q thoát")
-        except Exception:
-            console_ui.status_line("Đang chạy · Enter mở dashboard · H ẩn · Q thoát")
     tray_icon = None
     if tray.available():
         tray_icon = tray.TrayIcon(f"9router Patcher Manager v{version.APP_VERSION}",

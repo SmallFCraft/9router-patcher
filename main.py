@@ -17,7 +17,6 @@ import sys
 import threading
 import time
 import urllib.request
-from collections import deque
 from contextlib import asynccontextmanager, closing
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -33,11 +32,15 @@ import app_paths
 import autostart
 import boot_doctor
 import engine
+import fingerprint
+import fingerprint_bank
 import self_update
+import ua_versions
 import version
 
 try:
     import updater                      # written in parallel; UI must boot without it
+    from traffic_clients import connected_apps
 except ImportError:                     # pragma: no cover
     updater = None
 
@@ -69,11 +72,11 @@ HISTORY_KEEP = 50
 
 # ---------------------------------------------------------------- probes (all degrade)
 
-def _get_json(url: str, token: str | None = None):
+def _get_json(url: str, token: str | None = None, *, timeout: float = PROBE_TIMEOUT):
     req = urllib.request.Request(url)
     if token:
         req.add_header("x-9r-cli-token", token)
-    with closing(urllib.request.urlopen(req, timeout=PROBE_TIMEOUT)) as r:
+    with closing(urllib.request.urlopen(req, timeout=timeout)) as r:
         return json.loads(r.read().decode("utf-8", "replace"))
 
 
@@ -169,6 +172,7 @@ def probe_headroom() -> dict:
 # changed synchronously so a redirect target never shows stale badges/buttons.
 SNAP: dict = {}
 SNAP_LOCK = threading.Lock()
+SCAN_LOCK = threading.Lock()
 LAST_SNAP_CLIENT = 0.0                  # wall clock of the last page view
 SNAP_WORKER_EVERY = 3.0                 # giây — tick nền; router+headroom probe mỗi tick
 SCAN_TTL = 30.0                         # giây — ai sửa build ngoài tool cũng thấy trong ≤30s
@@ -203,12 +207,11 @@ def _snap_versions() -> dict:
 
 
 def _snap_refresh(scan: bool = False, probes: bool = False, versions: bool = False) -> None:
-    """Rebuild the requested sections in the caller's thread, then swap SNAP atomically.
-    Section builders never raise, so this is safe inside a request or the update job."""
+    """Publish the scan before waiting for unrelated probes or registry I/O."""
     global SNAP
     fresh: dict = {}
     if scan:
-        fresh["scan"] = _snap_scan()
+        dashboard_scan(force=True)
     if probes:
         fresh["probes"] = _snap_probes()
     if versions:
@@ -232,33 +235,36 @@ def _stale(section: dict | None, max_age: float) -> bool:
     return section is None or not section["ok"] or time.time() - section["at"] > max_age
 
 
-def _render_snap() -> dict:
-    """SNAP cho GET /: mục tốt + đủ mới -> dùng ngay (TTFB ~0); thiếu/hỏng/quá cũ ->
-    refresh đồng bộ đúng mục đó — giữ semantics cũ "mỗi page load thử lại probe hỏng"."""
-    with SNAP_LOCK:
-        scan, probes, versions = SNAP.get("scan"), SNAP.get("probes"), SNAP.get("versions")
-    need = {
-        "scan": _stale(scan, SCAN_SYNC_MAX_AGE),
-        "probes": _stale(probes, PROBE_SYNC_MAX_AGE),
-        # version hỏng phải thử lại mỗi lần render, không được kẹt "unknown" mãi
-        "versions": versions is None or not versions["ok"],
-    }
-    if any(need.values()):
-        _snap_refresh(**need)
-    return SNAP
+def dashboard_scan(max_age: float = SCAN_SYNC_MAX_AGE, *, force: bool = False) -> dict:
+    """Share startup work between console, worker and first page. Writes always rescan."""
+    global SNAP
+    scan = SNAP.get("scan")
+    if not force and not _stale(scan, max_age):
+        return scan
+    with SCAN_LOCK:
+        scan = SNAP.get("scan") or boot_doctor.CLEAN_SCAN
+        if force or _stale(scan, max_age):
+            scan = _snap_scan()
+        with SNAP_LOCK:
+            SNAP = {**SNAP, "scan": scan}
+        return scan
+
+
+def _render_snap(*, force: bool = False) -> dict:
+    dashboard_scan(force=force)
+    if force or _stale(SNAP.get("probes"), PROBE_SYNC_MAX_AGE):
+        _snap_refresh(probes=True)
+    local, latest = _fresh_versions()
+    return {**SNAP, "versions": {"local": local, "latest": latest}}
 
 
 def _fresh_versions() -> tuple[str, str]:
-    """local/latest cho /update: như _render_snap nhưng chỉ đụng section versions."""
-    with SNAP_LOCK:
-        v = SNAP.get("versions")
-    if v is None or not v["ok"]:
-        _snap_refresh(versions=True)
-        with SNAP_LOCK:
-            v = SNAP.get("versions")
-    if v is None:
-        return "unknown", "unknown"
-    return v["local"], v["latest"]
+    """Registry lookups belong to the worker. Retry only a missing local version here."""
+    try:
+        local = _local_version()
+    except Exception:
+        local = "unknown"
+    return local, SNAP.get("versions", {}).get("latest", "unknown")
 
 
 def _touch_client() -> None:
@@ -270,7 +276,9 @@ def _snap_worker() -> None:
     """Warm SNAP in the background while someone is actually viewing the pages; fills once
     at boot so the very first page load is fast too. The loop never dies."""
     try:
-        _snap_refresh(scan=True, probes=True, versions=True)
+        dashboard_scan(SCAN_TTL)
+        _snap_refresh(probes=True)
+        _snap_refresh(versions=True)
     except Exception:
         pass
     while True:
@@ -278,18 +286,13 @@ def _snap_worker() -> None:
         try:
             if time.time() - LAST_SNAP_CLIENT > CLIENT_IDLE_AFTER:
                 continue                # không ai xem — đỡ quét build + GET registry nền
-            with SNAP_LOCK:
-                scan, probes, versions = (SNAP.get("scan"), SNAP.get("probes"),
-                                          SNAP.get("versions"))
+            dashboard_scan(SCAN_TTL)
+            probes, versions = SNAP.get("probes"), SNAP.get("versions")
             now = time.time()
-            _snap_refresh(
-                scan=scan is None or not scan["ok"] or now - scan["at"] > SCAN_TTL,
-                probes=probes is None or now - probes["at"] > SNAP_WORKER_EVERY,
-                # versions hỏng KHÔNG retry nền mỗi tick 3s (spawn npm + GET registry liên
-                # tục khi mạng chết); request path (_render_snap/_fresh_versions) vẫn retry.
-                versions=versions is not None and versions["ok"]
-                and now - versions["at"] > VERSION_TTL,
-            )
+            if probes is None or now - probes["at"] > SNAP_WORKER_EVERY:
+                _snap_refresh(probes=True)
+            if versions is None or now - versions["at"] > VERSION_TTL:
+                _snap_refresh(versions=True)
         except Exception:
             pass                        # tick sau thử lại
 
@@ -323,6 +326,11 @@ async def _lifespan(_app: FastAPI):
     self_update.cleanup_old_files()
     threading.Thread(target=self_update.run_worker, args=(_UPDATE_STOP,),
                      name="auto-update-worker", daemon=True).start()
+    # số phiên bản UA: chỉ đi mạng dưới lifespan, như worker update
+    threading.Thread(target=ua_versions.run_worker, args=(_UPDATE_STOP,),
+                     name="ua-versions-worker", daemon=True).start()
+    threading.Thread(target=fingerprint_bank.run_worker, args=(_UPDATE_STOP,),
+                     name="fingerprint-bank", daemon=True).start()
     try:
         yield
     finally:
@@ -337,20 +345,14 @@ templates = Jinja2Templates(directory=str(HERE / "templates"))
 templates.env.globals["app_version"] = version.APP_VERSION
 templates.env.globals["patcher_instance"] = PATCHER_INSTANCE
 
-# 8-bit cartridge-style favicon: chunky green body, hard black border, square pixels.
-# viewBox 32x32 so it reads crisp at favicon sizes; no anti-aliased curves.
-_FAVICON_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" shape-rendering="crispEdges">'
-                '<rect width="32" height="32" fill="#0a0e27"/>'
-                '<rect x="4" y="2" width="24" height="2" fill="#22c55e"/>'
-                '<rect x="2" y="4" width="2" height="6" fill="#22c55e"/>'
-                '<rect x="28" y="4" width="2" height="6" fill="#22c55e"/>'
-                '<rect x="2" y="10" width="28" height="18" fill="#22c55e"/>'
-                '<rect x="2" y="10" width="3" height="18" fill="#16a34a"/>'
-                '<rect x="27" y="10" width="3" height="18" fill="#16a34a"/>'
-                '<rect x="8" y="14" width="4" height="4" fill="#0a0e27"/>'
-                '<rect x="20" y="14" width="4" height="4" fill="#0a0e27"/>'
-                '<rect x="9" y="20" width="14" height="3" fill="#0a0e27"/>'
-                '</svg>')
+_FAVICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 46" fill="#ff5924">'
+    '<path fill-rule="evenodd" d="M4 19C4 8.5 12 1 23 1s18 7.3 18 17.4c0 5-2.5 9.9-6.3 14.2'
+    'L23 45H8.5l12-12.6C10 32 4 26.7 4 19Zm11-.9c0 4 3 6.9 7.5 6.9s7.6-3.1 7.6-7.2'
+    'c0-3.9-3-7-7.4-7.4-4.5 0-7.7 3.2-7.7 7.3Z"/><path d="M1 35h12L1 45z"/></svg>'
+)
+_ASSET_CACHE = {"Cache-Control": "public, max-age=31536000, immutable"}
+_UI_ASSETS = HERE / "templates" / "assets"
 
 
 @app.get("/favicon.ico", include_in_schema=False)
@@ -361,13 +363,33 @@ def favicon():
 
 @app.get("/font.css", include_in_schema=False)
 def font_css():
-    """VT323 pixel font (latin + vietnamese subsets) as one cached stylesheet.
+    """Be Vietnam Pro, with Latin and Vietnamese subsets embedded in the CSS."""
+    return Response((HERE / "templates" / "_fonts.html").read_bytes(),
+                    media_type="text/css", headers=_ASSET_CACHE)
 
-    Inlined into every page it would add ~35 KB of base64 to each response; served once
-    and cached forever instead. The template render is the only thing that reads it."""
-    css = templates.env.get_template("_fonts.html").render()
-    return Response(css, media_type="text/css",
-                    headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+@app.get("/ui/device.js", include_in_schema=False)
+def device_script():
+    return Response((_UI_ASSETS / "device.js").read_bytes(),
+                    media_type="text/javascript", headers=_ASSET_CACHE)
+
+
+@app.get("/ui/device.png", include_in_schema=False)
+def device_image():
+    return Response((_UI_ASSETS / "device.png").read_bytes(),
+                    media_type="image/png", headers=_ASSET_CACHE)
+
+
+@app.get("/ui/device-case.png", include_in_schema=False)
+def device_case_image():
+    return Response((_UI_ASSETS / "device-case.png").read_bytes(),
+                    media_type="image/png", headers=_ASSET_CACHE)
+
+
+@app.get("/ui/device-board.png", include_in_schema=False)
+def device_board_image():
+    return Response((_UI_ASSETS / "device-board.png").read_bytes(),
+                    media_type="image/png", headers=_ASSET_CACHE)
 
 
 def _error(request: Request, msg: str):
@@ -387,6 +409,99 @@ def logs_page(request: Request):
 @app.get("/api/logs", include_in_schema=False)
 def logs_api():
     return JSONResponse(_gather_logs())
+
+
+@lru_cache(maxsize=1)
+def _traffic_provider_names(token: str, _window: int) -> dict[str, str]:
+    # ponytail: short cache of local names only. Add invalidation if edits need instant updates.
+    data = _get_json(f"http://{HOST}:{ROUTER_PORT}/api/provider-nodes", token)
+    if not isinstance(data, dict) or not isinstance(data.get("nodes"), list):
+        return {}
+    return {
+        row["id"].lower(): row["name"]
+        for row in data["nodes"] if isinstance(row, dict)
+        and isinstance(row.get("id"), str) and isinstance(row.get("name"), str)
+    }
+
+
+@app.get("/api/traffic", include_in_schema=False)
+def traffic():
+    def label(value: str, fallback: str) -> str:
+        value = value.strip()
+        if (not re.fullmatch(r"[\w .+()/:-]{1,96}", value) or "://" in value
+                or sanitize_log_line(value) != value):
+            return fallback
+        return value
+
+    def provider_name(key: str) -> str:
+        configured = label(names.get(key, ""), "")
+        if configured:
+            return configured
+        if key.startswith("openai-compatible-"):
+            return "Provider OpenAI tương thích"
+        if key.startswith("anthropic-compatible-"):
+            return "Provider Anthropic tương thích"
+        return label(key, "Provider chưa rõ")
+
+    result = {"available": False, "active": [], "error": None}
+    token = _router_token()
+    if token:
+        try:
+            data = _get_json(ROUTER_STATS, token, timeout=2.0)
+        except (OSError, ValueError):
+            data = None
+        if isinstance(data, dict) and isinstance(data.get("activeRequests"), list):
+            names = {}
+            counts: dict[tuple[str, str, str | None], int] = {}
+            for row in data["activeRequests"]:
+                if not isinstance(row, dict):
+                    continue
+                provider, model, count = row.get("provider"), row.get("model"), row.get("count")
+                if not isinstance(provider, str) or not isinstance(model, str) or type(count) is not int or count < 1:
+                    continue
+                clients = row.get("clientCounts")
+                known = {name: n for name, n in clients.items()
+                         if name in ("Codex", "Claude Code", "ChatGPT", "ZCode")
+                         and type(n) is int and n > 0} if isinstance(clients, dict) else {}
+                # A missing or inconsistent breakdown must never inflate the router's total.
+                if sum(known.values()) > count:
+                    known.clear()
+                remaining = count - sum(known.values())
+                if remaining:
+                    known[None] = remaining
+                route = (provider.lower(), label(model, "Model chưa rõ"))
+                for client, n in known.items():
+                    key = (*route, client)
+                    counts[key] = counts.get(key, 0) + n
+            error = data.get("errorProvider")
+            error = error.lower() if isinstance(error, str) and error else None
+            if counts or error:
+                try:
+                    names = _traffic_provider_names(token, int(time.monotonic() // 30))
+                except (OSError, ValueError):
+                    pass
+            result = {
+                "available": True,
+                "active": [
+                    {"provider": provider_name(provider), "model": model, "client": client, "count": count}
+                    for (provider, model, client), count in sorted(counts.items(), key=lambda item: (-item[1], item[0][:2]))
+                ],
+                "error": provider_name(error) if error else None,
+            }
+    # TCP peers can outlive requests. Keep them separate from the provider rows.
+    result["connectedApps"] = connected_apps(ROUTER_PORT) if updater and result["available"] else []
+    # Sampling progress is local. It cannot identify a request in the router's aggregate stats.
+    job = fingerprint.JOBS.current()
+    if job and job.state == "sampling" and not job.cancel.event.is_set():
+        for ri, round_ in enumerate(job.rounds, 1):
+            samples = round_["samples"]
+            for si, sample in enumerate(samples, 1):
+                if sample.state == "sending":
+                    result["fingerprint"] = {"round": ri, "sample": si, "samples": len(samples)}
+                    break
+            if "fingerprint" in result:
+                break
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 # ---------------------------------------------------------------- log cleanup
@@ -581,7 +696,8 @@ _UPDATE_STOP = threading.Event()        # dừng auto-update worker lúc shutdow
 @app.get("/")
 def index(request: Request):
     _touch_client()
-    snap = _render_snap()
+    known = request.headers.get("x-dashboard-panels")
+    snap = _render_snap(force=known is not None and request.headers.get("x-dashboard-refresh") == "manual")
     scan, probes, versions = snap["scan"], snap["probes"], snap["versions"]
     states: list[engine.PatchState] = scan["states"]
     error, build_path = scan["error"], scan["build_path"]
@@ -612,7 +728,7 @@ def index(request: Request):
             compat = compat_fn(versions["local"])
     except Exception:
         pass
-    return templates.TemplateResponse(request, "index.html", {
+    ctx = {
         "groups": groups,
         "patch_count": len(states),
         "counts": counts,
@@ -631,6 +747,25 @@ def index(request: Request):
         "bg_refresh_enabled": not _bg_refresh_flag().is_file(),
         "bg_refresh_applied": _bg_refresh_flag_applied(states),
         "model_guard": _model_guard_config(),
+        "ua_versions": ua_versions.status(),
+        "fingerprint": _fingerprint_ctx(),
+    }
+    # Compare only display data. A new scan timestamp alone must not rebuild the patch list.
+    patches = [(s.patch.id, s.patch.group, s.patch.summary, s.state) for s in states]
+    panels = {
+        "patches": (patches, bool(error), compat),
+        "home": (patches, bool(error), compat, versions["local"], probes["router"], probes["headroom"],
+                 ctx["backup_epoch"], ctx["bg_refresh_enabled"], ctx["bg_refresh_applied"]),
+        "guard": ctx["model_guard"],
+        "fingerprint": ctx["fingerprint"],
+        "settings": ctx["ua_versions"],
+    }
+    ctx["rev"] = {name: hashlib.sha256(repr((name, data)).encode()).hexdigest()[:24]
+                  for name, data in panels.items()}
+    ctx["known"] = set(known.split(",")) if known is not None else None
+    template = "panels/dashboard.html" if known is not None else "index.html"
+    return templates.TemplateResponse(request, template, ctx, headers={
+        "Cache-Control": "no-store", "Vary": "X-Dashboard-Panels",
     })
 
 
@@ -739,13 +874,14 @@ def _bg_refresh_flag_applied(states: list | None = None) -> bool:
 
 _MODEL_GUARD_MODES = ("off", "monitor", "balanced", "strict")
 _MODEL_GUARD_NORM = ("date", "free", "prefix")
+# models: mẫu của ID model ĐÃ GỌI mà guard soi; rỗng = mọi model. Model ngoài danh sách guard bỏ qua.
 _MODEL_GUARD_DEFAULT = {
-    "mode": "balanced", "retry": True, "blocked": [], "aliases": [], "rules": {},
+    "mode": "off", "retry": True, "blocked": [], "aliases": [], "models": [], "rules": {},
     "normalize": {"date": True, "free": True, "prefix": True},
 }
 # The router reads model-guard.json on every request and two dashboard tabs may save at once:
 # one writer at a time, each through its own temp file, published by an atomic replace.
-_MODEL_GUARD_LOCK = threading.Lock()
+_MODEL_GUARD_LOCK = threading.RLock()
 
 
 def _model_guard_path() -> Path:
@@ -774,6 +910,13 @@ def _model_guard_rule(value) -> dict:
         items = _model_guard_list(value.get(key))
         if items:
             rule[key] = items
+    note = value.get("note")
+    if isinstance(note, str) and note.strip():
+        rule["note"] = note.strip()[:200]      # router bỏ qua; fingerprint dùng để đánh dấu rule nó ghi
+    previous = value.get("fingerprint_previous")
+    if isinstance(previous, dict):
+        rule["fingerprint_previous"] = _model_guard_rule(
+            {key: previous[key] for key in ("blocked", "note") if key in previous})
     return rule
 
 
@@ -794,12 +937,13 @@ def _model_guard_clean(data) -> dict:
             if isinstance(key, str) and key.strip():
                 rule = _model_guard_rule(value)
                 if rule:
-                    rules[key.strip()[:200]] = rule
+                    rules[key.strip()[:321]] = rule
     return {
-        "mode": data.get("mode") if data.get("mode") in _MODEL_GUARD_MODES else "balanced",
+        "mode": data.get("mode") if data.get("mode") in _MODEL_GUARD_MODES else "off",
         "retry": data.get("retry") is not False,
         "blocked": _model_guard_list(data.get("blocked")),
         "aliases": _model_guard_list(data.get("aliases")),
+        "models": _model_guard_list(data.get("models")),
         "rules": rules,
         "normalize": _model_guard_norm(data.get("normalize")),
     }
@@ -809,7 +953,7 @@ def _model_guard_config() -> dict:
     try:
         return _model_guard_clean(json.loads(_model_guard_path().read_text(encoding="utf-8")))
     except (OSError, ValueError):
-        return dict(_MODEL_GUARD_DEFAULT)
+        return _model_guard_clean(_MODEL_GUARD_DEFAULT)
 
 
 @app.get("/api/model-guard")
@@ -817,12 +961,36 @@ def model_guard_status():
     return JSONResponse({"ok": True, "config": _model_guard_config()})
 
 
+def _model_guard_write(cfg: dict) -> tuple[bool, str]:
+    """Ghi model-guard.json nguyên bộ: file tạm riêng rồi thay atomically — router đọc mỗi request
+    nên không bao giờ được thấy file dở. Trả về (ok, lỗi)."""
+    path = _model_guard_path()
+    payload = json.dumps(cfg, ensure_ascii=False, indent=2)
+    with _MODEL_GUARD_LOCK:
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            tmp.write_text(payload, encoding="utf-8")
+            for attempt in range(4):          # Windows: the replace needs the destination briefly unopened
+                try:
+                    tmp.replace(path)         # atomic: a reader sees the old file or the new one, never a half
+                    break
+                except PermissionError:
+                    if attempt == 3:
+                        raise
+                    time.sleep(0.05)
+        except OSError as e:
+            tmp.unlink(missing_ok=True)
+            return False, str(e)
+    return True, ""
+
+
 @app.post("/settings/model-guard", dependencies=CSRF)
 def set_model_guard(
-    mode: Annotated[str, Form()] = "balanced",
+    mode: Annotated[str, Form()] = "off",
     retry: Annotated[str, Form()] = "1",
     blocked: Annotated[str, Form()] = "",
     aliases: Annotated[str, Form()] = "",
+    models: Annotated[str, Form()] = "",
     rules: Annotated[str, Form()] = "",
     norm_date: Annotated[str, Form()] = "1",
     norm_free: Annotated[str, Form()] = "1",
@@ -840,29 +1008,284 @@ def set_model_guard(
         "retry": retry in ("1", "true", "True"),
         "blocked": blocked.splitlines(),
         "aliases": aliases.splitlines(),
+        "models": models.splitlines(),
         "rules": parsed_rules,
         "normalize": {"date": norm_date in ("1", "true", "True"),
                       "free": norm_free in ("1", "true", "True"),
                       "prefix": norm_prefix in ("1", "true", "True")},
     })
-    path = _model_guard_path()
-    payload = json.dumps(cfg, ensure_ascii=False, indent=2)
-    with _MODEL_GUARD_LOCK:
-        tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    ok, err = _model_guard_write(cfg)
+    if not ok:
+        return JSONResponse({"ok": False, "error": err}, status_code=500)
+    return JSONResponse({"ok": True, "config": cfg, "blocked": _fingerprint_blocked(cfg)})
+
+
+# ---------------------------------------------------------------- số phiên bản trong User-Agent
+
+@app.get("/api/ua-versions")
+def ua_versions_status():
+    """Số trong ua-versions.json, UA router sẽ gửi và trạng thái lần hỏi registry gần nhất."""
+    return JSONResponse({"ok": True, **ua_versions.status()})
+
+
+@app.post("/api/ua-versions/refresh", dependencies=CSRF)
+def ua_versions_refresh():
+    """Nút "Kiểm tra ngay": hỏi registry không chờ hết hạn. Router nhận số mới không cần khởi động lại."""
+    return JSONResponse({"ok": True, **ua_versions.refresh(force=True)})
+
+
+@app.post("/api/ua-versions/auto", dependencies=CSRF)
+def ua_versions_set_auto(auto: Annotated[str, Form()] = "1"):
+    """Công tắc: tắt thì dashboard không hỏi registry nữa và router dùng literal dự phòng."""
+    return JSONResponse(ua_versions.set_auto(auto in ("1", "true", "True")))
+
+
+# ---------------------------------------------------------------- fingerprint (Dubias / lm.ikale.io)
+
+# Rule Model Guard do fingerprint ghi: blocked ["*"] + note bắt đầu bằng dấu này để gỡ đúng rule.
+_FP_NOTE = "fingerprint"
+
+
+def _fp_text(value: str, limit: int = 200) -> str:
+    """Chuỗi an toàn để đặt vào model/provider: không khoảng trắng, không ký tự điều khiển."""
+    value = str(value).strip()
+    if not value or len(value) > limit or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        return ""
+    return value
+
+
+def _fingerprint_blocked(cfg: dict | None = None) -> list[dict]:
+    out = []
+    cfg = _model_guard_config() if cfg is None else cfg
+    for key, rule in cfg["rules"].items():
+        if rule.get("blocked") == ["*"] and str(rule.get("note", "")).startswith(_FP_NOTE):
+            provider, _, model = key.partition("/")
+            out.append({"key": key, "provider": provider, "model": model,
+                        "note": rule["note"][len(_FP_NOTE):].strip(": "),
+                        "mode": "off" if cfg["mode"] == "off" else rule.get(
+                            "mode", "monitor" if model.strip().lower().removeprefix("models/") == "auto" else cfg["mode"])})
+    return out
+
+
+def _fingerprint_ctx() -> dict:
+    return {"enabled": True, "settings": fingerprint.settings(),
+            "package": fingerprint.package_info(),
+            "bank": fingerprint_bank.status(),
+            "blocked": _fingerprint_blocked()}
+
+
+@app.get("/api/fingerprint")
+def fingerprint_status():
+    return JSONResponse({"ok": True, **_fingerprint_ctx()})
+
+
+@app.post("/api/fingerprint/bank", dependencies=CSRF)
+def fingerprint_bank_update(action: Annotated[str, Form()] = "check"):
+    if action not in ("check", "rollback"):
+        return JSONResponse({"ok": False, "error": "Thao tác không hợp lệ."}, status_code=400)
+    bank = fingerprint_bank.refresh(force=action == "check", rollback=action == "rollback")
+    return JSONResponse({"ok": not bank.get("error"), "bank": bank})
+
+
+@app.get("/api/fingerprint/models")
+def fingerprint_models():
+    """Model router đang bán (management API), kèm node và đường gọi mặc định."""
+    try:
+        models = fingerprint.router_models(f"http://{HOST}:{ROUTER_PORT}", _router_token())
+    except Exception as e:  # noqa: BLE001  router tắt / không có token: báo lỗi, dashboard không sập
+        return JSONResponse({"ok": False, "error": f"không đọc được danh sách model của router: {fingerprint.clean(e)}"},
+                            status_code=502)
+    return JSONResponse({"ok": True, "models": models})
+
+
+@app.post("/api/fingerprint/custom/models", dependencies=CSRF)
+def fingerprint_custom_models(
+    base_url: Annotated[str, Form()] = "",
+    endpoint: Annotated[str, Form()] = "",
+    api_key: Annotated[str, Form()] = "",
+    kind: Annotated[str, Form()] = "auto",
+):
+    try:
+        models = fingerprint.custom_models(base_url, endpoint, api_key, kind)
+    except fingerprint.FingerprintError as exc:
+        return JSONResponse({"ok": False, "error": fingerprint.clean(exc, api_key)}, status_code=400)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": fingerprint.clean(exc, api_key)}, status_code=502)
+    return JSONResponse({"ok": True, "models": models}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/fingerprint/run", dependencies=CSRF)
+def fingerprint_run(
+    mode: Annotated[str, Form()] = "router",
+    model: Annotated[str, Form()] = "",
+    upstream: Annotated[str, Form()] = "",
+    provider: Annotated[str, Form()] = "",
+    kind: Annotated[str, Form()] = "auto",
+    rounds: Annotated[str, Form()] = "1",
+    threshold: Annotated[str, Form()] = "",
+    base_url: Annotated[str, Form()] = "",
+    endpoint: Annotated[str, Form()] = "",
+    api_key: Annotated[str, Form()] = "",
+):
+    """Bắt đầu một lượt fingerprint chạy nền; tiến trình và kết quả qua GET /api/fingerprint/job."""
+    model = _fp_text(model)
+    if not model:
+        return JSONResponse({"ok": False, "error": "Model không hợp lệ."}, status_code=400)
+    if mode not in ("router", "custom") or (mode == "router" and (base_url or endpoint or api_key)):
+        return JSONResponse({"ok": False, "error": "Nguồn mô hình không hợp lệ."}, status_code=400)
+    cfg = fingerprint.settings()
+    try:
+        count = int(rounds)
+        if not 1 <= count <= cfg["max_rounds"]:
+            raise ValueError
+    except ValueError:
+        return JSONResponse({"ok": False, "error": f"Số vòng phải là số nguyên từ 1 đến {cfg['max_rounds']}."},
+                            status_code=400)
+    try:
+        limit = float(threshold) if threshold.strip() else cfg["threshold"]
+    except ValueError:
+        limit = -1.0
+    if not 0.5 <= limit <= 0.99:
+        return JSONResponse({"ok": False, "error": "Ngưỡng phải từ 0.5 đến 0.99."}, status_code=400)
+    if mode == "custom":
         try:
-            tmp.write_text(payload, encoding="utf-8")
-            for attempt in range(4):          # Windows: the replace needs the destination briefly unopened
-                try:
-                    tmp.replace(path)         # atomic: a reader sees the old file or the new one, never a half
-                    break
-                except PermissionError:
-                    if attempt == 3:
-                        raise
-                    time.sleep(0.05)
-        except OSError as e:
-            tmp.unlink(missing_ok=True)
-            return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
-    return JSONResponse({"ok": True, "config": cfg})
+            destination, kind = fingerprint.custom_target(base_url, endpoint, api_key, kind)
+        except fingerprint.FingerprintError as exc:
+            return JSONResponse({"ok": False, "error": fingerprint.clean(exc, api_key)}, status_code=400)
+        upstream, provider = model, ""
+        token = None
+    else:
+        if kind not in (*fingerprint.KINDS, "auto"):
+            return JSONResponse({"ok": False, "error": "Đường gọi không hợp lệ."}, status_code=400)
+        upstream = _fp_text(upstream) or model.rsplit("/", 1)[-1]
+        provider = _fp_text(provider, 120)
+        token = _router_token()
+        if not token:
+            return JSONResponse({"ok": False, "error": "Không đọc được token của 9router (auth/cli-secret)."},
+                                status_code=409)
+        destination = f"http://{HOST}:{ROUTER_PORT}"
+    target = fingerprint.Target(model, upstream, provider, kind)
+    try:
+        job = fingerprint.JOBS.start(base=destination, token=token, rounds=count,
+                                     threshold=limit, config=cfg,
+                                     target=target, mode=mode, api_key=api_key, endpoint=endpoint)
+    except fingerprint.FingerprintError as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=409)
+    return JSONResponse({"ok": True, "job": job.snapshot()})
+
+
+@app.post("/api/fingerprint/retry", dependencies=CSRF)
+def fingerprint_retry(
+    id: Annotated[str, Form()] = "",
+    round: Annotated[str, Form()] = "",
+    # FastAPI treats a blank scalar as absent. Only omission may request all three samples.
+    sample: Annotated[list[str] | None, Form()] = None,
+    whole: Annotated[str, Form()] = "",
+    language: Annotated[str, Form()] = "",
+    mode: Annotated[str, Form()] = "router",
+    base_url: Annotated[str, Form()] = "",
+    endpoint: Annotated[str, Form()] = "",
+    api_key: Annotated[str, Form()] = "",
+    kind: Annotated[str, Form()] = "auto",
+):
+    if not _fp_text(id) or not re.fullmatch("[0-9]", round):
+        return JSONResponse({"ok": False, "error": "Lượt hoặc vòng kiểm tra không hợp lệ."}, status_code=400)
+    if sample is not None:
+        if whole or len(sample) != 1 or sample[0] not in ("0", "1", "2"):
+            return JSONResponse({"ok": False, "error": "Mẫu kiểm tra không hợp lệ."}, status_code=400)
+    elif language:
+        return JSONResponse({"ok": False, "error": "Chọn một mẫu để đổi ngôn ngữ."}, status_code=400)
+    elif whole != "1" and (mode == "custom" or whole):
+        # Older router clients request a whole round by omitting sample.
+        return JSONResponse({"ok": False, "error": "Chọn mẫu cần thử lại hoặc chạy lại cả vòng."}, status_code=400)
+    custom = {}
+    if mode == "custom":
+        try:
+            destination, kind = fingerprint.custom_target(base_url, endpoint, api_key, kind)
+        except fingerprint.FingerprintError as exc:
+            return JSONResponse({"ok": False, "error": fingerprint.clean(exc, api_key)}, status_code=400)
+        custom = dict(api_key=api_key, destination=destination, kind=kind)
+        token = None
+    else:
+        if mode != "router" or api_key or base_url or endpoint or kind != "auto":
+            return JSONResponse({"ok": False, "error": "Nguồn mô hình không hợp lệ."}, status_code=400)
+        token = _router_token()
+        if not token:
+            return JSONResponse({"ok": False, "error": "Không đọc được token của 9router."}, status_code=409)
+    try:
+        job = fingerprint.JOBS.retry(jid=id, round_index=int(round), sample_index=int(sample[0]) if sample else None,
+                                     language=language, token=token, **custom)
+    except fingerprint.FingerprintError as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=409)
+    return JSONResponse({"ok": True, "job": job.snapshot()})
+
+
+@app.get("/api/fingerprint/job")
+def fingerprint_job(id: str = ""):
+    job = fingerprint.JOBS.get(id) if id else (fingerprint.JOBS.current() or fingerprint.JOBS.last())
+    if job is None:
+        return JSONResponse({"ok": False, "error": "Chưa có lượt fingerprint nào."}, status_code=404)
+    return JSONResponse({"ok": True, "job": job.snapshot()})
+
+
+@app.post("/api/fingerprint/stop", dependencies=CSRF)
+def fingerprint_stop(id: Annotated[str, Form()] = ""):
+    return JSONResponse({"ok": True, "stopped": fingerprint.JOBS.cancel(id) is not None})
+
+
+@app.post("/api/fingerprint/block", dependencies=CSRF)
+def fingerprint_block(
+    provider: Annotated[str, Form()] = "",
+    model: Annotated[str, Form()] = "",
+    note: Annotated[str, Form()] = "",
+):
+    """Lưu rule blocked ["*"] cho một cặp; việc chặn phụ thuộc mode Model Guard hiện có."""
+    provider, model = _fp_text(provider, 120), _fp_text(model)
+    if not provider or not model:
+        return JSONResponse({"ok": False, "error": "Cần id provider và tên model."}, status_code=400)
+    with _MODEL_GUARD_LOCK:
+        cfg = _model_guard_config()
+        key = f"{provider}/{model}"
+        rule = cfg["rules"].setdefault(key, {})
+        if "fingerprint_previous" not in rule:
+            legacy = rule.get("blocked") == ["*"] and str(rule.get("note", "")).startswith(_FP_NOTE)
+            rule["fingerprint_previous"] = {} if legacy else {
+                field: rule[field] for field in ("blocked", "note") if field in rule}
+        rule.update(blocked=["*"], note=f"{_FP_NOTE}: {note.strip()}"[:200].rstrip())
+        # guard chỉ soi các model trong `models`: một rule cho model ngoài danh sách sẽ không có tác dụng
+        if cfg["models"] and model not in cfg["models"]:
+            cfg["models"] = _model_guard_list([*cfg["models"], model])
+        ok, err = _model_guard_write(cfg)
+        if not ok:
+            return JSONResponse({"ok": False, "error": err}, status_code=500)
+        blocked = _fingerprint_blocked(cfg)
+        mode = next(item["mode"] for item in blocked if item["key"] == key)
+        return JSONResponse({"ok": True, "key": key, "mode": mode, "blocked": blocked})
+
+
+@app.post("/api/fingerprint/unblock", dependencies=CSRF)
+def fingerprint_unblock(
+    provider: Annotated[str, Form()] = "",
+    model: Annotated[str, Form()] = "",
+):
+    """Gỡ rule fingerprint của một cặp provider/model; rule viết tay khác giữ nguyên."""
+    provider, model = _fp_text(provider, 120), _fp_text(model)
+    with _MODEL_GUARD_LOCK:
+        cfg = _model_guard_config()
+        key = f"{provider}/{model}"
+        rule = cfg["rules"].get(key)
+        if not rule or not str(rule.get("note", "")).startswith(_FP_NOTE):
+            return JSONResponse({"ok": False, "error": "Cặp này không có rule do fingerprint ghi."}, status_code=409)
+        previous = rule.pop("fingerprint_previous", {})
+        rule.pop("blocked", None)
+        rule.pop("note", None)
+        rule.update(previous)
+        if not rule:
+            del cfg["rules"][key]
+        ok, err = _model_guard_write(cfg)
+        if not ok:
+            return JSONResponse({"ok": False, "error": err}, status_code=500)
+        return JSONResponse({"ok": True, "blocked": _fingerprint_blocked(cfg)})
 
 
 @app.post("/update/self", dependencies=CSRF)
@@ -1323,6 +1746,30 @@ def _log_files(log_dir: Path, per_kind_limit: int = 5) -> list[tuple[str, Path]]
     return files
 
 
+def _tail_log(path: Path, limit: int = 200) -> list[str]:
+    # One extra newline keeps a partial UTF-8 line at the seek boundary out of the result.
+    with open(path, "rb") as fh:
+        pos = fh.seek(0, os.SEEK_END)
+        chunks, newlines = [], 0
+        while pos and newlines <= limit:
+            size = min(pos, 65536)
+            pos -= size
+            fh.seek(pos)
+            chunk = fh.read(size)
+            chunks.append(chunk)
+            # CR-only progress logs count too. Never count both halves of a split CRLF.
+            newlines += chunk.count(b"\n") + chunk.count(b"\r") - chunk.count(b"\r\n")
+            if len(chunks) > 1 and chunk.endswith(b"\r") and chunks[-2].startswith(b"\n"):
+                newlines -= 1
+    return [line.decode("utf-8", "replace")
+            for line in b"".join(reversed(chunks)).splitlines()[-limit:]]
+
+
+@lru_cache(maxsize=1)
+def _os_label() -> str:
+    return platform.system() + " " + platform.release()
+
+
 def _gather_logs() -> dict:
     """Aggregate boot + app/service log lines, history runs, and system context.
 
@@ -1335,16 +1782,15 @@ def _gather_logs() -> dict:
     buckets: dict[str, list[str]] = {"app": [], "router": [], "headroom": []}
     for kind, f in _log_files(app_paths.get_log_dir()):
         try:
-            with open(f, "r", encoding="utf-8", errors="replace") as fh:
-                # ponytail: tail-only, a runaway router log must not be slurped on render;
-                # add real paging if a single restart log's tail ever stops being enough
-                body = list(deque(fh, maxlen=200))
+            body = _tail_log(f)
         except OSError:
             continue
         # 'other' covers the pre-split naming and the app's own app.log -> App tab
         target = buckets.get(kind, buckets["app"])
-        for ln in body:
-            target.append(sanitize_log_line(ln.rstrip("\r\n"), terms))
+        # Filter the catalogue once per tail, still redact each matching line in full.
+        text = "\n".join(body)
+        matches = tuple(term for term in terms if term in text)
+        target.extend(sanitize_log_line(line, matches) for line in body)
     history = []
     for h in _load_history():
         history.append({
@@ -1358,7 +1804,7 @@ def _gather_logs() -> dict:
     local, latest = _fresh_versions()
     context = {
         "python": sys.version.split()[0],
-        "os": platform.system() + " " + platform.release(),
+        "os": _os_label(),
         # never the app/home path: the export leaves the machine
         "versions": f"9router local {local} / npm {latest}",
     }

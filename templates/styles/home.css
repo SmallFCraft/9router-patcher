@@ -1,0 +1,332 @@
+.hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: 246px;
+  display: flex;
+  align-items: center;
+  background: linear-gradient(108deg, var(--surface) 32%, var(--hero) 90%);
+}
+.hero-body {
+  padding: 32px 0 32px 3.6%;
+  position: relative;
+  max-width: 100%;
+}
+.hero-heading {
+  gap: 16px;
+}
+.hero h2 {
+  font-size: 27px;
+  letter-spacing: -0.035em;
+  font-weight: 600;
+}
+.live-dot {
+  width: 13px;
+  height: 13px;
+  margin-left: 6px;
+  outline: 6px solid var(--mist);
+}
+.stopped .live-dot {
+  background: var(--bad);
+  outline-color: var(--rose);
+}
+.trouble .live-dot {
+  background: var(--orange);
+  outline-color: var(--tint);
+}
+.endpoint {
+  gap: 13px;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.endpoint i {
+  height: 13px;
+  width: 1px;
+  background: var(--track);
+}
+.endpoint .mono {
+  font-size: 15px;
+  color: var(--body);
+}
+.endpoint .iconbtn {
+  width: 25px;
+  height: 25px;
+  margin-left: -8px;
+}
+.endpoint .ic {
+  width: 15px;
+  height: 15px;
+}
+.commands {
+  margin-top: 30px;
+}
+.commands .btn {
+  min-height: 41px;
+  padding-inline: 16px;
+}
+.commands .graphite svg:last-child {
+  margin-left: 4px;
+  width: 14px;
+}
+.device-field {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 58%;
+}
+.device-field:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle, var(--dot) 0.95px, transparent 1.05px) 50%
+    50%/14px 14px;
+  mask-image: linear-gradient(to right, transparent, #000 40%);
+}
+.trace {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  color: var(--track);
+  mask-image: linear-gradient(to right, transparent, #000 26%);
+}
+.junction {
+  fill: var(--surface);
+  stroke: var(--orange);
+  stroke-width: 1.7;
+}
+.stopped .junction {
+  stroke: var(--dim);
+}
+#product {
+  position: absolute;
+  inset: 3% 5% 3% 10%;
+}
+#product img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+#resetModel {
+  position: absolute;
+  bottom: 10px;
+  right: 12px;
+}
+#product canvas:focus-visible {
+  outline-offset: -5px;
+  border-radius: 14px;
+}
+.overview-grid {
+  margin-top: var(--gap);
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(345px, 1fr);
+  gap: var(--gap);
+}
+.patches-panel,
+.system-panel {
+  display: flex;
+  flex-direction: column;
+}
+.numbers {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  margin: 22px 0 13px;
+}
+.numbers b {
+  font-size: 30px;
+  line-height: 1.15;
+  letter-spacing: -0.04em;
+}
+.numbers .total {
+  color: var(--muted);
+  font-size: 17px;
+  font-weight: 500;
+}
+.numbers .quiet {
+  font-size: 13px;
+}
+.numbers .percent {
+  margin-left: auto;
+  color: var(--green);
+  font-size: 15px;
+  font-weight: 600;
+}
+.meter {
+  display: flex;
+  gap: 1.5px;
+  min-height: 19px;
+  margin: 0 0 24px;
+}
+.needs {
+  border-top: 1px solid var(--rule);
+  padding-top: 19px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.needs h3 {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  font-size: 14px;
+  letter-spacing: -0.01em;
+}
+.needs .btn {
+  min-height: 34px;
+  font-size: 12px;
+  padding: 7px 12px;
+}
+.todo {
+  width: 100%;
+  display: flex;
+  text-align: left;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 0;
+  flex: 1;
+  border-bottom: 1px solid var(--rule);
+}
+.todo:last-child {
+  border-bottom: 0;
+  padding-bottom: 1px;
+}
+.todo > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}
+.todo b {
+  display: block;
+  font-weight: 500;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.todo small {
+  display: block;
+  margin-top: 3px;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.todo > .ic {
+  width: 16px;
+  color: var(--dim);
+}
+.todo:hover b {
+  color: var(--hot);
+}
+.todo-icon {
+  width: 33px;
+  height: 33px;
+  display: grid;
+  place-items: center;
+  background: var(--paper);
+  color: var(--body);
+  border-radius: 9px;
+  flex: none;
+}
+.todo-icon .ic {
+  width: 17px;
+  height: 17px;
+}
+.system-panel .row {
+  flex: 1;
+  min-height: 64px;
+}
+.system-panel .row:last-child {
+  padding-bottom: 0;
+}
+.system-panel .row > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 500;
+  color: var(--body);
+}
+.system-panel .row .ic {
+  color: var(--muted);
+}
+.system-panel .row > span:last-child {
+  font-size: 13px;
+  text-align: right;
+}
+.system-panel .row .mono {
+  font-size: 12px;
+}
+.system-panel .row .quiet {
+  display: block;
+  font-weight: 400;
+  margin-top: 1px;
+  font-size: 12px;
+}
+.todo b {
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.todo-more {
+  margin-top: 12px;
+}
+.zero {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 18px 0;
+  border-top: 1px solid var(--rule);
+}
+.zero > .ic {
+  width: 32px;
+  height: 32px;
+  color: var(--green);
+}
+.zero.error > .ic {
+  color: var(--warn);
+}
+.system-panel .badge.ok .ic {
+  color: inherit;
+}
+.system-panel .row .ic {
+  flex: none;
+}
+.system-panel .row .link {
+  text-align: right;
+}
+.system-panel .badge {
+  white-space: normal;
+}
+.service-dialog .row {
+  flex-wrap: wrap;
+}
+.service-dialog .row small {
+  display: block;
+}
+.service-dialog .btn {
+  flex-shrink: 0;
+}
+.service-dialog form {
+  margin-left: auto;
+}
+.service-dialog[open] {
+  pointer-events: auto;
+}
+.meter {
+  background: linear-gradient(
+    to right,
+    var(--light) var(--done),
+    var(--orange) var(--done) var(--broken),
+    var(--bad) var(--broken)
+  );
+  mask-image: repeating-linear-gradient(
+    to right,
+    black 0 calc(100% / 72 - 1.6px),
+    transparent calc(100% / 72 - 1.6px) calc(100% / 72)
+  );
+  border-radius: 2px;
+}

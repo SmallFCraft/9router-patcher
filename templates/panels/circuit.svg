@@ -1,0 +1,8 @@
+<svg class="trace" viewBox="0 0 640 250" fill="none" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <g stroke="currentColor" stroke-width="1.2" stroke-linejoin="round">
+       <path d="M14 5 120 66 185 66 277 119M217 137 128 188H34M398 101 477 54H534L638 -6M447 147 554 209H668M338 163 396 197 396 217 457 252"/>
+       <path stroke-dasharray="4 5" d="M86 253 155 214H200L268 175M432 160 489 193H513L631 262M400 142 486 92H563L649 42M228 101 157 59 157 36 67 -16M271 154 172 97H101L31 56"/>
+      </g>
+      <g class="junction"><circle cx="128" cy="188" r="4"/><circle cx="534" cy="54" r="4"/><circle cx="554" cy="209" r="4"/><circle cx="185" cy="66" r="3"/><circle cx="396" cy="217" r="3"/></g>
+      <path d="M102 126h10m-5 -5v10M493 14h10m-5 -5v10M577 128h10m-5 -5v10M246 224h10m-5 -5v10" stroke="currentColor" stroke-width="1.5"/>
+     </svg>

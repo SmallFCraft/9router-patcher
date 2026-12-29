@@ -69,7 +69,8 @@ def _stock(rel: str, by) -> str:
         src = (engine.build_dir() / rel).read_text(encoding="utf-8")
     except (OSError, AttributeError):
         pytest.skip("installed build not available")
-    for pid in ("turn-window-xingchi", "response-header-timeout-no-retry"):
+    for pid in ("turn-window-xingchi", "response-header-timeout-no-retry",
+                "strip-nul-from-request-body"):
         p = by[pid]
         if p.replace in src:
             src = src.replace(p.replace, p.find)

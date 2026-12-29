@@ -1,0 +1,101 @@
+.logs-panel {
+  overflow-wrap: anywhere;
+  --log-terminal-bg: #101820;
+  --log-terminal-text: #d6e0da;
+  --log-terminal-muted: #94a39d;
+  --log-terminal-rule: #29383d;
+}
+.logtabs, .log-filters, .log-tools, .log-footer, #log-levels {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+}
+.logtabs, #log-levels { gap: 4px; }
+.logtabs { margin: 18px 0; }
+.logtabs .tab, #log-levels .fchip {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 37px;
+  padding: 8px 12px; font-size: 13px; font-weight: 500; border-radius: 8px; color: var(--muted);
+}
+.logtabs .tab:hover, #log-levels .fchip:enabled:hover, .lnav button:enabled:hover { background: var(--hover); }
+.logtabs .tab.active, #log-levels .fchip.on, .log-tools button[aria-pressed=true] {
+  color: var(--hot); background: var(--tint); border-color: transparent;
+}
+.logtabs .tcount { font-weight: 600; }
+.logtabs .tab:has(.tcount:not([hidden])) .tab-total { display: none; }
+.lsearch { position: relative; flex: 1 1 260px; min-width: 0; display: flex; align-items: center; }
+.lsearch > svg { position: absolute; left: 13px; color: var(--muted); }
+.lsearch input { width: 100%; padding: 10px 100px 10px 40px; }
+.lsearch input::-webkit-search-cancel-button { appearance: none; }
+.lnav { position: absolute; right: 5px; display: flex; }
+.lnav button { display: grid; place-items: center; width: 30px; height: 32px; color: var(--muted); border-radius: 6px; }
+.lnav button svg { width: 16px; height: 16px; }
+.lnav .lprev svg { transform: rotate(180deg); }
+.log-tools { margin: 16px 0; }
+#log-bottom svg { transform: rotate(90deg); }
+#log-search-count, .log-footer > span { margin-right: auto; }
+.log-footer { border-top: 1px solid var(--rule); padding-top: 18px; }
+.log-empty { color: var(--muted); padding: 42px 0; text-align: center; }
+.logs-panel .logscroll {
+  max-height: min(62vh, 620px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--log-terminal-rule);
+  border-radius: 11px;
+  background: var(--log-terminal-bg);
+  scrollbar-color: #52615e var(--log-terminal-bg);
+}
+.logs-panel .logscroll pre {
+  margin: 0;
+  padding: 8px 0;
+  font: 13px/1.65 ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
+  tab-size: 2;
+  color: var(--log-terminal-text);
+}
+.logline {
+  display: block;
+  min-height: 1.75em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 4px 13px;
+  border-left: 2px solid transparent;
+}
+.logline.log-err { color: #ff9a96; background: #321f24; border-left-color: #f06a68; }
+.logline.log-warn { color: #f4ca7c; background: #2c281d; border-left-color: #d59a3d; }
+.logs-panel .lcur { outline: 2px solid #ff9d5d; outline-offset: -2px; }
+mark.lhit { background: #f2c766; color: #1b1c18; border-radius: 2px; }
+.logscroll.shownum .logline { position: relative; padding-left: 4.5em; }
+.logscroll.shownum .logline::before {
+  content: attr(data-ln); position: absolute; left: 0; width: 3.5em; text-align: right;
+  color: var(--log-terminal-muted); border-right: 1px solid var(--log-terminal-rule); padding-right: .5em;
+}
+.logs-panel .codewrap.nw pre, .logs-panel .nw .logline { white-space: pre; overflow-wrap: normal; }
+.logs-panel .nw .logline { min-width: 100%; width: max-content; }
+.logs-panel .history-run {
+  margin-bottom: 10px;
+  padding: 15px;
+  border: 1px solid var(--log-terminal-rule);
+  border-radius: 10px;
+  background: var(--log-terminal-bg);
+  color: var(--log-terminal-text);
+}
+.logs-panel .history-run .muted { color: var(--log-terminal-muted); }
+.logs-panel .step-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.logs-panel .steps { list-style: none; margin: 0; padding: 0; }
+.logs-panel .step { margin-top: 16px; }
+.logs-panel .step-num { float: left; margin-right: 8px; color: var(--muted); }
+.logs-panel .step .codewrap { position: relative; margin-top: 8px; }
+.logs-panel .step pre {
+  padding: 12px 46px 12px 12px;
+  border: 1px solid var(--log-terminal-rule);
+  border-radius: 8px;
+  background: #0b1217;
+  color: var(--log-terminal-text);
+  font: 12px/1.65 ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
+  overflow: auto;
+}
+.logs-panel .copybtn { position: absolute; right: 6px; top: 6px; }
+@media (max-width: 680px) {
+  .logtabs .tab, #log-levels .fchip { padding: 7px 9px; gap: 5px; font-size: 12px; }
+  .log-tools, .log-footer { gap: 6px; }
+  #log-search-count, .log-footer > span { flex-basis: 100%; }
+  .log-tools .btn { flex: 1 0 auto; }
+  .logs-panel .logscroll pre { font-size: 12px; }
+}

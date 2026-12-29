@@ -1,0 +1,44 @@
+{% from "_macros.html" import icon, copy_btn %}
+{% if known is not none %}<main data-scan-epoch="{{ now_epoch }}" data-scan-seconds="{{ scan_seconds | string | replace('.', ',') }}">{% endif %}
+  {% set todo = groups | rejectattr('state', 'equalto', 'applied') | list %}
+  {% set completed = groups | selectattr('state', 'equalto', 'applied') | list %}
+  {% set tones = {'applied':'ready', 'clean':'pending', 'partial':'partial', 'dead-anchor':'error'} %}
+  {% set incompatible = compat and compat.get('relation') in ('newer', 'older') %}
+  {% if not known or rev.home not in known %}
+  {% if error %}
+    <p class="banner">{{ icon('alert') }}<span>Không quét được bản cài. Hãy kiểm tra nhật ký và thử lại.</span></p>
+  {% elif dead %}
+    <p class="banner">{{ icon('alert') }}<span>Không tìm thấy vị trí cần vá cho {{ dead | join(', ') }}. <a href="#patches/errors">Xem nhóm bị lỗi</a></span></p>
+  {% endif %}
+  {% if incompatible %}
+    <form id="home-align-target-form" method="post" action="/router/align-target"></form>
+    <p class="banner">{{ icon('alert') }}<span>9router v{{ compat.local }} {{ 'cũ hơn' if compat.relation == 'older' else 'mới hơn' }} bản hỗ trợ (v{{ compat.target }}). Cài lại bản hỗ trợ để mở khóa thao tác áp dụng.</span>
+      <button class="btn btn-primary btn-sm" type="submit" form="home-align-target-form" data-confirm="Cài đặt lại 9router v{{ compat.target }}? Các bản vá sẽ được áp dụng lại.">{{ icon('undo') }}Cài đặt lại v{{ compat.target }}</button>
+    </p>
+  {% endif %}
+  <section data-page="home" id="home" data-rev="{{ rev.home }}" aria-label="Tổng quan" data-device-script="/ui/device.js?v=8" data-device-art="/ui/device.png?v=3" data-device-case="/ui/device-case.png?v=3" data-device-board="/ui/device-board.png?v=3">{% include 'panels/home.html' %}</section>
+  {% endif %}
+  {% if not known or rev.patches not in known %}
+  <section data-page="patches" id="patches" data-rev="{{ rev.patches }}" aria-label="Bản vá">{% include 'panels/patches.html' %}</section>
+  {% endif %}
+  {% if known is none %}
+  <section data-page="update" id="update" aria-label="Cập nhật" hidden>
+    <div class="panel toolbar">
+      <span role="status">Đang tải thông tin cập nhật…</span>
+      <button type="button" class="btn btn-sm" data-retry hidden>{{ icon('refresh') }}Thử lại</button>
+    </div>
+  </section>
+  {% endif %}
+  {% if not known or rev.guard not in known %}
+  <section data-page="guard" id="guard" data-rev="{{ rev.guard }}" aria-label="Model Guard">{% include 'panels/guard.html' %}</section>
+  {% endif %}
+  {% if not known or rev.fingerprint not in known %}
+  <section data-page="fingerprint" id="fingerprint" data-rev="{{ rev.fingerprint }}" aria-label="Fingerprint">{% include 'panels/fingerprint.html' %}</section>
+  {% endif %}
+  {% if not known or rev.settings not in known %}
+  <section data-page="settings" id="settings" data-rev="{{ rev.settings }}" aria-label="Cài đặt">{% include 'panels/settings.html' %}</section>
+  {% endif %}
+  {% if known is none %}
+  <section data-page="logs" id="logs" aria-label="Nhật ký" hidden></section>
+  {% endif %}
+{% if known is not none %}</main>{% endif %}

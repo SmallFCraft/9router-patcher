@@ -1,0 +1,87 @@
+{% set labels = {'applied': 'Đã áp dụng', 'clean': 'Chưa áp dụng', 'partial': 'Một phần', 'dead-anchor': 'Lỗi vị trí vá'} %}
+{% if groups %}
+<section class="panel flock" aria-label="Nhóm bản vá">
+  <div class="patch-actions">
+    <div>
+      <h2>{{ icon('chip') }} {{ patch_count }} bản vá · {{ groups|length }} nhóm</h2>
+      <p class="small muted">Đã áp dụng {{ counts.applied }} · {{ patch_count - counts.applied }} cần xử lý · Quét trong <span id="scan-seconds">{{ scan_seconds | string | replace('.', ',') }}</span> giây</p>
+    </div>
+    <div class="toolbar">
+      {% if counts.clean or counts.partial %}
+        <form method="post" action="/apply" id="apply-all-form">
+          <button class="btn btn-primary" type="submit" {% if incompatible %}disabled title="Cài lại phiên bản tương thích trước khi áp dụng"{% endif %}>{{ icon('check') }}Áp dụng tất cả</button>
+        </form>
+      {% endif %}
+      {% if counts.applied %}
+        <form id="revert-all-form" method="post" action="/revert">
+          <input type="hidden" name="group" value="all">
+          <button class="btn btn-danger" type="submit" data-confirm="Gỡ tất cả bản vá khỏi 9router? Một bản sao lưu chung sẽ được tạo trước khi gỡ.">{{ icon('undo') }}Gỡ tất cả</button>
+        </form>
+      {% endif %}
+    </div>
+  </div>
+  <div class="flock-row">
+    <div class="fsearch" role="search">
+      <span class="fsearch-ic">{{ icon('search') }}</span>
+      <input type="search" id="patch-search" autocomplete="off" spellcheck="false"
+             placeholder="Tìm bản vá hoặc nhóm  (/)" aria-label="Tìm nhóm và bản vá theo tên hoặc mô tả">
+      <button type="button" class="fsearch-clear" id="patch-search-clear" hidden
+              title="Xóa lọc" aria-label="Xóa lọc">{{ icon('x') }}</button>
+    </div>
+    <div class="fview" role="group" aria-label="Chế độ hiển thị">
+      <button type="button" class="seg on" data-view="card" title="Chế độ thẻ">{{ icon('grid') }}Thẻ</button>
+      <button type="button" class="seg" data-view="compact" title="Chế độ gọn">{{ icon('list') }}Gọn</button>
+    </div>
+    <button type="button" class="btn btn-ghost btn-sm" id="fold-all" title="Thu gọn / mở rộng tất cả">{{ icon('chevron') }}<span>Thu gọn</span></button>
+  </div>
+  <div class="flock-row fchips" role="group" aria-label="Lọc theo trạng thái">
+    <button type="button" class="fchip on" data-state="all">Tất cả <strong>{{ groups|length }}</strong></button>
+    {% if groups|length > group_counts.applied %}<button type="button" class="fchip" data-state="pending">Cần xử lý <strong>{{ groups|length - group_counts.applied }}</strong></button>{% endif %}
+    {% for state, label in labels.items() %}
+      {% if group_counts[state] %}<button type="button" class="fchip" data-state="{{ state }}">{{ label }} <strong>{{ group_counts[state] }}</strong></button>{% endif %}
+    {% endfor %}
+    <span class="meta ffound" id="filter-found" aria-live="polite"></span>
+  </div>
+  <p class="flock-empty" id="patch-empty" hidden>Không có nhóm nào khớp bộ lọc.
+    <button class="link" type="button" data-clear-patch-filter>Đặt lại bộ lọc</button>
+  </p>
+  <div id="chipLab"></div>
+</section>
+<section class="ggrid">
+{% for g in todo + completed %}
+  <article class="card gcard" data-state="{{ g.state }}" data-gname="{{ g.name | lower }}" tabindex="-1">
+    <header>
+      <button type="button" class="gfold" aria-expanded="true" title="Thu gọn / mở rộng" aria-label="Thu gọn hoặc mở nhóm {{ g.name }}">{{ icon('chevron') }}</button>
+      <h3 class="gname">{{ g.name }}</h3>
+      <span class="gcount">{{ g.members | length }} bản vá</span>
+      <span class="badge {{ {'applied':'ok','dead-anchor':'bad'}.get(g.state,'warn') }}">{{ labels[g.state] }}</span>
+      <div class="gactions">
+        {% if g.members | selectattr("state", "in", ["clean", "partial"]) | list %}
+        <form method="post" action="/apply">
+          <input type="hidden" name="ids" value="{{ g.name }}">
+          <button class="btn btn-ghost btn-sm" type="submit" {% if incompatible %}disabled title="Cài lại phiên bản tương thích trước khi áp dụng"{% endif %}>{{ icon('play') }}Áp dụng</button>
+        </form>
+        {% endif %}
+        {% if g.members | selectattr("state", "in", ["applied", "partial"]) | list %}
+        <form method="post" action="/revert">
+          <input type="hidden" name="group" value="{{ g.name }}">
+          <button class="btn btn-danger btn-sm" type="submit"
+                  data-confirm="Gỡ toàn bộ {{ g.members | length }} bản vá của nhóm «{{ g.name }}»?">{{ icon('undo') }}Gỡ</button>
+        </form>
+        {% endif %}
+      </div>
+    </header>
+    <div class="gbody">
+    {% for s in g.members %}
+      <div class="patch-row" data-key="{{ s.patch.id }}">
+        <span class="patch-id">{{ s.patch.id }}</span>
+        <span class="patch-summary">{{ s.patch.summary }}</span>
+        <span class="badge {{ {'applied':'ok','clean':'warn','dead-anchor':'bad'}.get(s.state,'warn') }}">{{ labels[s.state] }}</span>
+      </div>
+    {% endfor %}</div>
+  </article>
+{% endfor %}
+</section>
+{% elif not error %}
+  <p class="panel muted">Chưa có bản vá trong danh mục.</p>
+{% endif %}

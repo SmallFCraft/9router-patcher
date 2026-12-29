@@ -1,0 +1,29 @@
+<section class="card panel tool-panel" aria-label="Ứng dụng">
+  <div class="tool-row">
+    <span>Khởi động và cập nhật<small>Quản lý khởi động cùng Windows và tự động cập nhật Patch Manager.</small></span>
+    <a class="btn btn-sm" href="/update">Mở trang cập nhật</a>
+  </div>
+</section>
+<section class="card panel tool-panel" aria-label="Phiên bản User-Agent">
+  <div class="panel-head"><h2>{{ icon('tag') }}User-Agent của client</h2></div>
+  <label class="tool-row">
+    <span>Tự lấy phiên bản mới nhất<small>Kiểm tra npm mỗi ngày một lần. Router nhận phiên bản mới mà không cần khởi động lại.</small></span>
+    <input type="checkbox" role="switch" id="ua-auto" {% if ua_versions.auto %}checked{% endif %}>
+  </label>
+  <div class="tool-row">Codex CLI <span class="mono small" id="ua-codex">{{ ua_versions.effective.codex }}</span></div>
+  <div class="tool-row">Claude Code <span class="mono small" id="ua-cli">{{ ua_versions.effective.cli }}</span></div>
+  <div class="toolbar tool-actions">
+    <button class="btn" type="button" id="ua-refresh">{{ icon('refresh') }}Kiểm tra ngay</button>
+    <span id="ua-state" class="muted small" role="status">
+      {% if not ua_versions.auto %}Chế độ tự cập nhật phiên bản đang tắt.
+      {% elif ua_versions.error %}Lần kiểm tra gần nhất gặp lỗi {{ ua_versions.error }}
+      {% elif ua_versions.fetchedAt %}Đã kiểm tra lúc {{ ua_versions.fetchedAt }} (UTC){{ ' · Sắp kiểm tra lại' if ua_versions.stale else '' }}
+      {% else %}Chưa kiểm tra npm.{% endif %}
+    </span>
+    <span class="small muted" id="ua-msg" role="status"></span>
+  </div>
+  <details data-key="ua-details">
+    <summary>Phiên bản dự phòng và biến môi trường</summary>
+    <p class="small muted">Router ưu tiên <code>9R_UA_CODEX</code> và <code>9R_UA_CLI</code>. Khi chưa đặt hai biến này, tắt công tắc hoặc đặt <code>9R_UA_AUTO=0</code> để dùng phiên bản dự phòng <code>{{ ua_versions.fallback.codex }}</code> và <code>{{ ua_versions.fallback.cli }}</code>.</p>
+  </details>
+</section>

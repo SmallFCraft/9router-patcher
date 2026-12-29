@@ -1,0 +1,628 @@
+.compact .device-field {
+  display: none;
+}
+.compact .hero {
+  min-height: 105px;
+}
+.compact .hero-body {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  width: 100%;
+  padding: 18px var(--pad);
+  column-gap: 16px;
+  align-items: center;
+}
+.compact .hero-heading h2 {
+  font-size: 21px;
+}
+.compact .endpoint {
+  margin-top: 4px;
+}
+.compact .commands {
+  margin: 0;
+  grid-column: 2;
+  grid-row: 1/3;
+}
+.compact .row {
+  min-height: 52px;
+}
+.compact .todo {
+  padding: 11px 0;
+}
+.compact .mast {
+  min-height: 82px;
+}
+.compact .overview-grid {
+  gap: 16px;
+  margin-top: 16px;
+}
+@media (min-width: 1610px) {
+  :root {
+    --rail: 256px;
+  }
+  .mast {
+    min-height: 115px;
+  }
+  .hero {
+    min-height: 270px;
+  }
+  .panel {
+    --pad: 30px;
+  }
+}
+@media (max-width: 1240px) {
+  :root {
+    --rail: 207px;
+    --pad: 21px;
+    --gap: 18px;
+  }
+  #workspace {
+    padding: 0 2.7vw;
+  }
+  #rail {
+    padding: 0 12px;
+  }
+  .overview-grid {
+    grid-template-columns: minmax(0, 1.32fr) minmax(310px, 1fr);
+  }
+  .hero {
+    min-height: 224px;
+  }
+  .mast,
+  .brand {
+    min-height: 90px;
+  }
+  .hero h2 {
+    font-size: 25px;
+  }
+  .system-panel .row > span:first-child {
+    font-size: 13px;
+    gap: 9px;
+  }
+  .navitem {
+    font-size: 13px;
+  }
+  .hero-body {
+    padding-left: 3%;
+  }
+  .commands .btn {
+    padding-inline: 12px;
+  }
+  .device-field {
+    width: 55%;
+  }
+  .todo b {
+    font-size: 13px;
+  }
+}
+@media (max-width: 1030px) {
+  :root {
+    --rail: 236px;
+  }
+  #rail {
+    transform: translateX(-105%);
+    visibility: hidden;
+    transition:
+      transform 0.18s ease,
+      visibility 0.18s;
+  }
+  body.expanded #rail {
+    transform: none;
+    visibility: visible;
+  }
+  #workspace {
+    margin: 0;
+    padding: 0 3vw;
+  }
+  .mobile {
+    display: inline-flex;
+  }
+  .mast {
+    min-height: 84px;
+  }
+  .mast h1 {
+    margin-right: auto;
+    font-size: 25px;
+  }
+  #openNav {
+    margin-left: -6px;
+  }
+  .brand {
+    padding-right: 0;
+  }
+  .brandmark {
+    width: 34px;
+  }
+  .brand b {
+    font-size: 21px;
+  }
+  .actions .iconbtn {
+    margin-right: -4px;
+  }
+  .mast .actions {
+    gap: 8px;
+  }
+  .navitem {
+    font-size: 14px;
+  }
+}
+@media (max-width: 805px) {
+  :root {
+    --gap: 15px;
+    --pad: 19px;
+  }
+  .overview-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #scanStamp {
+    display: none;
+  }
+  .hero-heading {
+    gap: 12px;
+  }
+  .hero h2 {
+    font-size: 22px;
+  }
+  .hero {
+    min-height: 205px;
+  }
+  .device-field {
+    width: 48%;
+  }
+  #product {
+    inset: 1% 1%;
+  }
+  .hero-body {
+    padding: 24px 0 24px var(--pad);
+  }
+  .commands {
+    gap: 8px;
+    margin-top: 22px;
+  }
+  .commands .btn {
+    padding-inline: 10px;
+    font-size: 12px;
+    gap: 6px;
+  }
+  .endpoint {
+    gap: 9px;
+  }
+  .endpoint .mono {
+    font-size: 14px;
+  }
+  .system-panel .row {
+    min-height: 59px;
+  }
+  .todo b {
+    font-size: 14px;
+  }
+  .todo:last-child {
+    padding-bottom: 6px;
+  }
+  .numbers {
+    margin-top: 16px;
+  }
+  .row {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .system-panel .row > span:first-child {
+    font-size: 14px;
+  }
+}
+@media (max-width: 650px) {
+  #workspace {
+    padding: 0 15px;
+  }
+  .mast {
+    min-height: 72px;
+    gap: 6px;
+  }
+  .mast h1 {
+    font-size: 21px;
+  }
+  .mast .btn {
+    min-height: 36px;
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+  .hero {
+    min-height: 180px;
+  }
+  .hero h2 {
+    font-size: 20px;
+  }
+  .endpoint {
+    font-size: 13px;
+  }
+  .hero-body {
+    width: 100%;
+    padding: 22px 16px;
+  }
+  .device-field {
+    width: 44%;
+    height: 66%;
+    top: 1%;
+  }
+  .commands {
+    margin-top: 25px;
+  }
+  .hero-heading {
+    gap: 10px;
+  }
+  .live-dot {
+    width: 10px;
+    height: 10px;
+    outline-width: 4px;
+    margin-left: 4px;
+  }
+  #resetModel {
+    display: none;
+  }
+  .endpoint .mono {
+    font-size: 13px;
+  }
+  .endpoint {
+    gap: 8px;
+  }
+  .compact .hero-body {
+    display: block;
+  }
+  .compact .commands {
+    margin-top: 16px;
+  }
+  .compact .endpoint {
+    margin-top: 10px;
+  }
+  .overview-grid {
+    gap: 14px;
+  }
+  .panel-head h2 {
+    font-size: 17px;
+  }
+  .link {
+    font-size: 12px;
+  }
+  .hero-body {
+    pointer-events: none;
+  }
+  .hero-body :is(a, button) {
+    pointer-events: auto;
+  }
+  .system-panel .row > span:first-child {
+    font-size: 13px;
+  }
+  .todo small {
+    font-size: 12px;
+  }
+  .meter {
+    gap: 1px;
+  }
+  .row {
+    gap: 12px;
+    font-size: 13px;
+  }
+  footer .mono {
+    display: none;
+  }
+  .btn {
+    white-space: normal;
+  }
+  .numbers b {
+    font-size: 27px;
+  }
+  .numbers .total {
+    font-size: 15px;
+  }
+  .numbers .quiet {
+    font-size: 12px;
+  }
+  .needs .btn {
+    padding: 6px 10px;
+  }
+  .needs .btn .ic {
+    display: none;
+  }
+  .needs {
+    gap: 7px;
+  }
+  .needs h3 {
+    font-size: 13px;
+  }
+  .todo b {
+    font-size: 13px;
+  }
+  .todo {
+    gap: 10px;
+  }
+  .panel-head {
+    gap: 8px;
+  }
+  .banner {
+    flex-wrap: wrap;
+  }
+  .panel-head h2 .ic {
+    width: 18px;
+  }
+  .mast .actions {
+    gap: 4px;
+  }
+  .btn svg,
+  .iconbtn .ic {
+    flex: none;
+  }
+}
+@media (max-width: 520px) {
+  .device-field {
+    width: 43%;
+    height: 106px;
+    top: 0;
+    right: 0;
+  }
+  .hero-heading {
+    display: block;
+  }
+  .live-dot {
+    display: inline-block;
+    vertical-align: middle;
+    margin-right: 8px;
+  }
+  .hero h2 {
+    display: inline;
+    font-size: 17px;
+    vertical-align: middle;
+  }
+  .endpoint {
+    margin-top: 6px;
+    gap: 4px;
+    font-size: 12px;
+  }
+  .endpoint i {
+    margin: 0 4px;
+  }
+  .endpoint .iconbtn {
+    margin-left: -2px;
+  }
+  .endpoint .mono {
+    font-size: 12px;
+  }
+  .commands {
+    margin-top: 23px;
+  }
+  .hero {
+    min-height: 162px;
+  }
+  .commands .btn {
+    flex-grow: 1;
+    min-height: 37px;
+  }
+  .hero-body {
+    padding: 20px 15px 16px;
+  }
+  .compact .hero-heading h2 {
+    font-size: 18px;
+  }
+  .hero-body .commands .ic {
+    width: 14px;
+  }
+  .hero-heading .live-dot {
+    width: 9px;
+    height: 9px;
+    margin-left: 3px;
+  }
+  .meter {
+    min-height: 15px;
+  }
+  .panel {
+    --pad: 16px;
+  }
+  .patches-panel .meter {
+    margin-bottom: 17px;
+  }
+  .needs {
+    padding-top: 15px;
+  }
+  .nav-label {
+    margin-top: 12px;
+  }
+  .row button {
+    font-size: 12px;
+  }
+}
+@media (max-width: 400px) {
+  .endpoint #version,
+  .endpoint i {
+    display: none;
+  }
+  .device-field {
+    width: 39%;
+  }
+  .mast h1 {
+    font-size: 19px;
+  }
+  .hero h2 {
+    font-size: 16px;
+  }
+  .needs .btn {
+    font-size: 11px;
+  }
+  .numbers .quiet {
+    display: none;
+  }
+  .hero-body .commands .graphite svg:first-child {
+    display: none;
+  }
+  .panel-head h2 {
+    font-size: 16px;
+  }
+  .hero {
+    min-height: 154px;
+  }
+  .hero-body {
+    padding-inline: 13px;
+  }
+  .needs {
+    flex-wrap: wrap;
+  }
+  .commands .btn {
+    padding-inline: 8px;
+  }
+  .todo-icon {
+    display: none;
+  }
+  .system-panel .row {
+    gap: 6px;
+  }
+  .system-panel .row > span:first-child {
+    font-size: 12px;
+  }
+  .system-panel .row > span:last-child {
+    font-size: 12px;
+  }
+  .system-panel .row .ic {
+    width: 16px;
+  }
+  .mast #scan span:last-child {
+    display: none;
+  }
+  .mast #scan {
+    padding: 8px;
+  }
+  .mast #scan .ic {
+    width: 17px;
+    height: 17px;
+  }
+}
+.system-panel .panel-head .iconbtn {
+  margin: -5px -5px -4px 0;
+}
+.stopped #product img {
+  filter: grayscale(1);
+}
+.hero.trouble .live-dot {
+  background: var(--orange);
+}
+.badge .ic {
+  width: 14px;
+  height: 14px;
+}
+.navitem[aria-current] {
+  color: color-mix(in srgb, var(--hot) 94%, var(--ink));
+}
+#resetModel {
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  width: 30px;
+  height: 30px;
+}
+#resetModel:hover {
+  background: var(--hover);
+}
+@media (max-width: 1240px) {
+  .instance {
+    gap: 3px;
+    padding-left: 0;
+  }
+  .instance .mono {
+    font-size: 11px;
+  }
+  .instance .iconbtn {
+    width: 26px;
+  }
+}
+@media (max-width: 520px) {
+  .trouble h2 {
+    font-size: 15px;
+  }
+  .hero.trouble .device-field {
+    width: 37%;
+  }
+  .mast #scan {
+    min-width: 36px;
+  }
+  .mast #scan .ic {
+    width: 17px;
+  }
+  .todo {
+    min-height: 63px;
+  }
+  .needs .btn {
+    min-height: 36px;
+  }
+  .numbers .quiet {
+    display: inline;
+    font-size: 11px;
+  }
+}
+@media (max-width: 369px) {
+  .hero.trouble .device-field {
+    width: 31%;
+  }
+  .hero.trouble h2 {
+    font-size: 14px;
+  }
+  .numbers .quiet {
+    display: none;
+  }
+  .panel-head .link {
+    font-size: 11px;
+  }
+  .panel-head h2 {
+    font-size: 15px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *:before,
+  *:after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+@media (max-width: 520px) {
+  .mast #scan span {
+    display: none;
+  }
+  .mast #scan {
+    padding: 8px;
+  }
+  .mast .actions {
+    gap: 3px;
+  }
+  .mast h1 {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .mast .mobile {
+    flex: none;
+  }
+  .mast .btn,
+  .mast .iconbtn {
+    flex: none;
+  }
+  .hero-body .commands {
+    pointer-events: auto;
+  }
+  footer {
+    gap: 10px;
+  }
+  .switch {
+    gap: 6px;
+  }
+}
+@media (max-width: 360px) {
+  .hero .device-field {
+    width: 33%;
+  }
+  .hero h2 {
+    font-size: 14px;
+  }
+  .hero .commands .btn {
+    font-size: 11px;
+    padding-inline: 6px;
+  }
+  .mast h1 {
+    font-size: 17px;
+  }
+}

@@ -86,6 +86,7 @@ def get_nuitka_cmd(output_dir: Path, fast: bool = False) -> list[str]:
     enc_source = ROOT / "assets" / "patches.enc"
     tpl_source = ROOT / "templates"
     ico_source = ROOT / "assets" / "app.ico"
+    fp_source = ROOT / "assets" / "fingerprint"      # languages.json + score.mjs cho fingerprint.py
     # Module chỉ uvicorn[standard]/fastapi/pydantic kéo theo, app không tham chiếu.
     # Đã test trong process (sys.modules[m] = None) — nhưng đó KHÔNG đủ: Nuitka
     # deployment mode biến module bị loại thành ImportError CỨNG, nên try/except
@@ -123,6 +124,9 @@ def get_nuitka_cmd(output_dir: Path, fast: bool = False) -> list[str]:
         f"--jobs={jobs}",
         "--nofollow-import-to=" + skip,
         f"--include-data-dir={tpl_source}=templates",
+        # fingerprint.bundled() tìm file ở <bundle>/fingerprint-data/ trước; gói lmfpd (10 MB) không
+        # đóng gói — lần chạy đầu tiên mới tải về %APPDATA%\9router-patch\fingerprint\.
+        f"--include-data-dir={fp_source}=fingerprint-data",
         f"--include-data-files={enc_source}=patches.enc",
         f"--output-dir={output_dir}",
         "--output-filename=9router-patch.exe",

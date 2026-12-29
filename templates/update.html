@@ -1,193 +1,135 @@
 {% extends "base.html" %}
 {% from "_macros.html" import icon, copy_btn %}
-{% block title %}Update · 9router{% endblock %}
-{% block heading %}{{ icon('refresh') }}Update 9router{% endblock %}
+{% block title %}Cập nhật · 9router{% endblock %}
+{% block heading %}Cập nhật{% endblock %}
+{% block styles %}{% include 'styles/update.css' %}{% endblock %}
 {% block content %}
-{% set tv = target_version if target_version is defined and target_version else "—" %}
-<section class="card panel">
-  <div class="verflow">
-    <div class="verbox">
-      <span class="small muted">Local</span>
-      <span class="ver">{{ local_version if local_version is defined else "—" }}</span>
-    </div>
-    {{ icon('arrow') }}
-    <div class="verbox">
-      <span class="small muted">Bản chuẩn (target)</span>
-      <span class="ver">{% if tv != "—" %}v{{ tv }}{% else %}—{% endif %}</span>
-    </div>
-    {{ icon('arrow') }}
-    <div class="verbox">
-      <span class="small muted">npm latest</span>
-      <span class="ver">{{ latest_version if latest_version is defined else "—" }}</span>
-    </div>
-    {% set lv = local_version if local_version is defined else "unknown" %}
-    {% set la = latest_version if latest_version is defined else "unknown" %}
-    {% if lv != "unknown" and tv != "—" and lv == tv %}
-      <span class="badge ok">khớp bản chuẩn v{{ tv }}</span>
-    {% elif lv != "unknown" and tv != "—" %}
-      <span class="badge warn">khác bản chuẩn v{{ tv }}</span>
-    {% endif %}
-    {#- Policy target-pin: npm latest chỉ có nghĩa khi không còn lệch target.
-          local đúng bản chuẩn mà latest cao hơn là chuyện thường (chưa kiểm thử),
-          báo "có bản mới" cạnh "khớp bản chuẩn" là mâu thuẫn nên bỏ. -#}
-    {% if lv != "unknown" and tv != "—" and lv == tv and la != "unknown" and lv != la %}
-      <span class="badge muted">ghim ở bản chuẩn v{{ tv }} (npm có {{ la }}, chưa kiểm thử)</span>
-    {% elif lv != "unknown" and tv != "—" and lv != tv and la != "unknown" and lv != la %}
-      <span class="badge info">có bản mới {{ la }} — vẫn ghim bản chuẩn v{{ tv }}</span>
-    {% elif lv != "unknown" and la != "unknown" and lv == la %}
-      <span class="badge ok">đã mới nhất — update là no-op</span>
-    {% elif lv != "unknown" and la != "unknown" %}
-      <span class="badge info">có bản mới</span>
+{% set tv = target_version | default('', true) %}
+{% set lv = local_version | default('unknown', true) %}
+{% set la = latest_version | default('unknown', true) %}
+{% set aligned = tv and lv == tv %}
+<div class="update-page">
+<section class="card panel" id="align-target-panel">
+  <div class="panel-head">
+    <h2>{{ icon('server') }}Phiên bản 9router</h2>
+    {% if aligned %}
+    <span class="badge ok">{{ icon('check') }}Đã khớp bản chuẩn</span>
+    {% elif tv and lv != 'unknown' %}
+    <span class="badge warn">Khác bản chuẩn</span>
     {% else %}
-      <span class="badge warn">chưa kiểm tra được phiên bản</span>
+    <span class="badge warn">Chưa xác định phiên bản</span>
     {% endif %}
-    <span style="margin-left:auto"></span>
-    <a class="btn btn-ghost btn-sm" href="/">{{ icon('arrow') }}Bảng patch</a>
+  </div>
+  <div class="row">
+    <span>Đang cài đặt</span>
+    <span class="mono">{{ 'v' ~ lv if lv != 'unknown' else '—' }}</span>
+  </div>
+  <div class="row">
+    <div>Bản chuẩn (target)<p class="small muted">Phiên bản tương thích với bộ bản vá hiện tại.</p></div>
+    <span class="mono">{{ 'v' ~ tv if tv else '—' }}</span>
+  </div>
+  <div class="row">
+    <div>Bản mới nhất trên npm
+      {% if tv and la != 'unknown' and tv != la %}
+      <p class="small muted">Patch Manager ghim v{{ tv }} vì chưa kiểm thử bộ bản vá với v{{ la }}.</p>
+      {% endif %}
+    </div>
+    <span class="mono">{{ 'v' ~ la if la != 'unknown' else '—' }}</span>
+  </div>
+  {# Only a successful probe can certify the absence of locks. #}
+  {% set probed = locks or (lock_error is defined and not lock_error) %}
+  <div class="row" id="lock-panel" {% if not probed and lock_error is not defined %}data-probe="pending"{% endif %}>
+    <div>Kiểm tra tệp đang bị khóa
+      <div data-lock-result role="status">
+      {% if locks %}
+      <p class="small muted">Đóng các tiến trình bên dưới trước khi cập nhật hoặc bật tùy chọn tự khởi động lại.</p>
+      <div class="locklist">
+        {% for lock in locks %}<span class="badge warn mono">{{ lock.name }} · PID {{ lock.pid }}</span>{% endfor %}
+      </div>
+      {% elif probed %}
+      <p class="small muted">Không có process nào đang giữ thư mục cài đặt.</p>
+      {% else %}
+      <p class="banner">{{ icon('alert') }}<span>Hiện chưa dò được lock. Cập nhật có thể gặp lỗi EBUSY nếu tệp đang được sử dụng.
+        {% if lock_error is defined and lock_error %}<code>{{ lock_error }}</code>{% endif %}</span></p>
+      {% endif %}
+      </div>
+    </div>
+    <a class="btn btn-ghost btn-sm" href="/update?probe=1">{{ icon('search') }}<span>{{ 'Kiểm tra lại' if probed else 'Kiểm tra' }}</span></a>
+  </div>
+  <div class="update-actions">
+    {% if aligned %}
+    <span class="small muted">Bạn không cần cài lại 9router.</span>
+    {% else %}
+    <form id="align-target-form" method="post" action="/router/align-target">
+      <button class="btn btn-primary" type="submit" data-confirm="Cài đặt lại bản tương thích? npm sẽ cài đè bản hiện tại.">
+        <span class="btn-label">{{ icon('undo') }}Cài đặt phiên bản tương thích{% if tv %} (v{{ tv }}){% endif %}</span>
+      </button>
+    </form>
+    {% endif %}
+    <a class="link" href="/logs#update">Lịch sử cập nhật {{ icon('arrow') }}</a>
   </div>
 </section>
 
 <section class="card panel" id="self-update-panel">
   <div class="panel-head">
-    <h2>{{ icon('refresh') }}Cập nhật 9router Patch Manager (exe)</h2>
-    <span style="margin-left:auto"></span>
-    {% set su = self_update if self_update is defined else none %}
-    {% set appver = app_version if app_version is defined else "?" %}
+    <h2>{{ icon('refresh') }}9router Patch Manager</h2>
+    {% set su = self_update | default(none) %}
+    {% set appver = app_version | default('?') %}
     <span id="self-update-badge">
     {% if su and su.applied_version %}
       <span class="badge warn">Đã tải v{{ su.applied_version }} — cần khởi động lại</span>
     {% elif su and su.phase == "downloading" %}
-      <span class="badge warn"><span class="spin inline"></span> Đang tải exe mới…</span>
+      <span class="badge warn"><span class="spin inline"></span> Đang tải bản mới…</span>
     {% elif su and su.has_update %}
       <span class="badge info">Có bản mới v{{ su.remote_version }}</span>
     {% elif su and su.phase == "dev-mode" %}
-      <span class="badge muted">Chế độ dev (.py)</span>
+      <span class="badge muted">Chạy từ mã nguồn</span>
     {% elif su and su.phase == "error" %}
       <span class="badge bad">{{ su.error or "Kiểm tra cập nhật thất bại" }}</span>
     {% else %}
-      <span class="badge ok">Đang dùng v{{ appver }} (mới nhất)</span>
+      <span class="badge ok">Đang dùng v{{ appver }}</span>
     {% endif %}
     </span>
   </div>
-  <div style="margin-bottom:.8rem">
-    <label class="switch">
-      <input type="checkbox" id="auto-update-toggle"
-             {% if auto_update_enabled %}checked{% endif %}>
-      Tự động kiểm tra &amp; tải bản mới mỗi 5 phút (chạy nền)
-    </label>
-  </div>
-  <div style="margin-bottom:.8rem">
-    <label class="switch">
-      <input type="checkbox" id="auto-start-toggle"
-             {% if auto_start_enabled %}checked{% endif %}
-             {% if not auto_start_supported %}disabled{% endif %}>
-      Khởi động cùng Windows (chạy ẩn khay hệ thống)
-    </label>
-    {% if not auto_start_supported %}
-      <span class="small muted" style="margin-left:.4rem">(Chỉ hỗ trợ trên bản exe)</span>
-    {% endif %}
-  </div>
-  <div style="display:flex; gap:.6rem; align-items:center; flex-wrap:wrap">
-    <button type="button" class="btn btn-ghost btn-sm" id="self-update-btn">
-      <span class="btn-label">{{ icon('refresh') }}Kiểm tra &amp; Cập nhật exe ngay</span>
-    </button>
-    <span class="small muted" id="self-update-msg">
-      {% if su and su.changelog %}{{ su.changelog }}{% endif %}
-    </span>
-  </div>
-</section>
-
-{#- lock_error contract — main.py picks the state by what it puts in the context:
-      absent        -> probe chưa chạy hoặc không chạy được      => cảnh báo + nút dò
-      "" (rỗng)     -> probe đã chạy và không lỗi                => được phép khẳng định dương
-      non-empty str -> probe raise, string là error text         => cảnh báo + in error text
-    Chỉ probe đã thực sự ra kết quả mới được khẳng định dương; [] một mình không đủ. -#}
-{% set probed = locks or (lock_error is defined and not lock_error) %}
-<section class="card panel" id="lock-panel"
-         {% if not probed and lock_error is not defined %}data-probe="pending"{% endif %}>
-  <div class="panel-head">
-    <h2>{{ icon('lock') }}Process đang giữ handle{% if probed %} ({{ locks | length }}){% endif %}</h2>
-    {% if not probed %}<a class="btn btn-ghost btn-sm" href="/update?probe=1">{{ icon('refresh') }}Dò lock</a>{% endif %}
-  </div>
-  {% if locks %}
-  <p class="small muted" style="margin:.1rem 0 .7rem">Tắt các process này trước khi update để tránh lỗi EBUSY (hoặc bật «tự tắt & khởi động lại» bên dưới).</p>
-  <div class="locklist">
-    {% for l in locks %}
-    <div class="lockrow">
-      <span class="mono pid">PID {{ l.pid }}</span>
-      <span class="mono">{{ l.name }}</span>
+  <div class="row">
+    <div>Phiên bản ứng dụng <span class="mono">v{{ appver }}</span>
+      <p class="small muted" id="self-update-msg" role="status">{% if su and su.changelog %}{{ su.changelog }}{% endif %}</p>
     </div>
-    {% endfor %}
+    <button type="button" class="btn btn-ghost btn-sm" id="self-update-btn">{{ icon('refresh') }}Kiểm tra và cập nhật</button>
   </div>
-  {% elif probed %}
-  <p>Không có process nào đang giữ thư mục cài đặt — update ghi file được.</p>
-  {% else %}
-  <p class="banner">{{ icon('alert') }}<span>Cảnh báo: chưa dò được lock, nên update vẫn có thể lỗi EBUSY.
-  {%- if lock_error is defined and lock_error %} Lỗi khi dò: <code>{{ lock_error }}</code>{% endif %}</span></p>
-  <p class="small" data-probe-note hidden>
-    <span class="spin inline"></span> Đang dò lock trong nền — handle64 thường mất ~40–70s, trang sẽ tự nạp lại khi xong.
-  </p>
-  {% endif %}
+  <label class="row">
+    <span>Tự cập nhật Patch Manager<small>Kiểm tra và tải phiên bản mới sau mỗi 5 phút.</small></span>
+    <input type="checkbox" id="auto-update-toggle" {% if auto_update_enabled %}checked{% endif %}>
+  </label>
+  <label class="row">
+    <span>Khởi động cùng Windows<small>{{ 'Chạy ẩn trong khay hệ thống.' if auto_start_supported else 'Chỉ hỗ trợ trên bản .exe.' }}</small></span>
+    <input type="checkbox" id="auto-start-toggle" {% if auto_start_enabled %}checked{% endif %} {% if not auto_start_supported %}disabled{% endif %}>
+  </label>
 </section>
-
-{% if lv != "unknown" and tv != "—" and lv == tv %}
-<section class="card panel" id="align-target-panel">
-  <div class="panel-head">
-    <h2>{{ icon('undo') }}Cài đặt phiên bản tương thích</h2>
-    <span class="badge ok">đang đúng v{{ tv }} — không cần cài lại</span>
-  </div>
-</section>
-{% else %}
-<section class="card panel" id="align-target-panel">
-  <div class="panel-head">
-    <h2>{{ icon('undo') }}Cài đặt phiên bản tương thích</h2>
-    {% if tv != "—" %}<span class="badge ok">v{{ tv }}</span>{% endif %}
-  </div>
-  <p class="small muted" style="margin:.1rem 0 .8rem">Bản chuẩn đã kiểm thử với bộ patch — không lo mất anchor.</p>
-  <form id="align-target-form" method="post" action="/router/align-target">
-    <div>
-      <button class="btn btn-primary btn-lg" type="submit" data-confirm="Cài đặt lại bản tương thích? npm sẽ cài đè bản hiện tại.">
-        <svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg>
-        <span class="btn-label">{{ icon('undo') }}Cài đặt phiên bản tương thích{% if tv != "—" %} (v{{ tv }}){% endif %}</span>
-      </button>
-    </div>
-  </form>
-</section>
-{% endif %}
 
 <details class="card panel" data-key="latest-update">
-  <summary class="small muted" style="cursor:pointer">Dành cho dev: thử npm latest (có thể mất anchor)</summary>
-  <div style="margin-top:.8rem">
-  <div class="panel-head">
-    <h2>{{ icon('terminal') }}Chạy update</h2>
-  </div>
+  <summary>Cập nhật nâng cao</summary>
   <form id="update-form" method="post" action="/update">
-    <label class="switch" style="margin-bottom:.7rem">
-      <input type="checkbox" name="autostop" checked>
-      Tự tắt process đang giữ lock &amp; khởi động lại y nguyên sau khi update (chống EBUSY)
+    <label class="row">
+      <span>Tự khởi động lại tiến trình<small>Tắt các tiến trình đang giữ tệp và khởi động lại sau khi cập nhật. Nếu tắt tùy chọn này, bạn cần khởi động lại thủ công.</small></span>
+      <input type="checkbox" name="autostop" value="1" checked>
     </label>
-    <label class="switch" style="margin-bottom:.7rem">
-      <input type="checkbox" name="skip_gate">
-      Bỏ qua dry-run anchor — update dù anchor có thể chết trên bản mới (cần khi đã sửa patches.toml và muốn cài ngay)
+    <label class="row">
+      <span>Cài phiên bản mới nhất trên npm<small>Bỏ qua kiểm tra tương thích. Một số bản vá có thể không áp dụng được. Nếu tắt, ứng dụng sẽ cài bản chuẩn.</small></span>
+      <input type="checkbox" name="skip_gate" value="1">
     </label>
-    <div>
-      <button class="btn btn-ghost btn-lg" type="submit">
-        <svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg>
-        <span class="btn-label">npm i -g 9router@latest rồi apply lại patch</span>
-      </button>
-    </div>
+    <button class="btn btn-ghost" type="submit"><span class="btn-label">{{ icon('refresh') }}Cập nhật và áp dụng lại bản vá</span></button>
   </form>
-  <p class="small muted" style="margin:.7rem 0 0">Không tự restart khi tắt chế độ tự động — restart tay sau khi xong. Xem log trực tiếp ở console bên dưới khi chạy.</p>
-  </div>
 </details>
 
 <section class="card panel console-panel" id="console-panel" hidden>
   <div class="con-head">
     <span class="dot up" id="con-dot"></span>
-    <strong>Console</strong>
-    <span class="badge info" id="con-status">idle</span>
+    <strong>Tiến trình cập nhật</strong>
+    <span class="badge info" id="con-status">Chờ chạy</span>
     <span class="mono small muted" id="con-elapsed">0s</span>
-    <span style="margin-left:auto"></span>
-    <button type="button" class="btn btn-ghost btn-sm" id="con-copy" hidden>{{ icon('copy') }}Copy log</button>
+    <span class="spacer"></span>
+    <button type="button" class="btn btn-ghost btn-sm" id="con-copy" hidden>{{ icon('copy') }}Sao chép</button>
     <button type="button" class="btn btn-ghost btn-sm" id="con-reload" hidden
             onclick="location.reload()">{{ icon('refresh') }}Nạp kết quả</button>
   </div>
@@ -198,8 +140,8 @@
 <section class="card panel">
   <div class="panel-head">
     <h2>{{ icon('activity') }}Kết quả lần chạy gần nhất</h2>
-    <span style="margin-left:auto"></span>
-    <button type="button" class="btn btn-ghost btn-sm" id="latest-copy">{{ icon('copy') }}Copy log</button>
+    <span class="spacer"></span>
+    <button type="button" class="btn btn-ghost btn-sm" id="latest-copy">{{ icon('copy') }}Sao chép</button>
   </div>
   <ol class="steps" id="latest-steps">
     {% for s in steps %}
@@ -210,7 +152,7 @@
         {% if s.ok %}<span class="badge ok">OK</span>{% else %}<span class="badge bad">FAIL</span>{% endif %}
       </div>
       <div class="codewrap">
-        {{ copy_btn(s.log, 'Copy bước này') }}
+        {{ copy_btn(s.log, 'Sao chép bước này') }}
         <pre>{{ s.log }}</pre>
       </div>
     </li>
@@ -233,12 +175,12 @@
   </div>
   {% for h in history %}
   <div class="history-run" data-idx="{{ loop.index0 }}" {% if loop.index0 %}hidden{% endif %}>
-    <div class="step-head" style="margin:.1rem 0 .4rem">
+    <div class="step-head">
       <strong>{{ h.time_str }}</strong>
       {% if h.ok %}<span class="badge ok">OK</span>{% else %}<span class="badge bad">FAIL</span>{% endif %}
       <span class="small muted">autostop: {{ 'bật' if h.autostop else 'tắt' }}</span>
-      <span style="margin-left:auto"></span>
-      <button type="button" class="btn btn-ghost btn-sm hist-copy">{{ icon('copy') }}Copy log</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-ghost btn-sm hist-copy" title="Copy log">{{ icon('copy') }}Sao chép</button>
     </div>
     <ol class="steps">
       {% for s in h.steps %}
@@ -249,7 +191,7 @@
           {% if s.ok %}<span class="badge ok">OK</span>{% else %}<span class="badge bad">FAIL</span>{% endif %}
         </div>
         <div class="codewrap">
-          {{ copy_btn(s.log, 'Copy bước này') }}
+          {{ copy_btn(s.log, 'Sao chép bước này') }}
           <pre>{{ s.log }}</pre>
         </div>
       </li>
@@ -259,259 +201,6 @@
   {% endfor %}
 </section>
 {% endif %}
+</div>
 {% endblock %}
-
-{% block scripts %}
-<script>
-(function(){
-  "use strict";
-  var panel = document.getElementById("lock-panel");
-
-  // Background lock probe: page rendered "chưa dò" — ask the JSON endpoint (takes ~40-70s).
-  // Reload when done, EXCEPT while an update job is running: reloading would kill the console.
-  if (panel && panel.dataset.probe === "pending") {
-    var note = panel.querySelector("[data-probe-note]");
-    if (note) note.hidden = false;
-    fetch("/update/locks", {credentials: "same-origin"})
-      .then(function(r){ return r.json(); })
-      .then(function(d){
-        if (d.job_running || window.__9rManualUpdate || window.__9rManualUpdateTouched) {
-          if (note) note.textContent = "Dò lock xong — thao tác update đang chạy nên trang không tự nạp lại.";
-        } else {
-          location.reload();
-        }
-      })
-      .catch(function(){ if (note) note.textContent = "Dò lock lỗi mạng — bấm «Dò lock» để thử lại."; });
-  }
-
-  // Copy toàn bộ một lần chạy: nút gắn data-copy bằng nội dung text của container lúc tải trang.
-  document.querySelectorAll(".hist-copy").forEach(function(b){
-    var run = b.closest(".history-run");
-    if (run) b.setAttribute("data-copy", run.innerText);
-  });
-  var latest = document.getElementById("latest-steps");
-  var latestBtn = document.getElementById("latest-copy");
-  if (latest && latestBtn) latestBtn.setAttribute("data-copy", latest.innerText);
-
-  // Chọn lần chạy trong lịch sử
-  var sel = document.getElementById("history-select");
-  if (sel) sel.addEventListener("change", function(){
-    document.querySelectorAll(".history-run").forEach(function(el){
-      el.hidden = el.getAttribute("data-idx") !== sel.value;
-    });
-  });
-
-  // Self-update exe: toggle switch tự động nền + nút kiểm tra thủ công.
-  var autoToggle = document.getElementById("auto-update-toggle");
-  if (autoToggle) {
-    autoToggle.addEventListener("change", function(){
-      fetch("/settings/auto-update", {
-        method: "POST", credentials: "same-origin",
-        headers: {"Content-Type": "application/x-www-form-urlencoded"},
-        body: "enabled=" + (autoToggle.checked ? "1" : "0")
-      }).then(function(r){ return r.json(); })
-        .then(function(j){
-          window.toast(j.auto_update ? "Đã bật tự động cập nhật nền"
-                                     : "Đã tắt tự động cập nhật nền");
-        })
-        .catch(function(){ window.toast("Lỗi lưu cài đặt", "bad"); });
-    });
-  }
-
-  // Auto-start cùng Windows: ghi HKCU Run (chỉ hoạt động trên bản exe).
-  var autoStartToggle = document.getElementById("auto-start-toggle");
-  if (autoStartToggle) {
-    autoStartToggle.addEventListener("change", function(){
-      fetch("/settings/auto-start", {
-        method: "POST", credentials: "same-origin",
-        headers: {"Content-Type": "application/x-www-form-urlencoded"},
-        body: "enabled=" + (autoStartToggle.checked ? "1" : "0")
-      }).then(function(r){ return r.json(); })
-        .then(function(j){
-          if (j.ok) {
-            window.toast(j.auto_start ? "Đã bật khởi động cùng Windows"
-                                      : "Đã tắt khởi động cùng Windows");
-          } else {
-            autoStartToggle.checked = !autoStartToggle.checked;
-            window.toast(j.error || "Lỗi lưu cài đặt khởi động", "bad");
-          }
-        })
-        .catch(function(){
-          autoStartToggle.checked = !autoStartToggle.checked;
-          window.toast("Lỗi mạng khi lưu cài đặt", "bad");
-        });
-    });
-  }
-
-  var selfBtn = document.getElementById("self-update-btn");
-  if (selfBtn) {
-    selfBtn.addEventListener("click", function(){
-      window.__9rManualUpdate = true;
-      window.__9rManualUpdateTouched = true;
-      selfBtn.disabled = true; selfBtn.classList.add("is-loading");
-      var msg = document.getElementById("self-update-msg");
-      if (msg) msg.textContent = "Đang kiểm tra máy chủ…";
-      fetch("/update/self", {
-        method: "POST", credentials: "same-origin",
-        headers: {"Content-Type": "application/x-www-form-urlencoded"},
-        body: "trigger=1"
-      }).then(function(r){ return r.json(); })
-        .then(function(j){
-          selfBtn.disabled = false; selfBtn.classList.remove("is-loading");
-          if (!j.ok) {
-            window.toast(j.error || "Cập nhật thất bại", "bad");
-            if (msg) msg.textContent = j.error || "";
-          } else {
-            var pending=j.state&&j.state.applied_version&&j.state.applied_version!=="{{ app_version }}";
-            if(pending){
-              window.showRestartNotice(j.state);
-              var ready="Đã tải v"+j.state.applied_version+". Bấm nút khởi động lại patcher ở thanh trên để áp dụng.";
-              window.toast(ready);
-              if(msg) msg.textContent=ready;
-            }else{
-              var latest=j.message||"Đã là bản mới nhất";
-              window.toast(latest);
-              if(msg) msg.textContent=latest;
-            }
-          }
-        }).catch(function(){
-          selfBtn.disabled = false; selfBtn.classList.remove("is-loading");
-          window.toast("Lỗi mạng khi kiểm tra cập nhật. Hãy thử lại.", "bad");
-          if(msg) msg.textContent="Không kết nối được. Hãy thử lại.";
-        }).finally(function(){window.__9rManualUpdate=false});
-    });
-  }
-
-  var form = document.getElementById("update-form");
-  var alignForm = document.getElementById("align-target-form");
-  var panelBox = document.getElementById("console-panel");
-  var con = document.getElementById("console");
-  var statusEl = document.getElementById("con-status");
-  var elapsedEl = document.getElementById("con-elapsed");
-  var reloadBtn = document.getElementById("con-reload");
-  var copyBtn = document.getElementById("con-copy");
-  var timer = null, t0 = 0;
-
-  function ts(){
-    var d = new Date();
-    function p(n){ return (n < 10 ? "0" : "") + n }
-    return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
-  }
-  function addLine(text, cls){
-    var row = document.createElement("div");
-    row.className = "c-line" + (cls ? " " + cls : "");
-    var t = document.createElement("span");
-    t.className = "c-t"; t.textContent = ts();
-    row.appendChild(t);
-    row.appendChild(document.createTextNode(text));
-    con.appendChild(row);
-    if (copyBtn) copyBtn.setAttribute("data-copy", con.innerText);
-    con.scrollTop = con.scrollHeight;
-  }
-  function startClock(){
-    t0 = Date.now();
-    timer = setInterval(function(){
-      elapsedEl.textContent = Math.round((Date.now() - t0) / 1000) + "s";
-    }, 500);
-  }
-
-  function startUpdateJob(btn, autostop, skipGate, startMsg){
-    btn.disabled = true; btn.classList.add("is-loading");
-    var label = btn.querySelector(".btn-label");
-    var origText = label ? label.textContent : "";
-    if (label) label.textContent = "Đang khởi động job…";
-    function resetBtn(){
-      btn.disabled = false; btn.classList.remove("is-loading");
-      if (label) label.textContent = origText;
-    }
-
-    fetch("/update/start", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: {"Content-Type": "application/x-www-form-urlencoded"},
-      body: "autostop=" + autostop + "&skip_gate=" + skipGate
-    }).then(function(r){
-      return r.json().then(function(j){ return {status: r.status, j: j}; });
-    }).then(function(res){
-      if (!res.j || res.j.ok !== true) {
-        window.toast(res.j && res.j.error || "Không start được job", "bad");
-        resetBtn();
-        return;
-      }
-      panelBox.hidden = false;
-      con.textContent = "";
-      if (copyBtn) copyBtn.hidden = false;
-      statusEl.textContent = "đang chạy"; statusEl.className = "badge warn";
-      startClock();
-      addLine(startMsg, "c-step");
-      panelBox.scrollIntoView({behavior: "smooth", block: "nearest"});
-
-      var es = new EventSource("/update/stream");
-      es.onmessage = function(m){
-        var ev;
-        try { ev = JSON.parse(m.data); } catch (x) { return; }
-        if (ev.type === "step-start") {
-          addLine("── " + ev.title, "c-step");
-          if (ev.hint) addLine("   (" + ev.hint + ")", "c-hint");
-        } else if (ev.type === "line") {
-          addLine(ev.text);
-        } else if (ev.type === "step-end") {
-          addLine(ev.ok ? "✔ hoàn thành: " + ev.title : "✘ FAIL: " + ev.title,
-                  ev.ok ? "c-ok" : "c-fail");
-        } else if (ev.type === "done") {
-          es.close();
-          clearInterval(timer);
-          if (ev.ok) {
-            statusEl.textContent = "thành công"; statusEl.className = "badge ok";
-            addLine("✔ HOÀN TẤT sau " + Math.round((Date.now() - t0) / 1000) + "s — nạp lại trang…", "c-ok");
-            setTimeout(function(){ location.reload(); }, 1500);
-          } else {
-            statusEl.textContent = "có bước FAIL"; statusEl.className = "badge bad";
-            addLine("✘ Pipeline kết thúc với bước FAIL — xem log bên trên.", "c-fail");
-            reloadBtn.hidden = false;
-            resetBtn();
-          }
-        }
-      };
-      es.onerror = function(){
-        if (statusEl.textContent === "đang chạy") {
-          statusEl.textContent = "mất kết nối"; statusEl.className = "badge warn";
-          addLine("Mất kết nối stream — tải lại trang để xem trạng thái.", "c-hint");
-        }
-      };
-    }).catch(function(){
-      window.toast("Lỗi mạng khi start job", "bad");
-      resetBtn();
-    });
-  }
-
-  if (alignForm) {
-    alignForm.addEventListener("submit", function(e){
-      var btn = e.submitter || alignForm.querySelector("button[type='submit']");
-      e._9rHandled = true;
-      if (btn && btn.hasAttribute("data-confirm") && !window.confirm(btn.getAttribute("data-confirm"))) {
-        e.preventDefault();
-        return;
-      }
-      e.preventDefault();
-      // Cài bản chuẩn: /update/start với skip_gate=0 mặc định ghim npm về engine.target_version()
-      // — đúng việc align-target làm, nhưng chạy nền + SSE nên console hiện tiến trình thật.
-      startUpdateJob(btn, "1", "0",
-                     "Bắt đầu cài đặt phiên bản tương thích (ghim bản chuẩn, tự tắt/bật lại process).");
-    }, true);
-  }
-
-  if (form) {
-    form.addEventListener("submit", function(e){
-      e.preventDefault();
-      var btn = form.querySelector("button[type='submit']");
-      var autostop = form.querySelector("input[name='autostop']").checked ? "1" : "0";
-      var skipGate = form.querySelector("input[name='skip_gate']");
-      var skip = skipGate && skipGate.checked ? "1" : "0";
-      startUpdateJob(btn, autostop, skip,
-                     "Job update đã start (autostop=" + autostop + (skip === "1" ? ", skip_gate=1" : "") + ").");
-    });
-  }
-})();
-</script>
-{% endblock %}
+{% block scripts %}<script>{% include 'scripts/update.js' %}</script>{% endblock %}

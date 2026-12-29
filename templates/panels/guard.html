@@ -1,0 +1,53 @@
+<section class="card panel tool-panel" aria-label="Model Guard">
+  <div class="panel-head"><h2>{{ icon('shield') }}Đối chiếu tên mô hình</h2><span class="badge info">Model Guard</span></div>
+  <form id="model-guard-form">
+    <label class="tool-row">
+      <span>Chế độ bảo vệ<small id="guard-mode-note"></small></span>
+      <select name="mode" aria-describedby="guard-mode-note">
+        {% for value, label, note in [('off','Tắt','Không đối chiếu tên mô hình.'),
+          ('monitor','Theo dõi','Chỉ ghi nhật ký khi tên mô hình không khớp.'),
+          ('balanced','Cân bằng','Chặn phản hồi khi tên mô hình trả về không khớp.'),
+          ('strict','Nghiêm ngặt','Chặn cả phản hồi thiếu thông tin mô hình.')] %}
+        <option value="{{ value }}" data-note="{{ note }}" {% if model_guard.mode == value %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="tool-row">
+      <span>Thử lại một lần<small>Khi Model Guard chặn phản hồi sai mô hình.</small></span>
+      <input type="checkbox" role="switch" name="retry" {% if model_guard.retry %}checked{% endif %}>
+    </label>
+    <label class="tool-field">Mô hình cần kiểm tra
+      <small>Mỗi dòng một mẫu. Để trống để kiểm tra tất cả mô hình.</small>
+      <textarea name="models" rows="2" placeholder="gpt-6.3-astra" spellcheck="false">{{ model_guard.models | join('\n') }}</textarea>
+    </label>
+    <details data-key="guard-advanced">
+      <summary>Chuẩn hóa tên và quy tắc nâng cao</summary>
+      {% for field, label, example in [('date','Bỏ hậu tố ngày','-2026-12-15'), ('prefix','Bỏ tiền tố nhà cung cấp','vendor/'), ('free','Bỏ nhãn miễn phí',':free')] %}
+      <label class="tool-row">
+        <span>{{ label }}<small class="mono">{{ example }}</small></span>
+        <input type="checkbox" role="switch" name="norm_{{ field }}" {% if model_guard.normalize[field] %}checked{% endif %}>
+      </label>
+      {% endfor %}
+      <label class="tool-field">Tên bị chặn
+        <small>Mỗi dòng một tên đầy đủ hoặc mẫu có dấu *. Ví dụ, *luna* khớp cả gpt-6-luna.</small>
+        <textarea name="blocked" rows="2" spellcheck="false">{{ model_guard.blocked | join('\n') }}</textarea>
+      </label>
+      <label class="tool-field">Tên thay thế hợp lệ
+        <small>Mỗi dòng một mẫu, ví dụ gpt-6.3-astra-*. Quy tắc chặn luôn được ưu tiên.</small>
+        <textarea name="aliases" rows="2" spellcheck="false">{{ model_guard.aliases | join('\n') }}</textarea>
+      </label>
+      <label class="tool-field">Quy tắc theo nhà cung cấp (JSON)
+        <small>Dùng ID ở cuối URL trang nhà cung cấp hoặc ID/tên mô hình làm khóa. Các trường aliases, blocked và mode áp dụng cho mọi tài khoản của nhà cung cấp đó.</small>
+        <textarea name="rules" rows="5" placeholder='{"provider/model":{"aliases":["model-*"]}}' spellcheck="false">{{ model_guard.rules | tojson(indent=2) if model_guard.rules else '' }}</textarea>
+      </label>
+    </details>
+    <div class="toolbar tool-actions">
+      <button class="btn btn-primary" type="submit">{{ icon('save') }}Lưu Model Guard</button>
+      <span class="small muted" id="model-guard-msg" role="status"></span>
+    </div>
+  </form>
+</section>
+<section class="card panel tool-panel" aria-label="Danh sách chặn">
+  <div class="panel-head"><h2>Danh sách chặn từ Fingerprint</h2><a href="#fingerprint" class="btn btn-sm">Fingerprint</a></div>
+  <div id="guard-blocked" class="small"></div>
+</section>

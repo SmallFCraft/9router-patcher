@@ -1,0 +1,39 @@
+.update-page { display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.update-page .panel-head { margin-bottom: 14px; }
+.update-page .row > :first-child { flex: 1 1 180px; }
+.update-page .row > :last-child { flex-shrink: 0; max-width: 100%; }
+.update-page .row small, .update-page .row p { display: block; color: var(--muted); font-size: 13px; margin-top: 4px; }
+.update-page .row .banner { display: flex; margin: 9px 0; color: var(--warn); }
+.update-page .row .mono { font-size: 13px; }
+.update-page .badge, .update-page .btn { white-space: normal; max-width: 100%; }
+.update-page .btn-label, .update-actions, .update-page .locklist, .con-head, .update-page .step-head {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+}
+.update-page .btn-label { flex-wrap: nowrap; text-align: left; }
+.update-page .locklist { margin-top: 10px; }
+.update-actions { margin-top: 18px; gap: 18px; }
+.update-page summary { font-weight: 600; }
+.update-page details[open] summary { margin-bottom: 12px; }
+#update-form .btn { margin-top: 18px; }
+#self-update-msg:empty { display: none; }
+.update-page .steps { margin: 0; padding: 0; list-style: none; }
+.update-page .step { margin-top: 18px; }
+.update-page .step-num { float: left; margin-right: 9px; color: var(--muted); }
+.update-page .codewrap { position: relative; margin-top: 8px; }
+.update-page .copybtn { position: absolute; top: 6px; right: 6px; }
+.update-page pre { padding: 12px 46px 12px 12px; margin: 0; background: var(--paper); border-radius: 9px; font-size: 13px; color: var(--body); }
+.update-page .console {
+  margin-top: 16px; padding: 16px; border-radius: 10px; height: min(46vh, 420px); overflow: auto;
+  font: 13px/1.65 var(--font-mono); background: #171b23; color: #e4e9f3; white-space: pre-wrap;
+}
+.console .c-t { color: #aab3c2; margin-right: 12px; }
+.console .c-step { color: #abcaff; margin-top: 6px; }
+.console .c-hint { color: #c2cbd9; }
+.console .c-ok { color: #84efc5; }
+.console .c-fail { color: #ff9d9d; }
+@media (max-width: 520px) {
+  .update-page .row > :first-child { flex-basis: 140px; }
+  .update-page .row .btn { flex-basis: 100%; }
+  .update-actions { gap: 12px; }
+  .update-page .step-head .spacer { display: none; }
+}

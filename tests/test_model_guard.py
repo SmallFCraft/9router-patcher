@@ -55,7 +55,7 @@ def test_model_guard_payload_scenarios(tmp_path):
     assert len(names) == len(set(names)) and len(names) >= 28, names
     for needle in ("leading comment frame", "CR-only mismatch", "ndjson mismatch", "nested response.modelVersion",
                    "invalid json config", "peek deadline", "header-timeout abort", "body deadline",
-                   "deny wins over allow"):
+                   "deny wins over allow", "skips the guard", "outside the scope"):
         assert any(needle in name for name in names), needle
     print()
     for name, obj in rows:
@@ -84,18 +84,28 @@ def test_model_guard_combo_hook_scenarios(tmp_path):
 def test_model_guard_payloads_match_their_migration_targets():
     """A catalogue edit without the matching _MIGRATIONS entry would strand the bytes already installed."""
     ps = _patches()
-    assert ps["model-guard"].replace == engine._GUARD_R2
+    assert ps["model-guard"].replace == engine._GUARD_R4 == engine._GUARD_R2.replace(
+        engine._GUARD_SCOPE_OLD, engine._GUARD_SCOPE_NEW).replace(engine._GUARD_MODE_OLD, engine._GUARD_MODE_NEW)
     assert ps["model-guard-combo"].replace == engine._GUARD_COMBO_R2
     assert ps["model-guard-stop"].replace == engine._GUARD_STOP_R2
     # the timeout branch sits before the r1 branch so that the entry's old (find + r1 branch) is
     # not a prefix of its new, and its new is contained in the payload — _migrate_texts needs both
     stop_old = engine._GUARD_STOP_FIND + engine._GUARD_STOP_R1
-    entries = {"model-guard": (engine._GUARD_R1, engine._GUARD_R2),
-               "model-guard-combo": (engine._GUARD_COMBO_R1, engine._GUARD_COMBO_R2),
-               "model-guard-stop": (stop_old, engine._GUARD_STOP_R2)}
-    for pid, (old, new) in entries.items():
-        assert (pid, old, new) in engine._MIGRATIONS, pid
-        assert old != new and old not in new and new in ps[pid].replace, pid
+    # model-guard: r1 is rewritten whole; r2b (on the installed build) only needs the scope fragment
+    entries = {"model-guard": [(engine._GUARD_R1, engine._GUARD_R4), (engine._GUARD_SCOPE_OLD, engine._GUARD_SCOPE_NEW),
+                               (engine._GUARD_MODE_OLD, engine._GUARD_MODE_NEW)],
+               "model-guard-combo": [(engine._GUARD_COMBO_R1, engine._GUARD_COMBO_R2)],
+               "model-guard-stop": [(stop_old, engine._GUARD_STOP_R2)]}
+    for pid, pairs in entries.items():
+        for old, new in pairs:
+            assert (pid, old, new) in engine._MIGRATIONS, pid
+            assert old != new and old not in new and new in ps[pid].replace, pid
+    # the whole-payload entry runs first: once the fragment is rewritten, the r1 text no longer matches it
+    order = [i for i, e in enumerate(engine._MIGRATIONS) if e[0] == "model-guard"]
+    assert len(order) == 3 and order[0] < order[1] < order[2]
+    assert engine._MIGRATIONS[order[0]][1:] == (engine._GUARD_R1, engine._GUARD_R4)
+    assert engine._MIGRATIONS[order[1]][1:] == (engine._GUARD_SCOPE_OLD, engine._GUARD_SCOPE_NEW)
+    assert engine._MIGRATIONS[order[2]][1:] == (engine._GUARD_MODE_OLD, engine._GUARD_MODE_NEW)
 
 
 def test_model_guard_stop_hook_hands_timeouts_straight_back(tmp_path):

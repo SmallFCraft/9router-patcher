@@ -1,0 +1,105 @@
+/* Bo mạch bản vá: miniature schematic and the interactive patch chip grid. */
+#miniBoard .panel-head { margin-bottom:4px }
+.miniBoard { padding:20px var(--pad) 17px;overflow:hidden }
+.miniScene { display:grid;position:relative;place-items:center;perspective:780px;min-height:155px;padding:3px 0 14px;background:radial-gradient(ellipse at 50% 68%,#54605218,transparent 65%) }
+.miniPcb { width:min(234px,81%);aspect-ratio:1.7;display:flex;justify-content:space-between;align-items:center;padding:10px 14px;position:relative;transform:rotateX(39deg) rotateZ(-12deg);border:2px solid #297361;border-radius:10px;box-shadow:0 2px #b39a55,0 5px #153934,0 7px #062d24,0 17px 16px -5px #06191055,inset 0 1px #a1ddbd40;transition:transform .26s ease;background:repeating-linear-gradient(0deg,transparent 0 6px,#c4e69320 6px 7px),linear-gradient(135deg,#216451,#0b3933 74%) }
+.miniScene:hover .miniPcb,.miniScene:focus-visible .miniPcb { transform:rotateX(26deg) rotateZ(-5deg) translateY(-3px) }
+.unitGrid { display:grid;grid-template-columns:repeat(11,1fr);gap:2px;width:53%;aspect-ratio:1 }
+.unit { position:relative;border:1px solid #112424;border-radius:2px;background:#263c39;box-shadow:0 1px 0 #091a16,inset 0 1px 0 #8dc4b653 }
+.unit:after { content:'';position:absolute;inset:23% 22%;background:#70e5b2;border-radius:1px;opacity:.88 }
+.unit.pending,.unit.error { background:var(--bulb);box-shadow:0 0 6px var(--bulb) }
+.unit.error { background:#ed4b54 }
+.unit.pending:after,.unit.error:after { background:#fff6c8 }
+.unit.partial { border-color:#eac776 }
+.unit.partial:after { background:linear-gradient(135deg,#70e5b2 48%,#ffcd66 52%) }
+.miniMain { width:40%;display:grid;place-items:center;gap:9px }
+.miniCpu { box-shadow:inset 0 1px #898987,0 3px #060e0b,0 0 0 2px #151d1d,0 0 0 5px #a19059,0 0 0 8px #234d3e;position:relative;display:grid;place-content:center;gap:5px;text-align:center;background:linear-gradient(160deg,#3b4145,#121719);border-radius:4px;width:76%;aspect-ratio:1 }
+.miniCpu span { font:bold italic 31px/.93 Arial;color:#ff6c36 }
+.miniCpu small,.pcbLabel { font:700 6px monospace;letter-spacing:1px;color:#dfece5 }
+.pcbLabel { margin-top:6px;font-size:7px }
+.goldPins { position:absolute;bottom:-3px;left:13%;width:58%;height:10px;background:repeating-linear-gradient(90deg,#deb66a 0 5px,#564426 5px 7px) }
+.miniStats { display:flex;justify-content:space-between;align-items:center;gap:5px 9px;flex-wrap:wrap;margin-top:7px }
+.miniKey { display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);background:none;border:0 }
+.miniKey b { color:var(--ink);font-weight:600 }
+a.miniKey:hover { color:var(--hot) }
+.overview-grid { grid-template-columns:minmax(0,1.26fr) minmax(320px,1fr);align-items:stretch }
+.patches-panel:has(+ .miniBoard) { grid-row:span 2 }
+#health { padding:20px var(--pad) }
+.system-panel .row { min-height:43px;padding:9px 0;font-size:13px }
+.system-panel .row:first-of-type { margin-top:5px }
+.system-panel .row small.quiet.mono { display:inline-block;margin-left:8px }
+.system-panel .row:last-child { padding-bottom:0 }
+.todo { flex:0 1 auto;padding:14px 0 }
+.numbers { margin-top:22px }
+html.compact .patches-panel:has(+ .miniBoard) { grid-row:auto }
+@media(max-width:1260px) {
+  .system-panel .row { flex:1 }
+  .miniKey { font-size:11px }
+}
+@media(max-width:805px) {
+  .overview-grid { grid-template-columns:1fr;gap:var(--gap) }
+  .patches-panel:has(+ .miniBoard) { grid-row:auto }
+  .miniBoard { padding-inline:var(--pad) }
+  .miniStats { justify-content:space-around }
+  .miniScene { min-height:144px }
+  .system-panel .row { flex:1 }
+  .todo { padding:12px 0 }
+}
+@media(max-width:430px) {
+  .miniBoard .panel-head h2 { font-size:15px }
+  .miniBoard .link { font-size:11px }
+  .miniKey { gap:4px }
+  .miniCpu span { font-size:23px }
+}
+@media(max-width:365px) {
+  .miniKey { font-size:10px }
+  .miniBoard { padding-inline:13px }
+}
+#chipLab { display:grid;grid-template-columns:minmax(0,1.65fr) minmax(250px,1fr);gap:clamp(22px,3vw,52px);align-items:center;margin-top:16px;padding:24px 0 12px;border-top:1px solid var(--rule) }
+#chipLab code { display:block;font-size:12px;overflow-wrap:anywhere }
+#chipLab:empty { display:none }
+html.compact #chipLab { display:none }
+#chipLab .lab-wrap { min-width:0;container-type:inline-size;perspective:1800px }
+#chipLab .lab-board { position:relative;padding:3.2% 5.6% 3.9%;transform:rotateX(9deg);border-radius:2.7cqw;border:1px solid #235946;background:repeating-linear-gradient(90deg,transparent 0 7.86%,#8dcf9330 7.86% 8%,transparent 8% 8.08%) center/100% 100%,linear-gradient(115deg,#185b4c,#0e3a34 60%,#114e42);box-shadow:inset 0 1px 1px #adf7cb70,inset 0 0 0 4px #072a2538,0 2px #8f794b,0 5px #0c2c29,0 9px 14px -7px #051e1d91 }
+#chipLab .lab-board>svg { position:absolute;inset:0;width:100%;height:100%;stroke:#cca461;fill:none;opacity:.64;pointer-events:none }
+#chipLab .lab-board:before,#chipLab .lab-board:after { content:"";position:absolute;inset:1.3% 8% auto;height:.68cqw;background:radial-gradient(circle,#092621 16%,#d1ab69 22% 35%,transparent 40%) 0 50% / 1.7cqw 100% }
+#chipLab .lab-board:after { top:auto;bottom:1% }
+#chipLab .lab-grid { display:grid;grid-template-columns:repeat(11,minmax(0,1fr));background:repeating-linear-gradient(0deg,transparent 0 8.92%,#d2ae6538 8.92% 9.09%) }
+#chipLab .lab-key { --led:#6cecb2;--cap:#334845;--base:#1d302f;--rim:#5b726a;position:relative;min-width:0;height:clamp(26px,5.32cqw,37px);display:grid;isolation:isolate;place-items:center;font:600 clamp(11px,2.1cqw,14px)/1 Consolas,monospace;color:#e0eee9;outline-offset:0;border-radius:5px }
+#chipLab .lab-key:before { content:"";position:absolute;inset:24% 1%;background:repeating-linear-gradient(0deg,#af8651 0 12%,#daba83 12% 20%,transparent 20% 38%);z-index:-1 }
+#chipLab .lab-key span { position:absolute;inset:7% 8% 17%;display:grid;place-items:center;padding-right:11%;background:linear-gradient(150deg,var(--cap),var(--base));border-radius:clamp(3px,.72cqw,5px);box-shadow:inset 0 1px var(--rim),inset 1px 0 #fff1,inset -1px -1px #0004,0 2px #101b1c,0 3px #091616,0 4px 3px #04171377;transition:transform .16s ease-out,box-shadow .16s ease-out }
+#chipLab .lab-key span:after { content:"";position:absolute;right:8%;top:31%;height:38%;width:clamp(2px,.56cqw,4px);border-radius:1px;background:var(--led);box-shadow:0 1px 3px color-mix(in srgb,var(--led) 60%,transparent),0 -1px 1px #0009 }
+#chipLab .lab-pending { --led:#ffcd66;--cap:#735028;--base:#463219;--rim:#d5984b;color:#fff0ce }
+#chipLab .lab-partial { --led:#ffcd66;--cap:#4d5633;--base:#323522;--rim:#bbaf69;color:#fff0ce }
+#chipLab .lab-error { --led:#ff9692;--cap:#893d41;--base:#5a2224;--rim:#ef8282;color:#fff }
+#chipLab .lab-key:disabled { opacity:.28;cursor:default }
+#chipLab .lab-key:focus-visible { outline:2px solid white;z-index:3 }
+#chipLab .lab-key:enabled:hover span { transform:translateY(-2px);outline:1px solid #bcdbce }
+#chipLab .lab-key[aria-pressed=true] { --cap:#ff9f59;--base:#ff6122;--rim:#ffd4a1;color:#29170a;z-index:2 }
+#chipLab .lab-key[aria-pressed=true] span { transform:translateY(-2px);outline:1px solid #ffe4bd;box-shadow:inset 0 1px var(--rim),0 3px #ab3a10,0 5px #682711,0 7px 6px #030d0ba6 }
+#chipLab .lab-key[aria-pressed=true] span:after { outline:1px solid #53200eaa }
+#chipLab .lab-key:enabled:active span { transform:translateY(1px) }
+#chipLab .lab-detail { min-width:0;overflow-wrap:anywhere;padding-right:4% }
+#chipLab .lab-action { display:flex;flex-wrap:wrap;gap:8px;margin-top:16px }
+#chipLab .lab-action .btn { min-height:36px }
+#chipLab .lab-meta { display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:13px;color:var(--muted) }
+#chipLab .lab-meta .badge { margin-left:auto }
+#chipLab h3 { font-size:clamp(19px,1.6vw,24px);margin:19px 0 5px }
+#chipLab p { color:var(--body);font-size:14px;line-height:1.65;margin:12px 0 18px;max-width:50ch }
+#chipLab .lab-members { border-top:1px dashed var(--edge);padding-top:12px;margin-bottom:17px;color:var(--body);font-size:13px;line-height:1.6 }
+#chipLab .lab-members summary { color:var(--hot);cursor:pointer }
+#chipLab .lab-members div { margin-top:8px }
+@media(max-width:760px) {
+  #chipLab { grid-template-columns:minmax(0,1fr);gap:24px;padding:17px 0 20px }
+  #chipLab .lab-detail { padding:0 }
+  #chipLab h3 { margin:12px 0 3px }
+  #chipLab p { margin:10px 0 15px;max-width:none }
+  #chipLab .lab-board { transform:none }
+}
+@container (max-width:430px) {
+  #chipLab .lab-board { padding:3.5% 1.2% 4%;border-radius:9px }
+  #chipLab .lab-board>svg { display:none }
+  #chipLab .lab-key { font-size:clamp(9px,3cqw,11px);height:28px }
+  #chipLab .lab-key span { inset:6% 5% 16%;padding:0 0 3px }
+  #chipLab .lab-key span:after { top:auto;bottom:10%;right:35%;width:30%;height:2px }
+}

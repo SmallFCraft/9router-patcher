@@ -209,7 +209,9 @@ def test_workbuddy_named_function_choice_preserves_requested_tool(catalog, tmp_p
     legacy = catalog["workbuddy-tool-choice-string"]
     members = [p for p in catalog.values() if p.group == legacy.group]
     monkeypatch.setattr(engine, "BACKUP_ROOT", tmp_path / "backups")
-    for label, body in (("clean", legacy.find), ("prior-release", legacy.replace)):
+    prior = legacy.replace.replace(engine._WB_TOOL_EFFORT_NEW, engine._WB_TOOL_EFFORT_OLD)
+    assert prior != legacy.replace
+    for label, body in (("clean", legacy.find), ("prior-release", prior)):
         build = tmp_path / label
         build.mkdir()
         chunk = build / "chunk.js"
@@ -252,7 +254,7 @@ const run = (provider, choice) => new C(provider).execute({body:{tools,tool_choi
         assert engine.apply(build, members, ids=[legacy.id]) == []
         assert all(s.state == "applied" for s in engine.scan(build, members))
         engine.revert(build, members, legacy.group)
-        assert chunk.read_text(encoding="utf-8") == source.replace(legacy.replace, legacy.find)
+        assert chunk.read_text(encoding="utf-8") == source.replace(body if label == "prior-release" else legacy.replace, legacy.find)
 
 
 def test_workbuddy_device_consent_and_chat_are_separate_from_codebuddy(catalog, tmp_path):

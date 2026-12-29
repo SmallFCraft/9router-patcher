@@ -40,6 +40,20 @@ def test_build_app_command_assembly():
     assert cmd[-1] == "app.py"
 
 
+def test_build_app_bundles_fingerprint_data():
+    """fingerprint.py chạy score.mjs bằng node và đọc languages.json từ bundle — thiếu là tính năng
+    fingerprint chết trong exe dù chạy nguồn vẫn tốt."""
+    cmd = build_app.get_nuitka_cmd(output_dir=Path("dist"))
+    assert any(
+        arg.startswith("--include-data-dir=") and arg.endswith("fingerprint-data")
+        for arg in cmd
+    ), "assets/fingerprint phải được include-data-dir thành fingerprint-data/ trong bundle"
+    source = Path(build_app.__file__).parent / "assets" / "fingerprint"
+    assert sorted(p.name for p in source.iterdir()) == ["LICENSE.lmfpd", "languages.json", "score.mjs"]
+    for name in ("languages.json", "score.mjs"):
+        assert (source / name).is_file() and (source / name).stat().st_size > 0
+
+
 def test_build_app_bundles_tray_icon_into_onefile():
     """Hồi quy 2026-09-23: exe build xong tray hiện icon Windows mặc định vì
     assets/app.ico không được đóng gói — _load_icon fallback IDI_APPLICATION."""

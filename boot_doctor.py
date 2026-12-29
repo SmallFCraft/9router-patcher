@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import collections
 import os
+import queue
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -18,6 +20,9 @@ except ImportError:
     updater = None
 
 _BOOT_LOGS = collections.deque(maxlen=500)
+CLEAN_SCAN: dict | None = None
+BOOT_STATUS: dict[str, dict] = {}
+NPM_INSTALL_TIMEOUT = 300
 SILENT_FLAGS = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
 def log_boot(msg: str) -> None:
@@ -155,18 +160,21 @@ def _start_stack_after_npm() -> None:
 
 
 def _ask_yn(question: str, default: bool = False) -> bool:
-    """Hỏi (Y/n) hoặc (y/N) theo style console.
-
-    EOF / stdin đóng (chạy detached, pipe, task scheduler) → trả `default`.
-    Mặc định `False`: câu hỏi ở đây dẫn tới `npm install -g` đổi bản cài toàn cục,
-    không được tự đồng ý khi không có người ngồi trước máy.
-    """
+    """Enter chọn mặc định. EOF/Ctrl+C luôn hủy; nhập sai phải xác nhận lại."""
     import console_ui
     suffix = " [Y/n]: " if default else " [y/N]: "
-    ans = console_ui.prompt("?", question + suffix).strip().lower()
-    if not ans:                     # EOF hoặc Enter suông
-        return default
-    return ans in ("y", "yes")
+    while True:
+        answer = console_ui.prompt("?", question + suffix)
+        if answer is None:
+            return False
+        answer = answer.strip().casefold()
+        if not answer:
+            return default
+        if answer in ("y", "yes", "có"):
+            return True
+        if answer in ("n", "no", "không"):
+            return False
+        console_ui.status_line("Nhập y/yes/có hoặc n/no/không.")
 
 
 def _stdin_is_tty() -> bool:
@@ -202,52 +210,105 @@ def install_9router(on_output=None) -> tuple[bool, str]:
         return False, "Không tìm thấy npm để cài đặt"
     target = getattr(engine, "target_version", lambda: "0.5.85")()
     stopped = _stop_stack_for_npm(on_output)
-    tail: list[str] = []
+    tail: collections.deque[str] = collections.deque(maxlen=3)
     log_boot(f"Bắt đầu cài đặt 9router@{target} toàn cục qua npm...")
     cmd = [npm, "install", "-g", f"9router@{target}"]
+    proc = None
+    reader = None
+    output: queue.Queue[str | BaseException | None] = queue.Queue()
+
+    def terminate_install() -> str | None:
+        if proc is None or proc.poll() is not None:
+            return None
+        # npm.cmd giữ node.exe làm tiến trình con. Chỉ dừng cây npm vừa tạo.
+        try:
+            if sys.platform == "win32":
+                killed = subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                                        capture_output=True, stdin=subprocess.DEVNULL,
+                                        creationflags=SILENT_FLAGS, timeout=10)
+                if killed.returncode != 0 and proc.poll() is None:
+                    raise OSError("Không dừng được cây npm")
+            else:
+                proc.kill()
+            proc.wait(timeout=10)
+        except (OSError, subprocess.SubprocessError) as exc:
+            try:
+                proc.kill()
+                proc.wait(timeout=10)
+            except (OSError, subprocess.SubprocessError):
+                pass
+            return f"Chưa xác nhận dừng toàn bộ npm ({type(exc).__name__}). Không bật lại Router/Headroom tự động."
+        return None
+
+    def read_output() -> None:
+        try:
+            if proc.stdout:
+                for line in iter(proc.stdout.readline, ""):
+                    output.put(line)
+        except Exception as exc:
+            output.put(exc)
+        finally:
+            output.put(None)
+
     try:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 stdin=subprocess.DEVNULL,
                                 text=True, bufsize=1, creationflags=SILENT_FLAGS)
-        if proc.stdout:
-            for line in iter(proc.stdout.readline, ""):
-                cleaned = line.strip()
-                if cleaned:
-                    tail.append(cleaned)
-                    log_boot(f"npm: {cleaned}")
-                    if on_output:
-                        on_output(cleaned)
-            proc.stdout.close()
-        try:
-            proc.wait(timeout=300)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            try:
-                proc.wait(timeout=10)
-            except Exception:
-                pass
-            err = "npm install quá thời gian 300s — đã hủy tiến trình"
-            log_boot(f"ERROR: {err}")
-            return False, err
+        deadline = time.monotonic() + NPM_INSTALL_TIMEOUT
+        reader = threading.Thread(target=read_output, name="npm-output", daemon=True)
+        reader.start()
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise queue.Empty
+            line = output.get(timeout=remaining)
+            if line is None:
+                break
+            if isinstance(line, BaseException):
+                raise line
+            cleaned = line.strip()
+            if cleaned:
+                tail.append(cleaned)
+                log_boot(f"npm: {cleaned}")
+                if on_output:
+                    on_output(cleaned)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise queue.Empty
+        proc.wait(timeout=remaining)
         if proc.returncode == 0:
-            log_boot(f"Cài đặt 9router@{target} thành công")
-            return True, f"Cài đặt 9router@{target} thành công"
-        err = f"npm cài 9router@{target} thất bại (exit {proc.returncode})"
-        if tail:
-            err += ": " + " | ".join(tail[-3:])
-        if any("EBUSY" in t for t in tail):
-            err += " — file đang bị process giữ (router chưa tắt hẳn?)"
-        log_boot(f"ERROR: {err}")
-        return False, err
-    except Exception as e:
-        err = f"Lỗi trong quá trình cài đặt 9router: {e}"
-        log_boot(f"ERROR: {err}")
-        return False, err
+            result = True, f"Cài đặt 9router@{target} thành công"
+        else:
+            err = f"npm cài 9router@{target} thất bại (exit {proc.returncode})"
+            if tail:
+                err += ": " + " | ".join(tail)
+            if any("EBUSY" in t for t in tail):
+                err += " — file đang bị process giữ (router chưa tắt hẳn?)"
+            result = False, err
+    except (queue.Empty, subprocess.TimeoutExpired):
+        result = False, f"npm install quá thời gian {NPM_INSTALL_TIMEOUT:g}s"
+    except KeyboardInterrupt:
+        result = False, "Đã hủy cài đặt 9router."
+    except Exception as exc:
+        result = False, f"Lỗi trong quá trình cài đặt 9router: {exc}"
     finally:
-        if stopped:
+        cleanup_error = terminate_install()
+        if reader is not None:
+            reader.join(timeout=1)
+            if reader.is_alive():
+                cleanup_error = "npm còn giữ luồng đầu ra. Không bật lại Router/Headroom tự động."
+        if proc is not None and proc.stdout and (reader is None or not reader.is_alive()):
+            proc.stdout.close()
+        if stopped and not cleanup_error:
             _start_stack_after_npm()
+    if cleanup_error:
+        result = False, f"{result[1]} {cleanup_error}"
+    log_boot(f"{'OK' if result[0] else 'ERROR'}: {result[1]}")
+    return result
 
 def check_and_apply_patches(on_output=None) -> tuple[bool, str]:
+    global CLEAN_SCAN
+    CLEAN_SCAN = None
     try:
         compat = current_compat()
         relation = (compat or {}).get("relation")
@@ -260,6 +321,7 @@ def check_and_apply_patches(on_output=None) -> tuple[bool, str]:
                    f"trước khi apply để tránh lỗi")
             log_boot(f"WARN: {msg}")
             return False, msg
+        start = time.perf_counter()
         build_path = engine.build_dir()
         if not build_path.exists():
             return False, "Thư mục build 9router không tồn tại"
@@ -267,6 +329,9 @@ def check_and_apply_patches(on_output=None) -> tuple[bool, str]:
         states = engine.scan(build_path, patches)
         unapplied = [s.patch.id for s in states if s.state != "applied"]
         if not unapplied:
+            # Only an unchanged build can seed the dashboard with the preflight scan.
+            CLEAN_SCAN = {"ok": True, "error": "", "states": states, "build_path": str(build_path),
+                          "scan_seconds": round(time.perf_counter() - start, 2), "at": time.time()}
             msg = f"{len(patches)}/{len(patches)} Patches đã áp dụng"
             log_boot(f"OK: {msg}")
             return True, msg
@@ -293,7 +358,7 @@ def check_and_apply_patches(on_output=None) -> tuple[bool, str]:
 
 def ensure_router_stack(on_output=None) -> tuple[bool, str]:
     if not updater:
-        return True, "updater module không có sẵn"
+        return False, "Không có updater, chưa xác minh được router stack."
     try:
         r_up = updater.pid_on_port(20128) is not None
         h_up = updater.pid_on_port(8787) is not None
@@ -305,7 +370,13 @@ def ensure_router_stack(on_output=None) -> tuple[bool, str]:
         if on_output:
             on_output("Khởi động proxy router trong nền...")
         ok = updater.start_router_stack(lambda ev: log_boot(str(ev.get("text", ""))))
-        return ok, "Đã khởi động router stack" if ok else "Không thể khởi động router stack"
+        r_up = updater.pid_on_port(20128) is not None
+        h_up = updater.pid_on_port(8787) is not None
+        msg = (f"Router :20128 {'đang' if r_up else 'chưa'} lắng nghe. "
+               f"Headroom :8787 {'đang' if h_up else 'chưa'} lắng nghe.")
+        if not h_up:
+            msg += " Headroom có thể còn khởi động nền, xem Nhật ký."
+        return bool(ok and r_up), msg
     except Exception as e:
         err = f"Lỗi khởi động router stack: {e}"
         log_boot(f"ERROR: {err}")
@@ -315,8 +386,8 @@ def run_doctor(interactive: bool = True,
                on_interactive_needed: Callable[[], None] | None = None) -> bool:
     """Doctor lúc khởi động: 5 bước, mỗi bước một dòng `nhãn ... badge`.
 
-    Chặn boot chỉ ở bước 1 (thiếu node) và bước 2 (thiếu 9router, non-interactive);
-    các bước còn lại lỗi thì chỉ CẢNH BÁO — vào được dashboard hãy sửa sau.
+    Thiếu Node/npm hoặc 9router thì dừng. Bản vá/router lỗi vẫn mở dashboard
+    để sửa, đồng thời giữ cảnh báo thay vì tuyên bố dịch vụ đã sẵn sàng.
 
     Quy tắc prompt: câu hỏi đổi bản cài toàn cục chỉ hiện khi stdin là TTY
     (console thật — xem `_stdin_is_tty`; NUL của process không console không tính)
@@ -332,6 +403,14 @@ def run_doctor(interactive: bool = True,
     console_ui.header("9router Patch Manager", f"v{version.APP_VERSION}")
     g = console_ui.glyphs()
     can_ask = interactive and _stdin_is_tty()
+    BOOT_STATUS.clear()
+    started = time.monotonic()
+
+    def finish(name: str, ok: bool, status: str, detail: str = "") -> None:
+        BOOT_STATUS[name] = {"ok": ok, "detail": detail or status}
+        console_ui.step_end(status, "ok" if ok else "warn", f"{time.monotonic() - started:.1f}s")
+        if detail:
+            console_ui.status_line(detail)
 
     def _prepare_prompt() -> None:
         if on_interactive_needed:
@@ -344,97 +423,119 @@ def run_doctor(interactive: bool = True,
     console_ui.step_begin("[1/5]", "Kiểm tra bản cập nhật")
     try:
         import self_update
-        meta = self_update.check_update()
+        enabled = self_update.is_enabled()
+        meta = self_update.check_update() if enabled else None
         if meta is None:
-            console_ui.step_end("Bỏ qua", "warn")
+            BOOT_STATUS["update"] = {"ok": not enabled, "detail": "Đã tắt tự cập nhật" if not enabled else "Chưa kiểm tra được cập nhật"}
+            console_ui.step_end("Bỏ qua", "warn", "đã tắt tự cập nhật" if not enabled else "không lấy được thông tin")
         elif not meta["has_update"]:
+            BOOT_STATUS["update"] = {"ok": True, "detail": "Mới nhất"}
             console_ui.step_end("Mới nhất", "info")
         else:
+            console_ui.step_end("Có bản mới", "info")
+            console_ui.status_line(f"Tự cập nhật Patcher lên v{meta['version']} theo cài đặt; Patcher sẽ khởi động lại.")
             res = console_ui.download_run(
                 f"Tải bản cập nhật v{meta['version']}",
                 lambda on_progress=None: self_update.download_and_swap(meta, on_progress=on_progress),
                 log_boot,
             )
+            BOOT_STATUS["update"] = {"ok": bool(res["ok"]), "detail": res.get("error") or f"Đã cập nhật v{meta['version']}"}
             if res["ok"]:
-                console_ui.step_end(f"Đã cập nhật v{meta['version']}", "info", "khởi động lại...")
+                console_ui.status_line(f"Đã cập nhật v{meta['version']}, khởi động lại Patcher...")
                 self_update.restart_self()
             else:
-                console_ui.step_end("Cảnh báo", "warn", (res.get("error") or "")[:60])
+                console_ui.status_line(f"Cảnh báo cập nhật Patcher: {res.get('error') or 'tải thất bại'}")
     except Exception as e:              # noqa: BLE001 - cập nhật lỗi không được chặn boot
-        console_ui.step_end("Cảnh báo", "warn", f"{type(e).__name__}: {e}"[:60])
+        BOOT_STATUS["update"] = {"ok": False, "detail": f"{type(e).__name__}: {e}"}
+        console_ui.step_end("Cảnh báo", "warn")
+        console_ui.status_line(f"{type(e).__name__}: {e}")
 
     # 2. Node.js & npm — thiếu là không chạy được gì.
+    started = time.monotonic()
     console_ui.step_begin("[2/5]", "Kiểm tra Node.js & npm")
     ok, msg = check_node()
-    if ok:
-        console_ui.step_end("OK", "ok")
-    else:
-        console_ui.step_end("Thiếu", "bad")
-        console_ui.detail(g["warn"], msg)
+    finish("node", ok, "OK" if ok else "Thiếu", msg)
+    if not ok:
         if can_ask:
             _prepare_prompt()
-            input("  Nhấn Enter để thoát...")
+            console_ui.prompt(g["info"], "Nhấn Enter để thoát...")
         return False
 
     # 3. 9router toàn cục — thiếu thì hỏi cài; cũ hơn bản vá thì hỏi nâng cấp.
+    started = time.monotonic()
     console_ui.step_begin("[3/5]", "Kiểm tra 9router toàn cục")
     ok, msg = check_9router()
     compat = current_compat()
     relation = (compat or {}).get("relation")
+    patch_allowed = ok and relation not in ("older", "newer")
+    stack_allowed = True
 
     if not ok:
+        finish("router", False, "Chưa cài", msg)
         if not can_ask:
-            console_ui.step_end("Thiếu", "bad")
             return False
         _prepare_prompt()
-        console_ui.step_end("Chưa cài", "warn")
-        console_ui.detail(g["info"], msg)
-        if _ask_yn("9router chưa được cài đặt. Cài toàn cục qua npm?", default=True):
-            console_ui.npm_run(getattr(engine, "target_version", lambda: "0.5.85")(),
-                               install_9router, log_boot)
-        else:
+        target = engine.target_version()
+        console_ui.status_line(f"Cài 9router v{target} toàn cục qua npm. Router/Headroom đang chạy sẽ được tạm dừng rồi bật lại.")
+        if not _ask_yn(f"Cài 9router v{target} qua npm?", default=False):
             console_ui.detail(g["skip"], "Bỏ qua cài đặt 9router.")
+            return False
+        installed, msg = console_ui.npm_run(target, install_9router, log_boot)
+        if not installed:
+            BOOT_STATUS["router"] = {"ok": False, "detail": msg}
+            return False
+        ok, msg = check_9router()
+        BOOT_STATUS["router"] = {"ok": ok, "detail": msg}
+        if not ok:
+            console_ui.status_line(msg)
+            return False
+        patch_allowed = (current_compat() or {}).get("relation") == "match"
     elif relation == "older" and can_ask:
         _prepare_prompt()
         target = compat.get("target", engine.target_version())
         local_v = compat.get("local", "cũ")
-        console_ui.step_end("Cần cập nhật", "warn")
-        console_ui.detail(g["warn"], f"Đã cài v{local_v}, bản hỗ trợ v{target} — patch chưa áp được.")
+        finish("router", False, "Cần cập nhật", f"Đã cài v{local_v}, bản hỗ trợ v{target}. Bản vá chưa áp được.")
+        console_ui.status_line("Nâng cấp sẽ tạm dừng Router/Headroom đang chạy, cài qua npm rồi bật lại.")
         # default No: nâng cấp = tắt router stack + npm install -g, chỉ "y" mới chạy.
         if _ask_yn(f"Nâng cấp lên v{target} ngay?", default=False):
-            console_ui.npm_run(target, install_9router, log_boot)
+            installed, install_msg = console_ui.npm_run(target, install_9router, log_boot)
+            stack_allowed = installed
+            ok, msg = check_9router()
+            if not ok:
+                BOOT_STATUS["router"] = {"ok": False, "detail": msg}
+                console_ui.status_line(msg)
+                return False
+            patch_allowed = installed and (current_compat() or {}).get("relation") == "match"
+            BOOT_STATUS["router"] = {"ok": patch_allowed, "detail": msg if installed else install_msg}
+            if not patch_allowed:
+                console_ui.status_line(install_msg if not installed else "Phiên bản sau cài đặt chưa khớp bộ vá.")
         else:
             console_ui.detail(g["skip"], f"Giữ v{local_v} — bỏ qua patch.")
     elif relation == "older":
         target = compat.get("target", engine.target_version())
         local_v = compat.get("local", "cũ")
-        console_ui.step_end("Cần cập nhật", "warn")
-        console_ui.detail(g["warn"], f"Đã cài v{local_v}, bản hỗ trợ v{target} — vào Dashboard để nâng cấp.")
+        finish("router", False, "Cần cập nhật", f"Đã cài v{local_v}, bản hỗ trợ v{target}. Vào Dashboard để nâng cấp.")
     elif relation == "newer":
         target = compat.get("target", engine.target_version())
         local_v = compat.get("local", "")
-        console_ui.step_end("Lệch version", "warn")
-        console_ui.detail(g["warn"], f"Đã cài v{local_v}, bản hỗ trợ v{target} — vào Dashboard để căn chỉnh.")
+        finish("router", False, "Lệch phiên bản", f"Đã cài v{local_v}, bản hỗ trợ v{target}. Vào Dashboard để căn chỉnh.")
     else:
-        console_ui.step_end("OK", "ok")
+        finish("router", True, "OK", msg)
 
     # 4. Patches — lỗi chỉ cảnh báo, dashboard vẫn sửa được.
+    if patch_allowed:
+        console_ui.status_line("Tự áp dụng bản vá còn thiếu. Nếu tệp thay đổi, Router đang chạy sẽ được khởi động lại.")
+    started = time.monotonic()
     console_ui.step_begin("[4/5]", "Kiểm tra patch")
-    p_ok, p_msg = check_and_apply_patches()
-    if p_ok:
-        console_ui.step_end("OK", "ok")
-    else:
-        console_ui.step_end("Cảnh báo", "warn")
-        console_ui.detail(g["warn"], p_msg[:100])
+    p_ok, p_msg = check_and_apply_patches() if patch_allowed else (False, "Bỏ qua bản vá vì cài đặt/phiên bản chưa được xác minh.")
+    finish("patches", p_ok, "OK" if p_ok else "Cảnh báo", p_msg)
 
     # 5. Proxy Router Stack.
+    started = time.monotonic()
     console_ui.step_begin("[5/5]", "Khởi động router stack")
-    s_ok, s_msg = ensure_router_stack()
-    if s_ok:
-        console_ui.step_end("OK", "ok")
-    else:
-        console_ui.step_end("Cảnh báo", "warn")
-        console_ui.detail(g["warn"], s_msg[:100])
+    s_ok, s_msg = ensure_router_stack() if stack_allowed else (False, "Bỏ qua khởi động stack vì nâng cấp chưa hoàn tất. Xem Nhật ký.")
+    finish("stack", s_ok, "OK" if s_ok else "Cảnh báo", s_msg)
 
-    console_ui.success("Sẵn sàng", "mở Web Dashboard...")
+    console_ui.status_line("Kiểm tra hoàn tất." if all(item["ok"] for item in BOOT_STATUS.values())
+                           else "Kiểm tra hoàn tất. Còn cảnh báo, mở Dashboard để xử lý.")
     return True

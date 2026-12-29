@@ -131,3 +131,133 @@ def test_wait_for_restart_parent_never_kills_live_process():
         assert app._wait_for_restart_parent(process.pid, timeout=5) is True
     finally:
         process.wait(timeout=5)
+
+
+@pytest.mark.parametrize("payload", [b'not json', b'{"ok":false}', b'{"ok":true}'])
+def test_browser_readiness_rejects_unrelated_http_response(monkeypatch, payload):
+    import io
+    import app
+    opened, logs = [], []
+    monkeypatch.setattr(app.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(payload))
+    monkeypatch.setattr(app.webbrowser, "open", opened.append)
+    monkeypatch.setattr(app, "log_boot", logs.append)
+    monkeypatch.setattr(app.time, "sleep", lambda _: None)
+    assert app._open_browser_when_ready("http://127.0.0.1:20129", timeout=0.01) is False
+    assert opened == []
+    assert logs and "Dashboard" in logs[-1]
+
+
+def test_browser_readiness_uses_cheap_status_endpoint(monkeypatch):
+    import io
+    import json
+    import app
+    requested, opened = [], []
+    def response(url, **kwargs):
+        requested.append(url)
+        return io.BytesIO(json.dumps({"ok": True, "instance": app.PATCHER_INSTANCE, "app_version": app.version.APP_VERSION}).encode())
+    monkeypatch.setattr(app.urllib.request, "urlopen", response)
+    monkeypatch.setattr(app.webbrowser, "open", opened.append)
+    assert app._open_browser_when_ready("http://127.0.0.1:20129") is True
+    assert requested == ["http://127.0.0.1:20129/api/self-update/status"]
+    assert opened == ["http://127.0.0.1:20129"]
+
+
+def test_doctor_exception_aborts_before_server(monkeypatch):
+    import app
+    monkeypatch.setattr(app, "_port_busy", lambda *a: False)
+    monkeypatch.setattr(app.boot_doctor, "run_doctor", lambda **k: (_ for _ in ()).throw(RuntimeError("doctor exploded")))
+    logs = []
+    monkeypatch.setattr(app.boot_doctor, "log_boot", logs.append)
+    monkeypatch.setattr(app.uvicorn, "Config", lambda *a, **k: pytest.fail("server started after doctor failure"))
+    app.main([])
+    assert "doctor exploded" in logs[-1]
+
+
+@pytest.mark.parametrize("tray_mode", [False, True])
+@pytest.mark.parametrize("ready", [False, True])
+@pytest.mark.parametrize("router_up", [False, True])
+@pytest.mark.parametrize("scan_ok", [False, True])
+def test_main_reports_readiness_and_real_stack_status(monkeypatch, capsys, tray_mode, ready, router_up, scan_ok):
+    from types import SimpleNamespace
+    import app
+    events = []
+    server = SimpleNamespace(run=lambda: None, should_exit=False)
+    monkeypatch.setattr(app, "_port_busy", lambda host, port: (port == 20128 and router_up) or (port == 8787 and not router_up))
+    monkeypatch.setattr(app.boot_doctor, "run_doctor", lambda **k: True)
+    monkeypatch.setattr(app.uvicorn, "Config", lambda *a, **k: None)
+    monkeypatch.setattr(app.uvicorn, "Server", lambda *a: server)
+    monkeypatch.setattr(app, "get_log_config", lambda: {})
+    monkeypatch.setattr(app.tray, "available", lambda: False)
+    monkeypatch.setattr(app.tray, "set_console_title", lambda *a: None)
+    monkeypatch.setattr(app, "_hide_console", lambda: events.append("hidden"))
+    monkeypatch.setattr(app, "log_boot", lambda msg: None)
+    monkeypatch.setattr(app, "_open_browser_when_ready", lambda url, **k: events.append(("ready", k)) or ready)
+    monkeypatch.setattr(app, "_console_banner", lambda url: events.append("banner"))
+    monkeypatch.setattr(main, "dashboard_scan", lambda: {"ok": scan_ok, "error": "scan failed", "states": [SimpleNamespace(state="applied"), SimpleNamespace(state="clean")]})
+    monkeypatch.setattr(app.sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    app.main(["--tray"] if tray_mode else [])
+    output = capsys.readouterr().out
+    assert ("Dashboard sẵn sàng" in output) is ready
+    assert ("banner" in events) is ready
+    assert ("ready", {"open_browser": not tray_mode}) in events
+    if ready:
+        assert f"Router :20128 {'đang lắng nghe' if router_up else 'chưa lắng nghe'}" in output
+        assert f"Headroom :8787 {'chưa lắng nghe' if router_up else 'đang lắng nghe'}" in output
+        assert ("Patch 1/2 đã áp dụng" in output) is scan_ok
+        assert ("Patch chưa xác định" in output) is not scan_ok
+        assert "Enter" not in output
+    else:
+        assert server.should_exit is True
+
+
+def test_browser_readiness_logs_connection_error_without_opening(monkeypatch):
+    import app
+    logs = []
+    def refused(*args, **kwargs):
+        raise ConnectionRefusedError("local test refusal")
+    monkeypatch.setattr(app.urllib.request, "urlopen", refused)
+    monkeypatch.setattr(app.webbrowser, "open", lambda url: pytest.fail("dead browser opened"))
+    monkeypatch.setattr(app, "log_boot", logs.append)
+    monkeypatch.setattr(app.time, "sleep", lambda _: None)
+    assert app._open_browser_when_ready("http://127.0.0.1:20129", timeout=0.01) is False
+    assert "ConnectionRefusedError: local test refusal" in logs[-1]
+
+def test_browser_launch_error_does_not_undo_http_readiness(monkeypatch):
+    import io
+    import json
+    import app
+    calls, logs = [], []
+    monkeypatch.setattr(app, "log_boot", logs.append)
+    payload = {"ok": True, "instance": app.PATCHER_INSTANCE, "app_version": app.version.APP_VERSION}
+    monkeypatch.setattr(app.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(json.dumps(payload).encode()))
+    def fail_open(url):
+        calls.append(url)
+        raise OSError("browser unavailable")
+    monkeypatch.setattr(app.webbrowser, "open", fail_open)
+    monkeypatch.setattr(app.time, "sleep", lambda _: pytest.fail("HTTP retried after browser error"))
+    assert app._open_browser_when_ready("http://127.0.0.1:20129") is True
+    assert calls == ["http://127.0.0.1:20129"]
+    assert "browser unavailable" in logs[-1]
+
+
+def test_boot_patch_warning_is_shown_in_wrapped_status(monkeypatch):
+    from types import SimpleNamespace
+    import app
+    events = []
+    server = SimpleNamespace(run=lambda: None, should_exit=False)
+    monkeypatch.setattr(app, "_port_busy", lambda *a: False)
+    monkeypatch.setattr(app.boot_doctor, "run_doctor", lambda **k: True)
+    monkeypatch.setattr(app.boot_doctor, "BOOT_STATUS", {"patches": {"ok": False, "detail": "Patch scan warning"}})
+    monkeypatch.setattr(app.uvicorn, "Config", lambda *a, **k: None)
+    monkeypatch.setattr(app.uvicorn, "Server", lambda *a: server)
+    monkeypatch.setattr(app, "get_log_config", lambda: {})
+    monkeypatch.setattr(app.tray, "available", lambda: False)
+    monkeypatch.setattr(app.tray, "set_console_title", lambda *a: None)
+    monkeypatch.setattr(app, "_open_browser_when_ready", lambda *a, **k: True)
+    monkeypatch.setattr(app, "_console_banner", lambda *a: None)
+    monkeypatch.setattr(app.sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    import console_ui
+    monkeypatch.setattr(console_ui, "status_line", events.append)
+    monkeypatch.setattr(main, "dashboard_scan", lambda: {"ok": True, "states": []})
+    app.main([])
+    assert any("Patch scan warning" in line for line in events)

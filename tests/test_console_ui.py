@@ -1,6 +1,8 @@
 """Tests for console_ui: styles, VAN backfill, throttle, cache invalidation."""
 from __future__ import annotations
 
+import os
+
 import pytest
 
 import console_ui
@@ -163,7 +165,7 @@ def test_unicode_glyphs_have_matching_ascii_keys():
 
 
 def test_status_line_never_exceeds_width(capsys, monkeypatch):
-    """Hồi quy 2026-09-23: dòng idle 102 ký tự tràn — status_line phải cắt."""
+    """Hồi quy 2026-09-23: dòng idle 102 ký tự tràn — status_line phải wrap giữ nguyên nội dung."""
     monkeypatch.setattr(console_ui.sys.stdout, "isatty", lambda: False)
     console_ui._VT = None
     long_text = ("Đang chạy: router :20128 · patch 34/34 đã áp (9router v0.5.85) "
@@ -171,7 +173,8 @@ def test_status_line_never_exceeds_width(capsys, monkeypatch):
     assert len(long_text) > 78
     console_ui.status_line(long_text)
     out = capsys.readouterr().out.rstrip("\n")
-    assert len(out) <= console_ui.width() - 2, out
+    assert all(len(line) <= console_ui.width() for line in out.splitlines()), out
+    assert " ".join(line.strip() for line in out.splitlines()) == long_text
     console_ui._VT = None
 
 
@@ -261,3 +264,87 @@ def test_download_run_clears_line_when_downloader_raises(capsys, monkeypatch):
     out = capsys.readouterr().out
     assert out.endswith("\r"), repr(out[-40:])
     console_ui._VT = None
+
+
+@pytest.mark.parametrize("columns", [40, 60, 80, 160])
+@pytest.mark.parametrize("colored", [False, True])
+def test_layout_fits_terminal_without_losing_content(capsys, monkeypatch, columns, colored):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setattr(console_ui.sys.stdout, "isatty", lambda: colored)
+    monkeypatch.setattr(console_ui, "_VT", colored)
+    monkeypatch.setattr(console_ui.shutil, "get_terminal_size", lambda fallback: os.terminal_size((columns, 24)))
+    url = "http://127.0.0.1:20129/logs"
+    console_ui.header("9router Patch Manager", "v2.2.29")
+    console_ui.panel([("Dashboard", url)], [("Enter", "Mở Dashboard"), ("L", "Xem Logs"), ("H", "Ẩn Console"), ("Q", "Thoát")])
+    console_ui.step_begin("[4/5]", "Khởi động Proxy Router Stack")
+    console_ui.step_end("SẴN SÀNG", "ok", "router phục vụ trên cổng 20128")
+    text = "Đang chạy · router :20128 · patch 148/148 đã áp · Dashboard sẵn sàng phục vụ"
+    console_ui.status_line(text)
+    out = capsys.readouterr().out
+    plain = console_ui._ANSI_RE.sub("", out)
+    assert all(len(line) <= columns for line in plain.splitlines()), plain
+    assert console_ui.width() == columns - 4
+    assert url in plain
+    for key in ("Enter", "L", "H", "Q"):
+        assert f"[{key}]" in plain
+    assert "SẴN SÀNG" in plain
+    assert "phục vụ" in plain
+    assert ("\033[" in out) is colored
+
+
+@pytest.mark.parametrize("cancel", [EOFError, KeyboardInterrupt])
+def test_prompt_cancellation_returns_none(monkeypatch, cancel):
+    def cancelled(*args):
+        raise cancel
+    monkeypatch.setattr("builtins.input", cancelled)
+    assert console_ui.prompt("?", "Tiếp tục?") is None
+
+
+@pytest.mark.parametrize("answer, expected", [("", ""), ("  Có  ", "Có")])
+def test_prompt_preserves_enter_and_strips_answer(monkeypatch, answer, expected):
+    monkeypatch.setattr("builtins.input", lambda *args: answer)
+    assert console_ui.prompt("?", "Tiếp tục?") == expected
+
+
+@pytest.mark.parametrize("columns", [40, 60, 80, 160])
+def test_step_badge_stays_inside_terminal(capsys, monkeypatch, columns):
+    monkeypatch.setattr(console_ui.shutil, "get_terminal_size", lambda fallback: os.terminal_size((columns, 24)))
+    console_ui.step_begin("[4/5]", "a" * (columns - 13))
+    console_ui.step_end("ĐANG CHẠY", "ok")
+    out = console_ui._ANSI_RE.sub("", capsys.readouterr().out)
+    assert all(len(line) <= columns for line in out.splitlines()), out
+    assert "ĐANG CHẠY" in out
+
+
+@pytest.mark.parametrize("columns", [40, 60, 80, 160])
+def test_download_progress_fits_terminal(capsys, monkeypatch, columns):
+    monkeypatch.setattr(console_ui.sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(console_ui, "_VT", True)
+    monkeypatch.setattr(console_ui.shutil, "get_terminal_size", lambda fallback: os.terminal_size((columns, 24)))
+    def download(on_progress=None):
+        on_progress(50 * 1024 * 1024, 100 * 1024 * 1024)
+        return {"ok": True}
+    console_ui.download_run("Tải exe", download)
+    out = console_ui._ANSI_RE.sub("", capsys.readouterr().out)
+    assert all(len(line) <= columns for line in out.splitlines()), out
+    assert "50%" in out
+
+
+@pytest.mark.parametrize("columns", [40, 60])
+def test_npm_live_progress_fits_terminal(capsys, monkeypatch, columns):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setattr(console_ui.sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(console_ui, "_VT", True)
+    monkeypatch.setattr(console_ui.shutil, "get_terminal_size", lambda fallback: os.terminal_size((columns, 24)))
+    def install(on_output=None):
+        on_output("added 115 packages in 12s, audit found 0 vulnerabilities " * 3)
+        on_output("done")
+        return True, "ok"
+    assert console_ui.npm_run("0.6.5", install) == (True, "ok")
+    out = capsys.readouterr().out
+    assert "\033[" in out
+    plain = console_ui._ANSI_RE.sub("", out)
+    assert all(len(line) <= columns for line in plain.splitlines()), plain
+    assert "added 115 packages" in plain
+    assert "done" in plain
+    assert "\x1b" not in plain
