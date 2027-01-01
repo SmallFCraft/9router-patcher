@@ -454,6 +454,39 @@ console.log('SSE-REASONING-OK');
     _run_node(script, "SSE-REASONING-OK")
 
 
+def test_responses_tool_done_items_have_completed_status():
+    """ZCode validates status on function_call and custom_tool_call done items.
+    Both copies of the OpenAI-to-Responses converter must carry the same fix."""
+    require_target_build()
+    patch = next(p for p in engine.load_patches() if p.id == "responses-tool-call-status")
+    assert patch.replace.endswith('status:"completed"};')
+    for name in ("9777.js", "6492.js"):
+        source = _installed_chunk(name)
+        if patch.replace not in source:
+            assert source.count(patch.find) == 1, name
+            source = source.replace(patch.find, patch.replace)
+        start = source.index("function p(a,b,c,d,e){")
+        ends = [source.find(marker, start) for marker in ("function u(a,b){", "function u(a){")]
+        functions = source[start:min(end for end in ends if end >= 0)]
+        done_builder = "s" if name == "9777.js" else "r"
+        _run_node("""
+const assert = require('node:assert/strict');
+const i = {cR: 'custom', aH: {CUSTOM: 'custom'}};
+const k = {Du: {CUSTOM_TOOL_CALL: 'custom_tool_call', FUNCTION_CALL: 'function_call'}};
+%s
+const events = [];
+const state = {funcCallIds: {0: 'call_1'}, funcNames: {0: 'Bash'}, funcItemAdded: {},
+  funcItemDone: {}, funcArgsDone: {}, funcArgsBuf: {0: JSON.stringify({command: 'pwd'})},
+  customToolNames: new Set(), toolNameMap: new Map()};
+    %s(state, (event, data) => events.push(data), 0);
+const done = events.find(event => event.type === 'response.output_item.done');
+assert.equal(done.item.type, 'function_call');
+assert.equal(done.item.status, 'completed');
+assert.equal(done.item.arguments, JSON.stringify({command: 'pwd'}));
+console.log('RESPONSES-TOOL-STATUS-OK');
+        """ % (functions, done_builder), "RESPONSES-TOOL-STATUS-OK")
+
+
 UA_PATCHES = ("openai-compatible-agentrouter-ua-executor", "transport-cli-ua-for-blocking-origins",
               "transport-cli-ua-legacy-copy", "anthropic-compatible-xingchi-ua-executor")
 UA_ORIGINS = ('["https://agentrouter.org","https://api.xingchiapi.com","https://xingchiapi.com",'

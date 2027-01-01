@@ -1,0 +1,6 @@
+// Pristine usage normalizer from 9router 0.6.5 server/chunks/5330.js, webpack module 73483, export
+// `_6` (function j), UTF-8 bytes [350938, 351732). It is the one usage shape behind `qr`
+// (usageHistory and cost) and the DONE line. Read from the installed build with the whole
+// catalogue undone in memory; the text equals the one with only usage-normalizer-openai-cached
+// undone. The harnesses bind it as `_6`.
+function j(a){let b;if(!a||"object"!=typeof a||Array.isArray(a))return null;let c=a=>Number.isFinite(Number(a))?Number(a):0,d=c(a.completion_tokens??a.output_tokens),e=c(a.reasoning_tokens),f=c(a.cache_creation_input_tokens??a.prompt_tokens_details?.cache_creation_tokens),g=c(a.prompt_tokens??a.input_tokens);void 0===a.cached_tokens&&(void 0!==a.cache_read_input_tokens||void 0!==a.cache_creation_input_tokens)?g=g+(b=c(a.cache_read_input_tokens))+f:b=c(a.cached_tokens??a.prompt_tokens_details?.cached_tokens);let h={prompt_tokens:g,completion_tokens:d,total_tokens:g+d,cached_tokens:b,cache_creation_input_tokens:f},i=Math.min(f,c(a.cache_creation_1h_input_tokens??a.cache_creation?.ephemeral_1h_input_tokens));return i>0&&(h.cache_creation_1h_input_tokens=i),e>0&&(h.reasoning_tokens=e),h}

@@ -140,7 +140,8 @@ def test_load_patches_real_file(patches):
     # response-header-timeout + response-header-timeout-no-retry added 2026-12-12 (hai file,
     #   nên là hai patch rời: engine cấm một nhóm nằm trên hai file)
     # turn-window-xingchi added 2026-12-12 (Xingchi: tối đa 80 lượt model trong toàn bộ lịch sử,
-    #   400 session_turn_limit_exceeded; entry migration của nó gỡ theo bản 0.6.1)
+    #   400 session_turn_limit_exceeded) and withdrawn 2027-01-01: Xingchi refuses a cut history,
+    #   turn-fold-tool-history folds instead and engine._WITHDRAWN puts its payload back to stock
     # disconnect-fast-recover + responses-incomplete-no-rotate added 2026-12-12 (request JSON failures:
     #   dropped connections lock 5s, incomplete responses do not rotate accounts)
     # 2026-12-27: first-content-next-model and service-error-account-guard revised in place (header-timeout
@@ -149,8 +150,21 @@ def test_load_patches_real_file(patches):
     # 2026-12-28: strip-nul-from-request-body (160) added for outport 400 NUL in prompt text.
     # 2026-12-28: subagent-metadata-strip (161) added for Xingchi 403 subagent_disabled on Codex subagents;
     #   responses-incomplete-no-rotate revised in place to leave 403 subagent_disabled unlocked.
+    # 2026-12-30: responses-encrypted-content-plaintext-strip (162) added for Codex agent_message
+    #   plaintext encrypted_content blocks; precontent-retry-once classifier widened for 12ZX redacted
+    #   invalid_encrypted_content text.
+    # 2026-12-30: tunnel resilience (163 tunnel-detached-spawn, 164 tunnel-reuse-ready,
+    #   165 tunnel-health-timeout, 166 tunnel-watchdog-readiness) — quick tunnel keeps its
+    #   hostname across router restarts, reuses a connected cloudflared, waits 10 min for DNS.
+    # 167–169: round-robin subagent affinity, with SSE and JSON commit hooks.
+    # 2027-01-01: usage-normalizer-openai-cached (182) and responses-json-usage-openai-cached (183)
+    #   read OpenAI-style input_tokens_details.cached_tokens on the non-stream path (ledger, cost,
+    #   DONE line, chat usage for the client).
+    # 2027-01-01: turn-fold-tool-history (184) folds tool rounds into assistant text above its size,
+    #   where Xingchi refuses a trimmed history; the two auto-learn patches (148, 149) are renamed
+    #   turn-fold-auto-learn-* and feed the fold's origin list.
     # count parity with enc blob loader (test_engine_enc) — bump BOTH when adding a patch
-    assert len(patches) == len(engine.load_patches(engine.PATCHES_FILE)) == 148
+    assert len(patches) == len(engine.load_patches(engine.PATCHES_FILE)) == 171
     assert [p.order for p in patches] == sorted(p.order for p in patches)
     assert patches[0].id == "connect-timeout-180s"
     # P62/P63 use the 2.2.25-compatible User-Agent on AgentRouter.
@@ -204,13 +218,28 @@ def test_load_patches_real_file(patches):
     # The WorkBuddy refresh handler and dispatcher form one additional atomic group;
     # tools-cap-patchbay (2026-12-12) is its own standalone group, and so are the two
     # response-header-timeout patches (anchor of a group must sit in one file) and
-    # turn-window-xingchi (two copies of the base executor, one standalone patch), and so are
+    # turn-fold-tool-history (two copies of the base executor, one standalone patch; it replaced
+    # turn-window-xingchi on 2027-01-01), and so are
     # disconnect-fast-recover and responses-incomplete-no-rotate (request JSON failures),
     # and so is retry-after-honor (2026-12-27, the 429 Retry-After parser: four copies of one module), and so is
     # combo-retryable-over-rejection (2026-12-27, the combo loop's final answer), and so is
     # strip-nul-from-request-body (2026-12-28, the base transport's body serialization), and so is
-    # subagent-metadata-strip (2026-12-28, client_metadata scrub in the compatible executor).
-    assert len(grouped) == 125
+    # subagent-metadata-strip (2026-12-28, client_metadata scrub in the compatible executor), and so is
+    # responses-encrypted-content-plaintext-strip (2026-12-30, plaintext encrypted_content normalisation), and so are
+    # the four tunnel resilience patches (2026-12-30: detached spawn, reuse-ready, health timeout,
+    # watchdog readiness), and so are usage-normalizer-openai-cached (2027-01-01, the usage shape
+    # behind usageHistory, cost and the DONE line) and responses-json-usage-openai-cached (the chat
+    # usage of the JSON converter), and so is turn-fold-tool-history (2027-01-01, tool rounds
+    # folded into assistant text where the gateway refuses a trimmed history).
+    assert len(grouped) == 138
+    assert [p.order for p in grouped["request-latency"]] == [173, 174, 175]
+    assert [p.order for p in grouped["request-latency-transport"]] == [176, 177, 178, 179, 180]
+    assert [p.order for p in grouped["tool-stream-integrity"]] == [170, 171, 172]
+    assert [p.order for p in grouped["responses-tool-call-status"]] == [181]
+    assert [p.order for p in grouped["usage-normalizer-openai-cached"]] == [182]
+    assert [p.order for p in grouped["responses-json-usage-openai-cached"]] == [183]
+    assert [p.order for p in grouped["turn-fold-tool-history"]] == [184]
+    assert [p.order for p in grouped["combo-subagent-affinity"]] == [167, 168, 169]
     assert [p.id for p in grouped["workbuddy-refresh"]] == ["workbuddy-refresh", "workbuddy-refresh-fn"]
     assert [p.id for p in grouped["workbuddy-tool-choice-string"]] == [
         "workbuddy-tool-choice-string", "workbuddy-named-tool-choice",
@@ -419,6 +448,8 @@ def test_0_6_5_migrations_are_only_known_0_6_5_payload_revisions():
     # the same day r2 of first-content-next-model (a response-header timeout leaves the account
     # loop) and r2 of service-error-account-guard (request-scoped verdicts lock nothing) revise
     # the 2.2.28.6 payloads on the installed build.
+    # 2027-01-02: r6 of the pre-content retry (fold adaptation) re-points the r4 entry at r6 and adds r5 -> r6; r2 of
+    # turn-fold-tool-history asks the lesson table and rewrites r1 in both copies of the base executor.
     # No other earlier payload may rewrite a 0.6.5 build (checked against the pristine 0.6.5
     # tarball: old bytes never occur there).
     assert sorted({pid for pid, _, _ in engine._MIGRATIONS}) == [
@@ -429,6 +460,7 @@ def test_0_6_5_migrations_are_only_known_0_6_5_payload_revisions():
         "model-guard-combo",
         "model-guard-stop",
         "openai-compatible-agentrouter-ua-executor",
+        "precontent-retry-once",
         "responses-incomplete-as-error",
         "responses-incomplete-no-rotate",
         "responses-tool-schema-strip",
@@ -436,8 +468,9 @@ def test_0_6_5_migrations_are_only_known_0_6_5_payload_revisions():
         "sse-close-passthrough",
         "transport-cli-ua-for-blocking-origins",
         "transport-cli-ua-legacy-copy",
-        "turn-window-auto-learn-load",
-        "turn-window-auto-learn-save",
+        "turn-fold-auto-learn-load",
+        "turn-fold-auto-learn-save",
+        "turn-fold-tool-history",
         "workbuddy-chat-refresh",
         "workbuddy-conversation-headers",
         "workbuddy-quota-fetch-security",
@@ -603,11 +636,13 @@ def test_2_2_28_6_sse_and_peek_revisions_migrate_to_current_payload(patches):
         "formatError:R,log:M,tag:L,started:y,provider:b,model:c,responses:s===d.h.OPENAI_RESPONSES})",
         "formatError:R,log:M,tag:L,started:y,provider:b,model:c})",
     )
-    # r1..r4 shipped in Patch Manager releases; r5 reached the installed build on 2026-12-26
+    # r1..r4 shipped in Patch Manager releases; r5 reached the installed build on 2026-12-26;
+    # r6 (with the tail and call of 2.3.5) is on the installed build since 2026-12-26 — r7 is the
+    # record guard of 2027-01-01 (tests/test_record_guard.py covers the r6 text itself)
     for previous in (engine._EMPTY_FALLBACK_R1, engine._EMPTY_FALLBACK_R2, engine._EMPTY_FALLBACK_R3,
                      engine._EMPTY_FALLBACK_R4, engine._EMPTY_FALLBACK_R5):
         for old_call, expected in ((new_call, 2),) + tuple((old, 3) for old in old_calls):
-            p16_old = p16.replace.replace(engine._EMPTY_FALLBACK_R6, previous).replace(new_call, old_call)
+            p16_old = p16.replace.replace(engine._EMPTY_FALLBACK_R8, previous).replace(new_call, old_call)
             assert p16_old != p16.replace and p16.replace not in p16_old
             text = "HEAD," + engine._SSE_CLOSE_PS_R1 + "MID" + p16_old + "TAIL"
             texts = {"8895.js": text}
@@ -628,19 +663,19 @@ def test_installed_2026_12_25_revisions_migrate_to_current_payload(patches):
     assert strip_r1 != strip and strip not in strip_r1
     # these new spans rewrite to text that no longer contains them (unlike pure suffix appends)
     fresh = [e for e in engine._MIGRATIONS
-             if e[0] == "responses-tool-schema-strip" or e[1:] == (engine._EMPTY_FALLBACK_R4, engine._EMPTY_FALLBACK_R6)]
+             if e[0] == "responses-tool-schema-strip" or e[1:] == (engine._EMPTY_FALLBACK_R4, engine._EMPTY_FALLBACK_R8)]
     assert len(fresh) == 4
     for pid, old, new in fresh:
         assert old not in new, pid
     texts = {"x.js": "HEAD" + strip_r1 + "MID" + engine._EMPTY_FALLBACK_R4 + "TAIL"}
     assert engine._migrate_texts(texts, patches) == 3
-    assert texts["x.js"] == "HEAD" + strip + "MID" + engine._EMPTY_FALLBACK_R6 + "TAIL"
+    assert texts["x.js"] == "HEAD" + strip + "MID" + engine._EMPTY_FALLBACK_R8 + "TAIL"
     assert engine._migrate_texts(texts, patches) == 0, "idempotent"
     p16 = by["empty-stream-fallback"].replace
-    assert p16.count(engine._EMPTY_FALLBACK_R6) == 1 and engine._EMPTY_FALLBACK_R4 not in p16
+    assert p16.count(engine._EMPTY_FALLBACK_R8) == 1 and engine._EMPTY_FALLBACK_R4 not in p16
     assert p16.count(engine._EMPTY_TAIL_R6) == 1 and engine._EMPTY_TAIL_R5 not in p16
-    assert '$raw.trim()===""?120000' in engine._EMPTY_FALLBACK_R6
-    assert engine._EMPTY_FALLBACK_R6.count("$lock();") == 2
+    assert '$raw.trim()===""?120000' in engine._EMPTY_FALLBACK_R8
+    assert engine._EMPTY_FALLBACK_R8.count("$lock();") == 2
 
 
 def test_installed_2026_12_26_revisions_migrate_to_current_payload(patches):
@@ -654,7 +689,7 @@ def test_installed_2026_12_26_revisions_migrate_to_current_payload(patches):
     strip = strip_patch.replace
     strip_r2 = strip.replace('"enum","dependentRequired"]),$9w=$n=>{', '"enum"]),$9w=$n=>{')
     assert strip_r2 != strip
-    peek_r5 = p16.replace(engine._EMPTY_FALLBACK_R6, engine._EMPTY_FALLBACK_R5)
+    peek_r5 = p16.replace(engine._EMPTY_FALLBACK_R8, engine._EMPTY_FALLBACK_R5)
     peek_r5 = peek_r5.replace(engine._EMPTY_TAIL_R6, engine._EMPTY_TAIL_R5)
     # r1 of the combo hook sat in front of the status/error parse, anchored on the short statement,
     # so the installed chunk carries the hook followed by the whole pristine statement and whatever
@@ -695,7 +730,7 @@ def test_installed_2026_12_26_revisions_migrate_to_current_payload(patches):
 
 def test_auto_learn_first_revision_migrates_to_the_current_payload(patches):
     by = {p.id: p for p in patches}
-    save, load = by["turn-window-auto-learn-save"], by["turn-window-auto-learn-load"]
+    save, load = by["turn-fold-auto-learn-save"], by["turn-fold-auto-learn-load"]
     text = ("let x=1;" + engine._TW_SAVE_R1 + save.find + ";"
             + 'let{provider:A,model:B}=w,C=i?.headers?.get("user-agent")||"",'
             + "D=new Set,E=null,F=null,G=null;" + engine._TW_LOAD_R1 + ";TAIL")
@@ -713,7 +748,7 @@ def test_auto_learn_first_revision_migrates_to_the_current_payload(patches):
     ("transport-cli-ua-for-blocking-origins", '9R_UA_OFF', '9R_UA_OFF_PREVIOUS'),
     ("transport-cli-ua-legacy-copy", '9R_UA_OFF', '9R_UA_OFF_PREVIOUS'),
     ("anthropic-compatible-xingchi-ua-executor", '9R_UA_OFF', '9R_UA_OFF_PREVIOUS'),
-    ("turn-window-xingchi", '9R_TURN_WINDOW_ORIGINS', '9R_TURN_WINDOW_ORIGINS_PREVIOUS'),
+    ("turn-fold-tool-history", '9R_TURN_FOLD_WINDOW', '9R_TURN_FOLD_WINDOW_PREVIOUS'),
     ("empty-stream-fallback", 'return $failed?-1:$state', 'return $state'),
     ("responses-incomplete-as-error", '[9r-status=', '[previous-status='),
 ])

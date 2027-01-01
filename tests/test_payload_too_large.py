@@ -88,7 +88,9 @@ def test_payload_too_large_never_locks_or_rotates_accounts(tmp_path):
     requestScoped cho 4xx chung, va vk nhan ra 400 content-blocked. Khoa key va xoay account
     chi con cho loi cua key (401/403/404/429/5xx, service_error)."""
     patches = {p.id: p for p in engine.load_patches(engine.PATCHES_FILE)}
-    classifier = _classifier(_applied(_installed_chunk(_CLASSIFIER_MODULE), patches["4xx-rotate-instead-of-abort"]))
+    texts = {Path("classifier.js"): _installed_chunk(_CLASSIFIER_MODULE)}
+    engine._migrate_texts(texts, list(patches.values()))
+    classifier = _classifier(_applied(texts[Path("classifier.js")], patches["4xx-rotate-instead-of-abort"]))
     table = _cooldown_table(_installed_chunk(_COOLDOWN_MODULE))
     lock = _lock_fn(_applied(_installed_chunk_migrated(_VK_HEAD, list(patches.values())), patches["payload-too-large-no-lock"]))
     script = r"""
@@ -126,6 +128,19 @@ const run = async (status, body) => { writes.length = 0; warns.length = 0;
     assert.equal(r.writes.length, 0, note + ': key must not be marked unavailable/locked');
     assert.equal(r.out.shouldFallback, false, note + ': must not rotate to the next account');
     assert.equal(r.warns.length, 0, note + ': no "locked" warning');
+  }
+  // --- 2026-12-31: 400 session_turn_limit_exceeded (Xingchi "session history turn regression
+  // detected; history-rewriting proxies are not supported, please use /compact") is a property
+  // of the conversation, not of the key: no lock, no rotation; the combo moves on or the client /compact
+  for (const body of [
+    '[400]: {"error":{"code":"session_turn_limit_exceeded","message":"session history turn regression detected; history-rewriting proxies are not supported, please use /compact","type":"invalid_request_error"}}',
+    '{"error":{"code":"session_turn_limit_exceeded","message":"This conversation has reached 100 model turns."}}',
+    '{"error":{"message":"session history turn regression detected","type":"invalid_request_error"}}']) {
+    const r = await run(400, body);
+    assert.equal(r.writes.length, 0, 'turn limit: key must not be marked unavailable/locked');
+    assert.equal(r.out.shouldFallback, false, 'turn limit: must not rotate to the next account');
+    assert.equal(r.out.requestScoped, true, 'turn limit: reported as request-scoped');
+    assert.equal(r.warns.length, 0, 'turn limit: no "locked" warning');
   }
   // --- every key-scoped status keeps its behaviour
   const rotate = async (status, body, note) => {

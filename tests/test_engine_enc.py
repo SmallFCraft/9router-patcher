@@ -59,7 +59,7 @@ def test_load_patches_falls_back_to_toml_when_no_enc(tmp_path, monkeypatch):
     monkeypatch.setattr(engine, "PATCHES_ENC_FILE", missing)
     patches = engine.load_patches()
     # parity with test_engine.py count comment — bump BOTH when adding a patch
-    assert len(patches) == len(engine.load_patches(engine.PATCHES_FILE)) == 148
+    assert len(patches) == len(engine.load_patches(engine.PATCHES_FILE)) == 171
     assert patches[0].id == "connect-timeout-180s"
 
 

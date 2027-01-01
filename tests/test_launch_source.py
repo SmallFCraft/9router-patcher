@@ -169,6 +169,7 @@ def _stop_fixture(monkeypatch, tmp_path, cur, boss_cmd):
     cmdlines = {LISTENER: child_cmd, BOSS: boss_cmd}
     monkeypatch.setattr(updater, "_process_cmdline", lambda pid: cmdlines.get(pid))
     monkeypatch.setattr(updater, "_wait_port_closed", lambda port, timeout=0: True)
+    monkeypatch.setattr(updater, "_tunnel_pid_alive", lambda: None)
     kills = []
     monkeypatch.setattr(subprocess, "run",
                         lambda cmd, **kw: kills.append(cmd) or subprocess.CompletedProcess(cmd, 0, "SUCCESS", ""))
@@ -177,17 +178,29 @@ def _stop_fixture(monkeypatch, tmp_path, cur, boss_cmd):
 
 def test_stop_router_kills_the_cli_supervisor_not_only_its_server(monkeypatch, tmp_path):
     """`9router` chạy qua CLI: cli.js là cha của server và tự spawn lại server 1s sau khi con
-    chết != 0 (tryRestart). Kill mỗi process nghe cổng = Tắt xong nó hồi sinh liền."""
+    chết != 0 (tryRestart). Kill mỗi process nghe cổng = Tắt xong nó hồi sinh liền.
+    Router KHÔNG dùng /T (patch tunnel-detached-spawn): cloudflared con detached phải sống sót
+    để giữ hostname quick tunnel; cli.js và server bị tắt riêng từng process."""
     cur = _install(tmp_path)
     (cur / "cli.js").write_text("x", encoding="utf-8")
     child_cmd, kills = _stop_fixture(
         monkeypatch, tmp_path, cur, f'"C:\\Program Files\\nodejs\\node.exe" "{cur / "cli.js"}" --tray -p 20128"')
     events = []
     assert updater.stop_router(events.append)
-    assert kills == [["taskkill", "/PID", str(BOSS), "/T", "/F"]]     # /T cuốn luôn server con
+    assert kills == [["taskkill", "/PID", str(BOSS), "/F"], ["taskkill", "/PID", str(LISTENER), "/F"]]
     # Bật lại = lệnh của server, không phải của cli.js (spawn lại cli.js = tắt không được lần nữa)
     assert json.loads((tmp_path / "stack.json").read_text(encoding="utf-8"))["router_cmd"] == child_cmd
     assert any("giám sát" in e["text"] for e in events)
+
+
+def test_stop_router_keeps_the_detached_cloudflared_tunnel(monkeypatch, tmp_path):
+    cur = _install(tmp_path)
+    _, kills = _stop_fixture(monkeypatch, tmp_path, cur, None)
+    monkeypatch.setattr(updater, "_tunnel_pid_alive", lambda: 7777)
+    events = []
+    assert updater.stop_router(events.append)
+    assert kills == [["taskkill", "/PID", str(LISTENER), "/F"]]
+    assert any("giữ cloudflared pid 7777" in e["text"] for e in events)
 
 
 @pytest.mark.parametrize("boss_cmd", [
@@ -199,7 +212,7 @@ def test_stop_router_leaves_a_parent_that_is_not_the_supervisor_alone(monkeypatc
     cur = _install(tmp_path)
     _, kills = _stop_fixture(monkeypatch, tmp_path, cur, boss_cmd)
     assert updater.stop_router(lambda e: None)
-    assert kills == [["taskkill", "/PID", str(LISTENER), "/T", "/F"]]
+    assert kills == [["taskkill", "/PID", str(LISTENER), "/F"]]
 
 
 def test_stop_headroom_does_not_look_for_a_supervisor(monkeypatch, tmp_path):

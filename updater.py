@@ -637,6 +637,61 @@ def _save_stack_cmdlines(data: dict) -> None:
         pass                            # tiện ích — không được làm rơi thao tác tắt/mở
 
 
+def _pid_alive(pid: int) -> bool:
+    pid = _valid_pid(pid)
+    if pid is None:
+        return False
+    if sys.platform != "win32":
+        try:
+            os.kill(pid, 0)
+            return True
+        except OSError:
+            return False
+    k32 = ctypes.windll.kernel32
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    h = k32.OpenProcess(0x1000, False, pid)          # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return False
+    try:
+        code = wintypes.DWORD()
+        return bool(k32.GetExitCodeProcess(h, ctypes.byref(code))) and code.value == 259
+    finally:
+        k32.CloseHandle(h)
+
+
+def _tunnel_pid_alive() -> int | None:
+    """PID của cloudflared quick tunnel nếu tiến trình còn sống (pid file của router)."""
+    try:
+        data_dir = os.environ.get("DATA_DIR") or str(
+            Path(os.environ.get("APPDATA", "")) / "9router")
+        pid_file = Path(data_dir) / "tunnel" / "cloudflared.pid"
+        pid = int(pid_file.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+    if not _pid_alive(pid):
+        return None
+    cmdline = _process_cmdline(pid) or ""
+    return pid if "cloudflared" in cmdline.lower() else None
+
+
+def _taskkill(pid: int, name: str, emit, tree: bool = False) -> bool:
+    args = ["taskkill", "/PID", str(pid)] + (["/T"] if tree else []) + ["/F"]
+    emit({"type": "line", "text": f"  taskkill /PID {pid}{' /T' if tree else ''} /F  ({name})"})
+    try:
+        r = subprocess.run(args, shell=False, stdin=subprocess.DEVNULL,
+                           creationflags=SILENT_FLAGS, capture_output=True, text=True,
+                           timeout=TASKKILL_TIMEOUT)
+        emit({"type": "line",
+              "text": f"  → exit {r.returncode}{': ' + (r.stdout or r.stderr or '').strip() if (r.stdout or r.stderr) else ''}"})
+    except (OSError, subprocess.SubprocessError) as e:
+        emit({"type": "line", "text": f"  → taskkill lỗi: {type(e).__name__}: {e}"})
+        return False
+    return r.returncode == 0
+
+
 def _kill_port(port: int, name: str, emit) -> bool:
     pid = pid_on_port(port)
     if pid is None:
@@ -655,20 +710,32 @@ def _kill_port(port: int, name: str, emit) -> bool:
         emit({"type": "line",
               "text": f"  9router chạy dưới cli.js giám sát (pid {boss}) — tắt cả cha, "
                       f"không thì nó bật lại server sau 1s"})
-    target = boss or pid
-    emit({"type": "line", "text": f"  taskkill /PID {target} /T /F  ({name})"})
-    try:
-        r = subprocess.run(["taskkill", "/PID", str(target), "/T", "/F"], shell=False,
-                           stdin=subprocess.DEVNULL, creationflags=SILENT_FLAGS,
-                           capture_output=True, text=True, timeout=TASKKILL_TIMEOUT)
-        emit({"type": "line",
-              "text": f"  → exit {r.returncode}{': ' + (r.stdout or r.stderr or '').strip() if (r.stdout or r.stderr) else ''}"})
-    except (OSError, subprocess.SubprocessError) as e:
-        emit({"type": "line", "text": f"  → taskkill lỗi: {type(e).__name__}: {e}"})
-        return False
+    if port == ROUTER_PORT:
+        # Router KHÔNG dùng /T: cloudflared quick tunnel là con của server nhưng được spawn
+        # detached (patch tunnel-detached-spawn); /T (hoặc job object của Node) giết nó theo,
+        # mỗi lần restart lại sinh hostname mới và DNS mất 8-9 phút (Cloudflare 530). Tắt
+        # từng process: cli.js trước (nếu có), rồi server đang nghe cổng — cloudflared ở lại.
+        killed = []
+        if boss:
+            killed.append(boss)
+            _taskkill(boss, name, emit, tree=False)
+        left = pid_on_port(port)
+        if left is not None and left not in killed:
+            if not _taskkill(left, name, emit, tree=False):
+                return False
+    else:
+        target = boss or pid
+        if not _taskkill(target, name, emit, tree=True):
+            return False
     closed = _wait_port_closed(port)
     emit({"type": "line",
           "text": f"  cổng {port} {'đã đóng' if closed else 'VẪN nghe — kiểm tra lại!'}"})
+    if port == ROUTER_PORT:
+        # kiểm SAU khi cổng đóng: cloudflared non-detached (build cũ) chết theo job của server
+        kept = _tunnel_pid_alive()
+        if kept:
+            emit({"type": "line",
+                  "text": f"  giữ cloudflared pid {kept} — tunnel giữ nguyên hostname"})
     return closed
 
 

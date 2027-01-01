@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 
+import engine
 from test_catalog_05123 import catalog, run_js
 
 
@@ -146,9 +147,21 @@ function run(request,sequence,duration=0){
   assert.deepEqual(calls,['account0','account0']);
   assert.equal(bodies[0],before);
   const sent=JSON.parse(bodies[1]).input;
-  const [prompt,,{id:firstID,...firstCall},{id:secondID,...secondCall},firstOutput,secondOutput,nextPrompt,,,,otherOutput,agent1,,agent3]=body.input;
-  const cleanAgent={...agent1,content:[agent1.content[0]]};
-  assert.deepEqual(sent,[prompt,firstCall,secondCall,firstOutput,secondOutput,nextPrompt,plainReasoning,otherCall,otherOutput,cleanAgent,agent3]);
+  const [prompt,,{id:firstID,...firstCall},{id:secondID,...secondCall},firstOutput,secondOutput,nextPrompt,,,,otherOutput,agent1,agent2,agent3]=body.input;
+  assert.deepEqual(sent,[prompt,firstCall,secondCall,firstOutput,secondOutput,nextPrompt,plainReasoning,otherCall,otherOutput,agent1,agent2,agent3],
+    'retry must preserve complete agent_message task envelopes, including encrypted-only content');
+  const diagnostics=[];
+  x.info=(...args)=>diagnostics.push(args);
+  for(const stream of [true,false]){
+    diagnostics.length=0;
+    const taskOnly={stream,input:[agent1,agent2]};
+    const rejected=await run(taskOnly,[failure('Upstream encrypted content error (details redacted)',400),success()]);
+    assert.equal(rejected.status,400,'return rejection to combo instead of sending a header-only task');
+    assert.deepEqual(calls,['account0']);assert.deepEqual(locks,[]);
+    assert.deepEqual(JSON.parse(bodies[0]),taskOnly);
+    assert.ok(diagnostics.some(([tag])=>tag==='SUBAGENT'));
+    assert.doesNotMatch(JSON.stringify(diagnostics),/gAAAA|not-ciphertext|NEW_TASK|amsg_|\/root/);
+  }
   assert.equal(JSON.stringify(body),before,'caller history must not change');
 
   const plain={stream:true,input:[body.input[0]]};
@@ -177,6 +190,16 @@ function run(request,sequence,duration=0){
   const unrelated=await run(body,[failure("upstream stream failed: Unknown parameter: 'invalid_encrypted_content'"),success()]);
   assert.equal(unrelated.status,200,'a parameter word alone must not trigger a cleaned retry');
   assert.equal(bodies[1],bodies[0]);assert.deepEqual(locks,[]);
+
+  for(const error of [
+    'Upstream encrypted content error (details redacted)',
+    "upstream stream failed: The encrypted_content 'abc' could not be parsed.",
+    '[400]: {"error":{"code":"invalid_encrypted_content","message":"Upstream encrypted content error (details redacted)","type":"invalid_request_error"}}'
+  ]){
+    const redacted=await run(body,[failure(error,400),success()]);
+    assert.equal(redacted.status,200,'redacted/malformed encrypted content retries clean: '+error);
+    assert.notEqual(bodies[1],bodies[0]);assert.deepEqual(calls,['account0','account0']);assert.deepEqual(locks,[]);
+  }
 
   const truncated='upstream stream failed: The encrypted content \''+'A'.repeat(240)+' could not be verified.';
   const lateWindow=await run(body,[failure(truncated),success()]);
@@ -408,3 +431,19 @@ function run(sequence){
   assert.equal(locks.length,1,'a bare 504 Response is treated like an upstream 504: the account is consulted for a lock');
 })().catch(error=>{console.error(error);process.exit(1)});
 ''', commit_bytes=None)
+
+
+def test_widened_reject_classifier_migrates_to_current_payload():
+    """r3 (2026-12-30) of precontent-retry-once also matches 12ZX's redacted
+    "Upstream encrypted content error (details redacted)" raw JSON body. The installed build
+    carries r2's regex; _MIGRATIONS rewrites it in place without duplicating the payload."""
+    by = {p.id: p for p in engine.load_patches(engine.PATCHES_FILE)}
+    p = by["precontent-retry-once"]
+    assert engine._PRE_REJECT_NEW in p.replace and engine._PRE_REJECT_OLD not in p.replace
+    assert engine._PRE_REJECT_OLD not in engine._PRE_REJECT_NEW
+    old = p.replace.replace(engine._PRE_REJECT_NEW, engine._PRE_REJECT_OLD)
+    assert old != p.replace and p.replace not in old
+    texts = {"x.js": "HEAD" + old + "TAIL"}
+    assert engine._migrate_texts(texts, engine.load_patches(engine.PATCHES_FILE)) == 1
+    assert texts["x.js"] == "HEAD" + p.replace + "TAIL"
+    assert engine._migrate_texts(texts, engine.load_patches(engine.PATCHES_FILE)) == 0, "idempotent"
